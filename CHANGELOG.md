@@ -3,6 +3,25 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-10 — v0.17.0
+
+**Migration:** none. Proposals made before this release have no recorded
+evidence and accept as before.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.2.0.
+
+### Changed
+
+- **Reviews accept checks cited evidence** — a proposed page records a
+  SHA-256 of each vault file it cites as `(vault:...)`. If one of those
+  files changes or is removed before you accept, accept is refused with
+  HTTP 409 and the files are listed in `stale_evidence`. The page is not
+  rewritten and stays in Reviews. Dismiss it, or edit the page; an edit
+  records the evidence as it is now. Closing Reviews keeps the other open
+  pages as before and leaves these ones open.
+
 ## 2026-11-23 — v0.16.1
 
 **Migration:** none. A normal install or service reinstall replaces a

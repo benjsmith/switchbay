@@ -4,12 +4,17 @@ Curation writes as it goes (status "proposed"). Reject restores the
 previous file (or deletes a new one). Comments rewrite the provisional
 page. A reviewer card may attach, but never auto-files or auto-reverts.
 
+A proposal records a SHA-256 of every vault file its body cites as
+`(vault:...)`. Accept is refused while any of those files differs from
+the proposal-time copy, because the review was of the old evidence.
+
 Store: `<workspace>/.workbench/state/page_proposals.json` (machine-local
 state, regenerable; never on a sync service).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -114,6 +119,57 @@ def clip_scaffold_body(body: str, *, title: str = "", cap: int = _SCAFFOLD_BODY_
     return cut + extra
 
 
+_VAULT_CITE = re.compile(r"\(vault:([^)\s]+)")
+
+
+def _cited_rels(body: str) -> list[str]:
+    """Vault paths cited as `(vault:...)`, workspace-relative, in order."""
+    out: list[str] = []
+    for raw in _VAULT_CITE.findall(body or ""):
+        rel = _posix_rel(raw.strip().rstrip("."))
+        while rel.startswith("./"):
+            rel = rel[2:]
+        if not rel or ".." in rel.split("/"):
+            continue
+        if not rel.startswith("vault/"):
+            rel = f"vault/{rel}"
+        if rel not in out:
+            out.append(rel)
+    return out
+
+
+def _sha256(path: Path) -> str | None:
+    h = hashlib.sha256()
+    try:
+        with path.open("rb") as handle:
+            for block in iter(lambda: handle.read(1 << 20), b""):
+                h.update(block)
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def evidence_hashes(workspace: Path, body: str) -> dict[str, str]:
+    """SHA-256 of each cited vault file that exists now."""
+    out: dict[str, str] = {}
+    for rel in _cited_rels(body):
+        digest = _sha256(workspace / rel)
+        if digest is not None:
+            out[rel] = digest
+    return out
+
+
+def stale_evidence(workspace: Path, entry: dict[str, Any]) -> list[str]:
+    """Cited files that changed or disappeared since the proposal was made."""
+    recorded = entry.get("evidence") or {}
+    if not isinstance(recorded, dict):
+        return []
+    return sorted(
+        rel for rel, digest in recorded.items()
+        if _sha256(workspace / rel) != digest
+    )
+
+
 def add(
     workspace: Path, *, op: str, kind: str, title: str, body: str,
     path: str | None = None, ts: float | None = None,
@@ -154,6 +210,7 @@ def add(
         "original": original,           # prior file text; None = new page
         "written": written,             # already on disk (provisional)
         "scaffold": bool(scaffold),     # light outline, not finished prose
+        "evidence": evidence_hashes(workspace, body),  # cited vault rel -> sha256
     }
     entries = list_proposals(workspace)
     entries.append(entry)
@@ -162,7 +219,12 @@ def add(
 
 
 def accept(workspace: Path, pid: str) -> dict[str, Any] | None:
-    """Keep the provisional page (rewrite if body changed), mark accepted."""
+    """Keep the provisional page (rewrite if body changed), mark accepted.
+
+    If cited evidence changed since the proposal, nothing is written and
+    the entry stays "proposed" with `stale_evidence` listing the files.
+    Dismiss it, or revise the body to record the current evidence.
+    """
     e = get(workspace, pid)
     if e is None or e.get("status") != "proposed":
         return None
@@ -170,10 +232,23 @@ def accept(workspace: Path, pid: str) -> dict[str, Any] | None:
     if not _writable_rel(rel):
         return update(workspace, pid, status="dismissed",
                       error="unsafe path refused")
+    stale = stale_evidence(workspace, e)
+    if stale:
+        return update(workspace, pid, stale_evidence=stale)
     dest = workspace / rel
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text((e.get("body") or "").rstrip() + "\n", encoding="utf-8")
-    return update(workspace, pid, status="accepted", accepted_at=time.time())
+    return update(workspace, pid, status="accepted", accepted_at=time.time(),
+                  stale_evidence=[])
+
+
+def revise(workspace: Path, pid: str, body: str) -> dict[str, Any] | None:
+    """Replace a proposal's body and record the evidence it cites now."""
+    e = get(workspace, pid)
+    if e is None or e.get("status") != "proposed":
+        return None
+    return update(workspace, pid, body=body,
+                  evidence=evidence_hashes(workspace, body), stale_evidence=[])
 
 
 def dismiss(workspace: Path, pid: str) -> dict[str, Any] | None:
@@ -235,13 +310,14 @@ def comment_and_keep(workspace: Path, pid: str, comments: str) -> dict[str, Any]
 
 
 def accept_all_proposed(workspace: Path) -> list[dict[str, Any]]:
-    """Finalize every open proposal (close/ignore = keep)."""
+    """Finalize every open proposal (close/ignore = keep). A proposal whose
+    cited evidence changed stays open."""
     done: list[dict[str, Any]] = []
     for e in list_proposals(workspace):
         if e.get("status") != "proposed":
             continue
         kept = accept(workspace, str(e.get("id") or ""))
-        if kept is not None:
+        if kept is not None and kept.get("status") == "accepted":
             done.append(kept)
     return done
 

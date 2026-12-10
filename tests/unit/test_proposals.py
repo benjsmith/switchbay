@@ -146,3 +146,87 @@ def test_accept_is_idempotent_once_resolved(tmp_path):
     proposals.accept(tmp_path, e["id"])
     # A second accept on an already-resolved proposal is a no-op (None).
     assert proposals.accept(tmp_path, e["id"]) is None
+
+
+def _evidence_workspace(tmp_path):
+    (tmp_path / "wiki").mkdir()
+    (tmp_path / "vault").mkdir()
+    (tmp_path / "vault" / "grid.csv").write_text("x,y\n1,2\n2,4\n", encoding="utf-8")
+    return tmp_path
+
+
+def test_add_records_cited_evidence_hash(tmp_path):
+    ws = _evidence_workspace(tmp_path)
+    e = proposals.add(
+        ws, op="create", kind="evidence", title="Slope",
+        body="# Slope\n\nThe slope is 2 (vault:grid.csv). See (vault:missing.csv).",
+    )
+    assert list(e["evidence"]) == ["vault/grid.csv"]
+    assert len(e["evidence"]["vault/grid.csv"]) == 64
+
+
+def test_accept_refused_when_cited_evidence_changed(tmp_path):
+    ws = _evidence_workspace(tmp_path)
+    e = proposals.add(
+        ws, op="edit", kind="evidence", title="Slope", path="evidence/slope.md",
+        body="# Slope\n\nThe slope is 2 (vault:grid.csv).",
+    )
+    page = ws / e["path"]
+    page.write_text("edited on disk\n", encoding="utf-8")
+    (ws / "vault" / "grid.csv").write_text("x,y\n1,200\n2,400\n", encoding="utf-8")
+    done = proposals.accept(ws, e["id"])
+    assert done["status"] == "proposed"
+    assert done["stale_evidence"] == ["vault/grid.csv"]
+    assert "accepted_at" not in done
+    # Nothing was written: the page keeps whatever was on disk.
+    assert page.read_text(encoding="utf-8") == "edited on disk\n"
+    assert proposals.accept_all_proposed(ws) == []
+    assert proposals.get(ws, e["id"])["status"] == "proposed"
+
+
+def test_accept_refused_when_cited_evidence_deleted(tmp_path):
+    ws = _evidence_workspace(tmp_path)
+    e = proposals.add(
+        ws, op="create", kind="evidence", title="Slope",
+        body="The slope is 2 (vault:vault/grid.csv).",
+    )
+    (ws / "vault" / "grid.csv").unlink()
+    done = proposals.accept(ws, e["id"])
+    assert done["status"] == "proposed"
+    assert done["stale_evidence"] == ["vault/grid.csv"]
+
+
+def test_accept_with_unchanged_evidence(tmp_path):
+    ws = _evidence_workspace(tmp_path)
+    e = proposals.add(
+        ws, op="create", kind="evidence", title="Slope",
+        body="The slope is 2 (vault:grid.csv).",
+    )
+    done = proposals.accept(ws, e["id"])
+    assert done["status"] == "accepted"
+    assert done["stale_evidence"] == []
+
+
+def test_revise_records_current_evidence(tmp_path):
+    ws = _evidence_workspace(tmp_path)
+    e = proposals.add(
+        ws, op="create", kind="evidence", title="Slope",
+        body="The slope is 2 (vault:grid.csv).",
+    )
+    (ws / "vault" / "grid.csv").write_text("x,y\n1,200\n2,400\n", encoding="utf-8")
+    assert proposals.accept(ws, e["id"])["status"] == "proposed"
+    revised = proposals.revise(ws, e["id"], "The slope is 200 (vault:grid.csv).")
+    assert revised["stale_evidence"] == []
+    done = proposals.accept(ws, e["id"])
+    assert done["status"] == "accepted"
+    assert "200" in (ws / done["path"]).read_text(encoding="utf-8")
+
+
+def test_accept_without_recorded_evidence(tmp_path):
+    ws = _evidence_workspace(tmp_path)
+    e = proposals.add(ws, op="create", kind="note", title="Old", body="No citations.")
+    entries = proposals.list_proposals(ws)
+    for row in entries:
+        row.pop("evidence", None)
+    proposals._save(ws, entries)
+    assert proposals.accept(ws, e["id"])["status"] == "accepted"
