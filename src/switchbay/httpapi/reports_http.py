@@ -119,6 +119,14 @@ async def handle_proposal_preview(request: web.Request) -> web.Response:
     await _daemon_ns._open_report_tab(request.app, workspace, meta["id"], meta["title"])
     return web.json_response({"ok": True, "report_id": meta["id"]})
 
+def _stale_evidence_response(entry: dict) -> web.Response:
+    stale = [str(rel) for rel in entry.get("stale_evidence") or []]
+    return web.json_response({
+        "error": "Cited evidence changed since this page was proposed: "
+                 + ", ".join(stale) + ". Dismiss it or edit the page.",
+        "stale_evidence": stale,
+    }, status=409)
+
 async def handle_proposal_decide(request: web.Request) -> web.Response:
     """Accept (write the page) or dismiss a staged proposal."""
     workspace: Path = request.app["workspace"]
@@ -132,13 +140,15 @@ async def handle_proposal_decide(request: web.Request) -> web.Response:
     new_body = body.get("body")
     if isinstance(new_body, str) and new_body.strip():
         await asyncio.to_thread(
-            proposals.update, workspace, pid, body=new_body.strip())
+            proposals.revise, workspace, pid, new_body.strip())
     if comments or decision in ("comment", "save"):
         if decision in ("comment", "save"):
             e = await asyncio.to_thread(
                 proposals.comment_and_keep, workspace, pid, comments)
             if e is None:
                 return web.json_response({"error": "unknown proposal"}, status=404)
+            if e.get("status") == "proposed":
+                return _stale_evidence_response(e)
             rel = str(e.get("path") or "")
             if rel.startswith("wiki/") or rel == proposals.CHARTER_REL:
                 asyncio.create_task(
@@ -160,6 +170,8 @@ async def handle_proposal_decide(request: web.Request) -> web.Response:
         return web.json_response({"error": "decision must be accept|dismiss|comment"}, status=400)
     if e is None:
         return web.json_response({"error": "unknown or already-resolved proposal"}, status=404)
+    if decision == "accept" and e.get("status") == "proposed":
+        return _stale_evidence_response(e)
     if decision == "accept" and e.get("status") == "accepted":
         await _daemon_ns._after_wiki_write(
             request.app, workspace, str(e.get("path") or ""),
