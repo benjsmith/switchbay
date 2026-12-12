@@ -14,6 +14,7 @@ from typing import Any
 import asyncio
 import json
 import logging
+import math
 import re
 import uuid
 from aiohttp import web
@@ -346,6 +347,8 @@ async def handle_digest(request: web.Request) -> web.Response:
     try:
         since = float(request.query.get("since", "0"))
     except ValueError:
+        return web.json_response({"error": "bad since"}, status=400)
+    if not math.isfinite(since):
         return web.json_response({"error": "bad since"}, status=400)
     evs = await asyncio.to_thread(
         conversations.events_since, workspace, since,

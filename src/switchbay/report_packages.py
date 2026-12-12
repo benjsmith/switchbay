@@ -52,11 +52,21 @@ def _read_meta(d: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _inside_root(workspace: Path, d: Path) -> bool:
+    """A package folder that is a symlink to a directory outside
+    reports/ is not served."""
+    try:
+        d.resolve().relative_to(root(workspace).resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def entry_path(workspace: Path, slug: str) -> Path | None:
     if not is_valid_slug(slug):
         return None
     d = package_dir(workspace, slug)
-    if not d.is_dir():
+    if not d.is_dir() or not _inside_root(workspace, d):
         return None
     for name in ("index.html", "index.htm", "report.pdf", "report.html"):
         p = d / name
@@ -79,7 +89,7 @@ def resolve_file(workspace: Path, slug: str, rel: str) -> Path | None:
     if ".." in Path(rel).parts:
         return None
     d = package_dir(workspace, slug)
-    if not d.is_dir():
+    if not d.is_dir() or not _inside_root(workspace, d):
         return None
     candidate = (d / rel).resolve()
     try:

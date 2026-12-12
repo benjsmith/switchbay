@@ -69,7 +69,7 @@ async def handle_chat_upload(request: web.Request) -> web.Response:
             return web.json_response({"error": "file too large (>25 MB)"}, status=413)
         chunks.append(chunk)
     payload = b"".join(chunks)
-    digest = hashlib.sha1(payload).hexdigest()[:12]
+    digest = hashlib.sha1(payload, usedforsecurity=False).hexdigest()[:12]
     target_dir = workspace / ".workbench" / "uploads" / digest
     target = target_dir / safe_name
 
@@ -283,7 +283,7 @@ async def handle_ingest_from_upload(request: web.Request) -> web.Response:
             )
         chunks.append(chunk)
     payload = b"".join(chunks)
-    digest = hashlib.sha1(payload).hexdigest()[:12]
+    digest = hashlib.sha1(payload, usedforsecurity=False).hexdigest()[:12]
     target_dir = workspace / "vault" / digest
     target = target_dir / safe_name
 

@@ -3,6 +3,56 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-12 — v0.22.3
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Security
+
+- **Pages written by an agent keep a separate origin when opened
+  directly** — slideshows, report packages, exported SVG and HTML files,
+  figures and the bundled pages were isolated inside the app's iframes,
+  but a slideshow or report package opened by its URL ran with the
+  daemon's origin. Every HTML, SVG and XML response under `/api/` and
+  `/figures/` now carries a `Content-Security-Policy: sandbox` header
+  without `allow-same-origin`, `nosniff`, and a frame-ancestors limit.
+  Slideshows still run their own script and show their own media; they
+  cannot call the daemon. A slideshow or report folder that is a symlink
+  to a directory outside the workspace is no longer served.
+- **The OAuth callback page escapes the provider's error text** — the
+  text in the query string was written into the page unescaped.
+- **Requests that another site causes are refused** — the daemon already
+  refused foreign `Origin` and `Host` headers. It now also refuses a
+  request the browser labels `Sec-Fetch-Site: cross-site`, apart from a
+  plain link navigation (the OAuth return).
+- **Remote snapshots no longer follow symlinks** — a pinned copy of a git
+  remote or a mounted folder copied what a symlink pointed at, so a link
+  to a file outside the tree put that file's content in the snapshot.
+  Snapshots now copy regular files and directories only, open each file
+  without following links, refuse a `wiki` folder that is a symlink, and
+  clone git remotes with `core.symlinks=false`. The same copy is used
+  when seeding a merged workspace.
+- **Feeds and ingested documents are parsed without entity expansion** —
+  an RSS or Atom feed, or an XML file added to the vault, with a DOCTYPE
+  or an entity declaration is refused instead of expanded. RSS feed
+  addresses must be http or https.
+
+### Fixed
+
+- SHA-1 digests used only as short ids are marked as not for security
+  use, TLS connections for research fetches require TLS 1.2 or newer,
+  the digest endpoint rejects a non-finite `since`, saving a sheet as
+  CSV does not write through a symlink, and the rejected-request log
+  line quotes the request path.
+- The curate deadline tests wait until the worker has started before the
+  window begins, instead of widening it, so they keep the 0.25 s window
+  and the 5 s limit they had before v0.22.2 and do not depend on runner
+  speed.
+
 ## 2026-12-12 — v0.22.2
 
 **Migration:** none.

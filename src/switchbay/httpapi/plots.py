@@ -287,7 +287,7 @@ async def handle_sheet_save_csv(request: web.Request) -> web.Response:
         safe = f"{safe}.csv"
     target = target_dir / safe
     rel_dir = target_dir.relative_to(ws_resolved).as_posix()
-    if target.exists():
+    if target.exists() or target.is_symlink():
         return web.json_response(
             {"error": f"file exists: {rel_dir}/{safe}"}, status=409,
         )

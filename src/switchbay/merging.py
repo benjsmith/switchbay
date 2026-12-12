@@ -35,7 +35,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from . import cebridge
+from . import cebridge, safecopy
 
 log = logging.getLogger(__name__)
 
@@ -82,11 +82,7 @@ def origin_slugs(sources: list[Path]) -> list[str]:
 
 
 def _seed_copy(src: Path, dst: Path) -> None:
-    shutil.copytree(
-        src, dst,
-        ignore=shutil.ignore_patterns(".git"),
-        symlinks=False,
-    )
+    safecopy.copy_tree(src, dst, skip_names=(".git",))
     for sub in ("state", "trash"):
         shutil.rmtree(dst / ".workbench" / sub, ignore_errors=True)
     # merge.py refuses a receiving workspace without BOTH wiki/ and
