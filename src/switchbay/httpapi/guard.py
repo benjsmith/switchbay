@@ -84,17 +84,74 @@ def _untrusted_html_response(html: str) -> web.Response:
             "Content-Security-Policy": (
                 "sandbox allow-scripts; default-src 'none'; "
                 "img-src data: blob:; style-src 'unsafe-inline'; "
-                "font-src data:"
+                "font-src data:; form-action 'none'; "
+                "frame-ancestors 'self'"
             ),
             "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "SAMEORIGIN",
         },
+    )
+
+# Policy for every other page the daemon serves from a file the user or an
+# agent wrote: slideshows, report packages, exported SVG or HTML, the
+# bundled first-party pages. `sandbox` without `allow-same-origin` gives the
+# page an opaque origin, so its script cannot call `/api/*` (the origin
+# guard refuses `Origin: null`) and cannot read cookies or storage. The
+# page still runs its own script and shows its own media, which is what
+# the Slideshow tab, the PDF renderer and the bundled pages need.
+# `connect-src 'none'` stops fetch/XHR/WebSocket, `form-action 'none'`
+# stops form posts, and `frame-ancestors 'self'` stops another site from
+# framing the page.
+ISOLATED_PAGE_CSP = (
+    "sandbox allow-scripts; default-src 'none'; "
+    "script-src 'self' 'unsafe-inline' https:; "
+    "style-src 'self' 'unsafe-inline' https:; "
+    "img-src 'self' data: blob: https:; "
+    "media-src 'self' data: blob: https:; "
+    "font-src 'self' data: https:; "
+    "worker-src 'self' blob:; "
+    "connect-src 'none'; form-action 'none'; "
+    "frame-ancestors 'self'"
+)
+# Response types a browser runs script from when it is opened directly.
+_ACTIVE_TYPES = frozenset({
+    "text/html", "application/xhtml+xml", "image/svg+xml",
+    "text/xml", "application/xml", "text/xsl", "application/xslt+xml",
+})
+
+async def _harden_response(request: web.Request, response: web.StreamResponse) -> None:
+    """`on_response_prepare` hook, run once the content type is known
+    (`FileResponse` only sets it while preparing). Every response gets
+    `nosniff`. A page a browser can run script from, served under `/api/`
+    or `/figures/`, gets the isolating policy unless its handler already
+    chose one."""
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    path = request.path
+    if not (path.startswith("/api/") or path.startswith("/figures/")):
+        return
+    if (response.content_type or "").lower() not in _ACTIVE_TYPES:
+        return
+    if "Content-Security-Policy" in response.headers:
+        return
+    response.headers["Content-Security-Policy"] = ISOLATED_PAGE_CSP
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+
+def _cross_site_request(request: web.Request) -> bool:
+    """True for a request another site caused that is not a plain link
+    click. Browsers label every request; a navigation by GET (a link, or
+    the OAuth redirect back) is the only cross-site request we accept."""
+    if request.headers.get("Sec-Fetch-Site") != "cross-site":
+        return False
+    return not (
+        request.method in ("GET", "HEAD")
+        and request.headers.get("Sec-Fetch-Mode") == "navigate"
     )
 
 @web.middleware
 async def _origin_guard(request: web.Request, handler: Any) -> web.StreamResponse:
-    if not _origin_host_allowed(request):
+    if not _origin_host_allowed(request) or _cross_site_request(request):
         log.warning(
-            "rejected cross-origin request: origin=%r host=%r path=%s",
+            "rejected cross-origin request: origin=%r host=%r path=%r",
             request.headers.get("Origin"), request.headers.get("Host"),
             request.path,
         )

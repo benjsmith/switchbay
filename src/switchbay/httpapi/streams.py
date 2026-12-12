@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import asyncio
+import html
 import json
 import os
 from aiohttp import web
@@ -166,7 +167,7 @@ async def handle_streams_oauth_callback(request: web.Request) -> web.Response:
                 "<!doctype html><meta charset='utf-8'>"
                 "<body style='font-family:system-ui;display:grid;"
                 "place-items:center;height:90vh'><div style='text-align:center'>"
-                f"<h2>{'✓' if ok else '✕'} {msg}</h2>"
+                f"<h2>{'✓' if ok else '✕'} {html.escape(msg)}</h2>"
                 "<p>You can close this tab and return to switchbay.</p>"
                 "</div></body>"
             ),

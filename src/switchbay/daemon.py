@@ -57,6 +57,8 @@ from .httpapi.guard import (
     _origin_host_allowed,
     _untrusted_html_response,
     _origin_guard,
+    _harden_response,
+    _cross_site_request,
 )
 
 from .httpapi.workspace_files import (
@@ -1159,6 +1161,7 @@ def build_app(workspace: Path) -> web.Application:
     # _origin_guard rejects any request whose Origin/Host isn't loopback
     # (drive-by websites + DNS-rebinding); see the middleware above.
     app = web.Application(middlewares=[_origin_guard])
+    app.on_response_prepare.append(_harden_response)
     app["workspace"] = workspace
     app["ws_clients"] = set()
     app["terminals"] = {}

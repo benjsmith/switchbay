@@ -63,9 +63,20 @@ def _find_dir(workspace: Path, slug: str) -> Path | None:
         return None
     for root in _roots(workspace):
         d = root / slug
-        if d.is_dir():
+        if d.is_dir() and _inside(root, d):
             return d
     return None
+
+
+def _inside(root: Path, path: Path) -> bool:
+    """True when the path resolves to somewhere under the root. A
+    slideshow folder that is a symlink to a directory elsewhere is not
+    served."""
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def entry_html(workspace: Path, slug: str) -> Path | None:

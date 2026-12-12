@@ -141,7 +141,7 @@ def imap_thread_stable_id(
     if not root:
         root = f"uid:{fallback_uid}" if fallback_uid else "unknown"
     uv = str(uidvalidity or "0")
-    digest = hashlib.sha1(root.encode("utf-8", errors="replace")).hexdigest()[:20]
+    digest = hashlib.sha1(root.encode("utf-8", errors="replace"), usedforsecurity=False).hexdigest()[:20]
     return f"{uv}:{digest}"
 
 

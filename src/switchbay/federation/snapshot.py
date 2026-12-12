@@ -9,7 +9,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import statedir
+from .. import safecopy, statedir
 from .mounts import Mount
 
 
@@ -26,6 +26,16 @@ def _dest(mount: Mount) -> Path:
     return statedir.state_root() / "mounts" / digest
 
 
+def _wiki_root(path: Path) -> Path:
+    """The folder a snapshot reads pages from: wiki/ when there is one,
+    else the tree itself. A wiki that is a symbolic link would make the
+    whole snapshot a copy of somewhere else, so it is refused."""
+    wiki = path / "wiki"
+    if wiki.is_symlink():
+        raise ValueError("snapshot source has a wiki folder that is a symbolic link")
+    return wiki if wiki.is_dir() else path
+
+
 def _rev_of(path: Path) -> str:
     try:
         out = subprocess.run(
@@ -37,19 +47,34 @@ def _rev_of(path: Path) -> str:
     if out and out.returncode == 0 and out.stdout.strip():
         return out.stdout.strip()
     digest = hashlib.sha256()
-    wiki = path / "wiki" if (path / "wiki").is_dir() else path
-    for file in sorted(wiki.rglob("*.md")):
-        digest.update(file.relative_to(wiki).as_posix().encode())
-        digest.update(file.read_bytes())
+    wiki = _wiki_root(path)
+    for rel in sorted(p for p in safecopy.walk_files(wiki, skip_names=(".git",)) if p.suffix == ".md"):
+        digest.update(rel.as_posix().encode())
+        try:
+            digest.update(safecopy.read_regular_bytes(wiki / rel))
+        except OSError:
+            continue
     return digest.hexdigest()[:16]
 
 
 def _copy_wiki(src: Path, dest: Path) -> None:
-    wiki_src = src / "wiki" if (src / "wiki").is_dir() else src
+    """Copy the pages into dest/wiki. Links and special files in the
+    source are left out, so nothing outside the mounted tree can end up
+    in the snapshot. The old copy is replaced only once the new one is
+    complete."""
+    wiki_src = _wiki_root(src)
     wiki_dest = dest / "wiki"
-    if wiki_dest.exists():
+    staging = dest / "wiki.new"
+    if staging.is_symlink():
+        staging.unlink()
+    elif staging.exists():
+        shutil.rmtree(staging)
+    safecopy.copy_tree(wiki_src, staging, skip_names=(".git",))
+    if wiki_dest.is_symlink():
+        wiki_dest.unlink()
+    elif wiki_dest.exists():
         shutil.rmtree(wiki_dest)
-    shutil.copytree(wiki_src, wiki_dest, ignore=shutil.ignore_patterns(".git"))
+    staging.rename(wiki_dest)
 
 
 def ensure(workspace: Path, mount: Mount, *, refresh: bool = False) -> Snapshot:
@@ -111,7 +136,7 @@ def _materialize_source(mount: Mount, dest: Path, *, refresh: bool) -> Path:
         return dest
     if dest.exists():
         shutil.rmtree(dest)
-    cmd = ["git", "clone", "--depth", "1"]
+    cmd = ["git", "clone", "--depth", "1", "-c", "core.symlinks=false"]
     if mount.ref and not _looks_like_sha(mount.ref):
         cmd += ["--branch", mount.ref]
     cmd += [url, str(dest)]
@@ -136,14 +161,17 @@ def read_page(snap: Snapshot, path: str) -> dict | None:
     rel = path.strip().lstrip("/")
     if rel.endswith(".md"):
         rel = rel[:-3]
-    file = (snap.wiki / f"{rel}.md").resolve()
+    raw = snap.wiki / f"{rel}.md"
+    file = raw.resolve()
     try:
         file.relative_to(snap.wiki.resolve())
     except ValueError:
         return None
-    if not file.is_file():
+    if raw.is_symlink() or not file.is_file():
         stem = Path(rel).name.casefold()
         for cand in snap.wiki.rglob("*.md"):
+            if cand.is_symlink():
+                continue
             if cand.stem.casefold() == stem:
                 file = cand
                 rel = cand.relative_to(snap.wiki).as_posix()[:-3]
@@ -168,6 +196,8 @@ def search(snap: Snapshot, query: str, limit: int) -> list[dict]:
     terms = [t.casefold() for t in re.findall(r"\w{2,}", query or "")]
     hits = []
     for file in sorted(snap.wiki.rglob("*.md")):
+        if file.is_symlink():
+            continue
         text = file.read_text(encoding="utf-8", errors="replace")
         low = text.casefold()
         score = 0

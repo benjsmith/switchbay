@@ -653,11 +653,11 @@ def _vault_doc_tab_id(path: str, taken: set[str]) -> str:
     stem = name.removesuffix(".extracted.md").removesuffix(".md")
     slug = _VAULT_TAB_SLUG_RE.sub("-", stem).strip("-.")[:48]
     if not slug:
-        slug = hashlib.sha1(path.encode()).hexdigest()[:8]
+        slug = hashlib.sha1(path.encode(), usedforsecurity=False).hexdigest()[:8]
     base = f"vault-{slug}"
     if base not in taken:
         return base
-    extra = hashlib.sha1(path.encode()).hexdigest()[:6]
+    extra = hashlib.sha1(path.encode(), usedforsecurity=False).hexdigest()[:6]
     cand = f"{base}-{extra}"
     n = 2
     while cand in taken:

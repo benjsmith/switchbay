@@ -29,6 +29,8 @@ from io import StringIO
 from pathlib import Path
 from typing import Any
 
+from . import safexml
+
 # Stay under CE DEFAULT_MAX_EXTRACT_BYTES (200 KiB) after our header.
 MAX_READABLE_BYTES = 180 * 1024
 # Investigator/verifier prompt budget — smaller than the ingest cap.
@@ -348,7 +350,7 @@ def readable_html(raw: bytes, max_bytes: int = MAX_READABLE_BYTES) -> str:
 
 def readable_xml(raw: bytes, max_bytes: int = MAX_READABLE_BYTES) -> str:
     try:
-        root = ET.fromstring(raw)
+        root = safexml.fromstring(raw)
     except ET.ParseError:
         return readable_html(raw, max_bytes)
     parts: list[str] = []

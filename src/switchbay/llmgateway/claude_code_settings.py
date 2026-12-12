@@ -455,7 +455,7 @@ def isolation_server_name(allowed_tools: Sequence[str] | None) -> str:
     names = sorted({str(t).strip() for t in allowed_tools if str(t).strip()})
     if not names:
         return MCP_SERVER_NAME
-    digest = hashlib.sha1(",".join(names).encode("utf-8")).hexdigest()[:8]
+    digest = hashlib.sha1(",".join(names).encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
     return f"{MCP_SERVER_NAME}_{digest}"
 
 

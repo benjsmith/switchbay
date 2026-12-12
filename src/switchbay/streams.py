@@ -55,12 +55,13 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+from xml.etree.ElementTree import ParseError
 
 import aiohttp
 from . import atomicio
 
 from . import secrets as secretstore
-from . import statedir, workspaces
+from . import safexml, statedir, workspaces
 
 log = logging.getLogger("switchbay.streams")
 
@@ -314,6 +315,16 @@ def _guess_imap_host(username: str) -> str | None:
     return _IMAP_HOSTS.get(domain) or (f"imap.{domain}" if domain else None)
 
 
+def _require_web_url(url: str) -> str:
+    """A feed address has to be http or https. urllib would also open
+    file: and ftp: addresses, which would read local files."""
+    from urllib.parse import urlparse
+    parsed = urlparse(str(url or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("feed URL must start with http:// or https://")
+    return parsed.geturl()
+
+
 def add_account(*, provider: str, label: str, client_id: str = "",
                 client_secret: str | None = None, tenant: str | None = None,
                 workspace: str, host: str | None = None,
@@ -322,6 +333,8 @@ def add_account(*, provider: str, label: str, client_id: str = "",
     if provider not in PROVIDERS:
         raise ValueError(f"unknown provider: {provider}")
     auth = PROVIDERS[provider].get("auth", "oauth")
+    if provider == "rss":
+        _require_web_url((fields or {}).get("url", ""))
     acct: dict[str, Any] = {
         "id": uuid.uuid4().hex[:12],
         "provider": provider,
@@ -467,7 +480,7 @@ def verify_password_account(acct: dict[str, Any]) -> str | None:
             return "this Mac"
         if p == "rss":
             import urllib.request
-            with urllib.request.urlopen(acct["url"], timeout=20) as r:
+            with urllib.request.urlopen(_require_web_url(acct["url"]), timeout=20) as r:
                 head = r.read(65536)
             if b"<rss" not in head and b"<feed" not in head:
                 raise ValueError("URL doesn't look like an RSS/Atom feed")
@@ -1208,10 +1221,9 @@ def _poll_imessage(acct: dict[str, Any], cur: dict[str, Any]) -> tuple[list[dict
 def _parse_feed(acct: dict[str, Any], raw: str, cur: dict[str, Any]) -> list[dict[str, Any]]:
     """RSS 2.0 + Atom, namespace-agnostic. `rss_seen` in the cursor
     dedupes across polls even after transit clears."""
-    import xml.etree.ElementTree as ET
     try:
-        root = ET.fromstring(raw)
-    except ET.ParseError as e:
+        root = safexml.fromstring(raw)
+    except ParseError as e:
         raise ValueError(f"feed parse failed: {e}") from e
 
     def tagname(el: Any) -> str:
@@ -1240,7 +1252,7 @@ def _parse_feed(acct: dict[str, Any], raw: str, cur: dict[str, Any]) -> list[dic
         except Exception:  # noqa: BLE001
             ts = _parse_iso(raw_ts) or time.time()
         out.append(_ev(
-            acct, eid=hashlib.sha1(eid.encode()).hexdigest()[:16],
+            acct, eid=hashlib.sha1(eid.encode(), usedforsecurity=False).hexdigest()[:16],
             stream=acct.get("label") or "feed", ts=ts, sender="",
             subject=d.get("title", ""),
             text=_strip_html(d.get("description") or d.get("summary")
