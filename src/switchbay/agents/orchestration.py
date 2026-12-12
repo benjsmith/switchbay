@@ -4884,13 +4884,11 @@ async def execute(
                         failed.add(node.node_id)
                         return
                     cancelled = True
-                    # Stop leaves in-flight nodes pending so Start
-                    # retries them. Dismiss / crash still fail them.
-                    if not (
-                        parent
-                        and parent.get("user_cancel")
-                        and not parent.get("user_dismiss")
-                    ):
+                    # Stop and a process stop (a cancel nobody asked
+                    # for, such as SIGTERM) leave in-flight nodes
+                    # pending, so Start or resume restarts them.
+                    # Dismiss still fails them.
+                    if parent and parent.get("user_dismiss"):
                         failed.add(node.node_id)
                     return
                 if isinstance(rec, BaseException):

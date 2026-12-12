@@ -366,8 +366,11 @@ from the report so a user can check for unsourced leaps.
 
 Run checkpoints still live under the machine-local `runs/<orchestration_id>/`
 directory (`plan.json`, `results.json`, `blackboard.json`, per-node artifacts). A
-crash or daemon restart can **resume** the DAG and skip finished nodes;
-a user cancel is stored as cancelled and is not auto-resumed. The parent
+crash or daemon restart can **resume** the DAG and skip finished nodes.
+A node that was running when the process stopped, including a stop by
+SIGTERM, runs again from its start; a tool call it had already made can
+run a second time. A user cancel is stored as cancelled and is not
+auto-resumed. The parent
 Run is the **chief of staff** and is **not** capped at 15 minutes: it
 keeps spawning investigators / verifiers / synthesizers until the
 synthesizer emits `OBJECTIVE_MET: yes`, marginal utility drops to zero

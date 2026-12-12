@@ -3,6 +3,24 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-12 — v0.18.0
+
+**Migration:** none. A run interrupted before this release keeps the
+nodes it marked failed; they are not rerun.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Changed
+
+- **Resume restarts a node cut off by a process stop** — when the daemon
+  is stopped mid-run (SIGTERM, restart) without you pressing Stop or
+  Dismiss, the nodes that were running stay pending instead of being
+  marked failed, and resume runs them again from their start. A tool call
+  such a node had already made can run a second time. Dismiss still
+  fails in-flight nodes.
+
 ## 2026-12-10 — v0.17.0
 
 **Migration:** none. Proposals made before this release have no recorded
