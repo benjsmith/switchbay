@@ -650,6 +650,57 @@ async def test_process_stop_checkpoint_is_interrupted_not_cancelled(tmp_path: Pa
 
 
 @pytest.mark.asyncio
+async def test_process_stop_then_resume_restarts_in_flight_node(tmp_path: Path, monkeypatch):
+    """A cancel nobody asked for leaves the in-flight node pending, so
+    resume runs it again instead of skipping it as failed."""
+    monkeypatch.setattr(
+        "switchbay.modestore.resolve_for_difficulty", lambda *a, **k: (None, None),
+    )
+
+    class Slow(ScriptedProvider):
+        async def chat_stream(self, req):
+            self.calls.append(req)
+            await asyncio.sleep(60)
+            yield base.TextChunk(text="late")
+            yield base.DoneChunk(stop_reason="end_turn")
+
+    plan = orchestration.plan_fixed_fanout(
+        "t", [{"description": "a"}], orchestration_id="run-int3",
+    )
+    app = _app()
+    app["runs"]["run-int3"] = {
+        "run_id": "run-int3", "status": "running", "started_at": 0.0,
+        "provider": "openai", "model": "fake",
+    }
+    task = asyncio.create_task(orchestration.execute(
+        plan, app=app, workspace=tmp_path, thread_id="th",
+        parent_run_id="run-int3", default_provider=Slow(["ok"]),
+        default_model="fake",
+    ))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    ck = orchestration.load_checkpoint(tmp_path, "run-int3")
+    assert ck is not None
+    assert ck["status"]["phase"] == "interrupted"
+    assert ck["status"]["failed"] == []
+
+    prov = ScriptedProvider(["A done", "merged"])
+    result = await orchestration.execute(
+        plan, app=_app(), workspace=tmp_path, thread_id="th",
+        parent_run_id="run-int3", default_provider=prov, default_model="fake",
+        resume=True,
+    )
+    assert result.ok
+    ck = orchestration.load_checkpoint(tmp_path, "run-int3")
+    assert ck["status"]["failed"] == []
+    assert "w0" in ck["status"]["completed"]
+
+
+@pytest.mark.asyncio
 async def test_parent_cancel_cancels_outstanding_children(tmp_path: Path, monkeypatch):
     """Stop on the parent must cancel in-flight siblings, not leave them streaming."""
     monkeypatch.setattr(
