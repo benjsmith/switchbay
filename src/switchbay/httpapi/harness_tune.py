@@ -156,7 +156,7 @@ def _artifact_for_tool(
     """Map a completed agent tool call to a `protocol.artifact`
     broadcast (Zen's pulse badge — kind + label + a ready-to-apply
     selection so the jump lands on the exact artifact). Returns None
-    for non-artifact tools.
+    for non-artifact tools, including every read-only tool.
 
     `output` is available on the daemon-executed (HTTP-provider)
     path; the CLI-provider stream only SEES the call (the MCP
@@ -189,17 +189,9 @@ def _artifact_for_tool(
             if isinstance(sid, str) and sid else None
         )
         return protocol.artifact("sketch", f"sketch · {sname}", sel)
-    if name == "read_wiki_page":
-        rel = str(out.get("page") or tinput.get("page") or "").replace("\\", "/")
-        if "wiki/" in rel:
-            rel = rel[rel.find("wiki/"):]
-        if rel.startswith("wiki/") and rel.endswith(".md"):
-            page_id = rel[len("wiki/"):-len(".md")]
-            label = str(out.get("title") or page_id)
-            return protocol.artifact(
-                "markdown", f"page · {label}",
-                {"kind": "page", "id": page_id, "path": rel},
-            )
+    # Reads (read_wiki_page, search_wiki, graph walks) are not artifacts:
+    # announcing one would move the user's selection and switch their
+    # tab while the agent works in the background.
     return None
 
 def _wiki_artifact_for_write(workspace: Path, file_path: str) -> dict[str, Any] | None:

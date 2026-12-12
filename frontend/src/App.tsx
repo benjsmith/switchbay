@@ -1481,6 +1481,16 @@ export default function App() {
           if (tries > 0) window.setTimeout(() => focus(tries - 1), 60);
         };
         focus(10);
+      } else if (msg.type === "open_reviews") {
+        // /reviews or the agent's open_reviews tool re-added the Reviews
+        // tab. It arrived via the preceding hello; retry the switch
+        // briefly until React settles it in.
+        if (msg.workspace && !sameWorkspace(msg.workspace, focusedWsRef.current)) return;
+        const focus = (tries: number) => {
+          if (switchToKindRef.current?.("report")) return;
+          if (tries > 0) window.setTimeout(() => focus(tries - 1), 60);
+        };
+        focus(10);
       } else if (msg.type === "open_intro") {
         // /intro (or the first-install seed) added the Intro tab — focus
         // it. Like open_report, the tab arrived via the preceding hello,

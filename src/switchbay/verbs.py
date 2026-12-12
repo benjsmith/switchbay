@@ -564,6 +564,18 @@ register(Verb(
 
 
 register(Verb(
+    name="reviews",
+    aliases=["review"],
+    description=(
+        "Open the Reviews tab — proposed wiki pages and reports waiting "
+        "for a look. Closing the tab accepts what is left; this brings "
+        "the tab back."
+    ),
+    handler=_action_stub,
+))
+
+
+register(Verb(
     name="library",
     aliases=["lib", "portfolio"],
     description=(

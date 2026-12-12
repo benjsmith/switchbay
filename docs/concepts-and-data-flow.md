@@ -453,6 +453,21 @@ link**.
   the MCP subprocess (Claude Code / Grok Build); either way the daemon
   scans for reports produced during the run and opens the tab, so the
   path is identical no matter who's driving.
+- **Kept in the Library on request** — a report from `create_report`
+  lives in machine-local state and shows in the tab titled **Reviews**,
+  next to proposed wiki pages. When you ask for a report to be kept or
+  put in the Library, the agent calls `save_report_to_library`, which
+  copies it to `reports/<slug>/` in the workspace. The Library tab lists
+  everything under `reports/`, `slideshows/` and `worksheets/`, plus
+  generated plots. `/report-doc promote <id>` does the same by hand.
+- **Reopening Reviews** — closing the Reviews tab accepts the drafts
+  still in it and removes the tab. Type `/reviews`, or ask the agent to
+  open Reviews, to bring it back.
+
+The agent's reads (wiki pages, searches, graph walks) run in the
+background: they don't change your selection or switch your tab. Only a
+result the agent made, such as a plot, sheet, sketch, slideshow or
+report, announces itself.
 
 ---
 

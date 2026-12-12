@@ -302,6 +302,64 @@ register(Tool(
 ))
 
 
+def _save_report_to_library(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    from . import report_packages
+    rid = str(payload.get("report_id") or "").strip()
+    slug = str(payload.get("slug") or "").strip() or None
+    if not rid:
+        return {"ok": False, "error": "report_id is required (from create_report)"}
+    if slug is not None and not report_packages.is_valid_slug(slug):
+        return {"ok": False, "error": f"invalid slug {slug!r}: use letters, digits, '.', '_' or '-'"}
+    try:
+        res = report_packages.import_from_ephemeral(workspace, rid, slug=slug)
+    except FileNotFoundError:
+        return {"ok": False, "error": f"no report {rid!r}; call create_report first"}
+    return {**res, "note": f"Saved in the Library as reports/{res['slug']}/."}
+
+
+register(Tool(
+    name="save_report_to_library",
+    description=(
+        "Save a report made with create_report into the workspace "
+        "Library, where it is kept as reports/<slug>/ and listed in "
+        "the Library tab. create_report alone only shows the report in "
+        "the Reviews tab; use this when the user asks for the report "
+        "to be kept, published or put in the Library. Saving again "
+        "with the same slug replaces that Library entry."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "report_id": {"type": "string", "description": "The report_id create_report returned."},
+            "slug": {"type": "string", "description": "Optional folder name under reports/. Defaults to the title."},
+        },
+        "required": ["report_id"],
+    },
+    handler=_save_report_to_library,
+))
+
+
+def _open_reviews(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    from . import proposals, tabstore
+    tab = tabstore.add_report_tab(workspace)
+    if tab is None:
+        return {"ok": False, "error": "could not update the workspace tab list"}
+    return {"ok": True, "tab": "Reviews",
+            "pending_reviews": proposals.has_proposed(workspace)}
+
+
+register(Tool(
+    name="open_reviews",
+    description=(
+        "Reopen the Reviews tab (proposed wiki pages and reports) and "
+        "bring it to the front. Use it when the user asks to see "
+        "Reviews, including after they closed the tab."
+    ),
+    input_schema={"type": "object", "properties": {}},
+    handler=_open_reviews,
+))
+
+
 def _create_slideshow(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     title = str(payload.get("title") or "").strip()
     raw_slides = _parse_json_value(payload.get("slides"))
@@ -2453,20 +2511,48 @@ def _read_wiki_page(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_LIST_PAGES_DEFAULT = 150
+_LIST_PAGES_MAX = 200
+
+
 def _list_wiki_pages(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    """One page of the wiki catalogue plus the full total.
+
+    "total" and "by_type" always cover the whole wiki, so a caller
+    can tell how much it has not seen yet and ask for "next_offset".
+    """
     want = str(payload.get("type") or "").strip().casefold() or None
-    out = []
+    try:
+        offset = max(0, int(payload.get("offset") or 0))
+    except (TypeError, ValueError):
+        offset = 0
+    try:
+        limit = int(payload.get("limit") or _LIST_PAGES_DEFAULT)
+    except (TypeError, ValueError):
+        limit = _LIST_PAGES_DEFAULT
+    limit = max(1, min(limit, _LIST_PAGES_MAX))
+    matched: list[dict[str, Any]] = []
+    by_type: dict[str, int] = {}
     for rel, p in _iter_wiki_pages(workspace):
         try:
             title, ptype = _page_meta(p.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
+        key = ptype or "untyped"
+        by_type[key] = by_type.get(key, 0) + 1
         if want and (ptype or "").casefold() != want:
             continue
-        out.append({"page": rel, "title": title or Path(rel).stem, "type": ptype})
-        if len(out) >= 400:
-            break
-    return {"pages": out, "count": len(out)}
+        matched.append({"page": rel, "title": title or Path(rel).stem, "type": ptype})
+    pages = matched[offset:offset + limit]
+    end = offset + len(pages)
+    return {
+        "pages": pages,
+        "count": len(pages),
+        "total": len(matched),
+        "offset": offset,
+        "next_offset": end if end < len(matched) else None,
+        "by_type": dict(sorted(by_type.items())),
+    }
 
 
 # ── In-process knowledge graph (multi-hop) ───────────────────────────
@@ -2766,13 +2852,19 @@ register(Tool(
     description=(
         "List the wiki's pages (path, title, type), optionally "
         "filtered by type (concept, entity, fact, evidence, analysis, "
-        "note, source…). Good for an overview of what the workspace "
-        "knows; use search_wiki for topical questions."
+        "note, source…). Returns one batch of results: 'total' is the "
+        "number of matching pages in the whole wiki and 'by_type' "
+        "counts every page by type. When 'next_offset' is not null, "
+        "call again with that offset to see the rest. Use this to "
+        "survey the whole knowledge base; use search_wiki for topical "
+        "questions."
     ),
     input_schema={
         "type": "object",
         "properties": {
             "type": {"type": "string", "description": "Optional page type filter."},
+            "offset": {"type": "integer", "description": "Skip this many matching pages (default 0)."},
+            "limit": {"type": "integer", "description": "Pages to return (default 150, max 200)."},
         },
     },
     handler=_list_wiki_pages,

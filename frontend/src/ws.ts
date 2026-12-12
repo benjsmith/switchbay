@@ -282,6 +282,10 @@ export type OpenReport = {
  *  focus it. The tab itself loads `/api/intro`. */
 export type OpenIntro = { type: "open_intro" };
 
+/** The Reviews tab was added back (via /reviews or the agent's
+ *  open_reviews tool) — focus it. */
+export type OpenReviews = { type: "open_reviews"; workspace?: string };
+
 export type OpenComms = { type: "open_comms" };
 
 export type CommsReviewEvent = {
@@ -621,6 +625,7 @@ export type ServerMessage =
   | GraphProgress
   | OpenReport
   | OpenIntro
+  | OpenReviews
   | OpenComms
   | CommsReviewEvent
   | OpenHtmlDeck
