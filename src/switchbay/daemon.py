@@ -59,6 +59,7 @@ from .httpapi.guard import (
     _origin_guard,
     _harden_response,
     _cross_site_request,
+    _navigable_from_other_site,
 )
 
 from .httpapi.workspace_files import (
@@ -69,6 +70,9 @@ from .httpapi.workspace_files import (
     handle_tree,
     handle_file,
     handle_file_save,
+    handle_file_opened,
+    handle_file_hydrate,
+    _opened_target,
     handle_mode,
     _compose_mode,
 )
@@ -77,7 +81,10 @@ from .httpapi.graph_cache import (
     handle_curation_history,
     _put_graph_cache,
     handle_graph_data,
+    handle_graph_refresh,
     handle_graph_rebuild,
+    _graph_workspace,
+    _cached_graph,
 )
 
 from .httpapi.fs_page import (
@@ -192,6 +199,7 @@ from .httpapi.plots import (
     handle_sketch_command,
     handle_sheet_save_csv,
     handle_plots_list,
+    handle_plots_backfill,
     handle_plot_thumb,
     handle_plot_figure,
     handle_plot_get,
@@ -372,6 +380,7 @@ from .httpapi.llm_http import (
     _effective_model,
     _oneshot_json,
     handle_llm_providers,
+    handle_llm_providers_refresh,
     handle_llm_harness,
     handle_llm_set_default,
     handle_llm_set_key,
@@ -1192,16 +1201,19 @@ def build_app(workspace: Path) -> web.Application:
     # build_app non-blocking and lets the server bind promptly.
     app.router.add_get("/api/health", handle_health)
     app.router.add_get("/api/admin-policy", handle_admin_policy)
-    app.router.add_get("/api/versions", handle_versions)
+    app.router.add_post("/api/versions", handle_versions)
     app.router.add_get("/api/tree", handle_tree)
     app.router.add_get("/api/file", handle_file)
     app.router.add_post("/api/quit", handle_quit)
     app.router.add_post("/api/restart", handle_restart)
-    app.router.add_get("/api/update/check", handle_update_check)
+    app.router.add_post("/api/update/check", handle_update_check)
     app.router.add_post("/api/update", handle_update)
     app.router.add_post("/api/file", handle_file_save)
+    app.router.add_post("/api/file/opened", handle_file_opened)
+    app.router.add_post("/api/file/hydrate", handle_file_hydrate)
     app.router.add_get("/api/mode", handle_mode)
     app.router.add_get("/api/graph/data", handle_graph_data)
+    app.router.add_post("/api/graph/refresh", handle_graph_refresh)
     app.router.add_get("/api/curation/history", handle_curation_history)
     app.router.add_post("/api/graph/build", handle_graph_rebuild)
     app.router.add_get("/api/page", handle_page_get)
@@ -1236,7 +1248,7 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/streams/add", handle_streams_add)
     app.router.add_get("/api/streams/oauth/callback", handle_streams_oauth_callback)
     app.router.add_post("/api/streams/{account_id}/remove", handle_streams_remove)
-    app.router.add_get("/api/streams/{account_id}/login", handle_streams_login)
+    app.router.add_post("/api/streams/{account_id}/login", handle_streams_login)
     app.router.add_post("/api/streams/{account_id}/poll", handle_streams_poll)
     app.router.add_post("/api/streams/{account_id}/curate", handle_streams_curate)
     app.router.add_post("/api/streams/{account_id}/auto", handle_streams_auto)
@@ -1271,15 +1283,15 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/localllm/reasoning", handle_localllm_reasoning)
     app.router.add_get("/api/localllm/harness", handle_localllm_harness)
     app.router.add_post("/api/localllm/harness", handle_localllm_harness)
-    app.router.add_get("/api/local-models/search", handle_local_models_search)
+    app.router.add_post("/api/local-models/search", handle_local_models_search)
     app.router.add_post("/api/local-models/resolve", handle_local_models_resolve)
     app.router.add_post("/api/local-models/discover", handle_local_models_discover)
     app.router.add_post("/api/local-models/remove", handle_local_models_remove)
     app.router.add_post("/api/local-models/activate", handle_local_models_activate)
     app.router.add_post("/api/localllm/control", handle_localllm_control)
-    app.router.add_get("/api/local-models/verify", handle_local_models_verify)
+    app.router.add_post("/api/local-models/verify", handle_local_models_verify)
     app.router.add_post("/api/local-models/prompt", handle_local_models_prompt_ack)
-    app.router.add_get("/api/share/status", handle_share_status)
+    app.router.add_post("/api/share/status", handle_share_status)
     app.router.add_get("/api/share/preview", handle_share_preview)
     app.router.add_post("/api/share/publish", handle_share_publish)
     app.router.add_post("/api/workspaces/merge", handle_workspaces_merge)
@@ -1306,6 +1318,7 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/plot/command", handle_plot_command)
     app.router.add_post("/api/sketch/command", handle_sketch_command)
     app.router.add_get("/api/plots", handle_plots_list)
+    app.router.add_post("/api/plots/backfill", handle_plots_backfill)
     app.router.add_get("/api/plots/{plot_id}/thumb", handle_plot_thumb)
     app.router.add_get("/api/plot/figure", handle_plot_figure)
     app.router.add_get("/api/plot", handle_plot_get)
@@ -1402,6 +1415,7 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_get("/api/db/introspect", handle_db_introspect)
     app.router.add_post("/api/db/query", handle_db_query)
     app.router.add_get("/api/llm/providers", handle_llm_providers)
+    app.router.add_post("/api/llm/providers/refresh", handle_llm_providers_refresh)
     app.router.add_post("/api/llm/key", handle_llm_set_key)
     app.router.add_delete("/api/llm/key", handle_llm_delete_key)
     app.router.add_post("/api/llm/test", handle_llm_test)
@@ -1704,6 +1718,26 @@ def build_app(workspace: Path) -> web.Application:
         asyncio.create_task(_migrate_figures(_app, _app["workspace"]))
         asyncio.create_task(_migrate_legacy_decks(_app, _app["workspace"]))
     app.on_startup.append(_startup_figures_migration)
+
+    # Derived pages and caches the read routes only read. Built once for
+    # the boot workspace, in the background (startup hooks must not block
+    # before the socket binds): figure pages for plots that predate them,
+    # and the curation-history replay.
+    async def _startup_warm_derived(_app: web.Application) -> None:
+        async def _run() -> None:
+            ws: Path = _app["workspace"]
+            try:
+                created = await asyncio.to_thread(
+                    plot_gallery.backfill_figure_docs, ws,
+                )
+                if created:
+                    await _broadcast(_app, protocol.files_changed())
+            except Exception:  # noqa: BLE001
+                log.exception("figure page backfill failed for %s", ws)
+            await _warm_curation_history(ws)
+
+        _app["_warm_derived_task"] = asyncio.create_task(_run())
+    app.on_startup.append(_startup_warm_derived)
 
     # Managed local model server: if a localllm config exists, bring
     # that backend up with the daemon (llama-server or mlx_lm.server).

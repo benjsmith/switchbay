@@ -378,7 +378,7 @@ async def handle_localllm_harness(request: web.Request) -> web.Response:
         if not text:
             return web.json_response({"error": "empty harness"}, status=400)
         await asyncio.to_thread(localllm.save_harness, text)
-    text = await asyncio.to_thread(localllm.load_harness)
+    text = await asyncio.to_thread(localllm.read_harness)
     return web.json_response({
         "text": text,
         "lines": len(text.splitlines()),

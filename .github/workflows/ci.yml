@@ -135,12 +135,13 @@ jobs:
               raise SystemExit(f"expected 5 passing meta-ontology legend tests, no skips: {meta}")
           print("meta-ontology legend: 3/3 (no skips)")
           PY
-      - name: Frontend Node tests (13)
+      - name: Frontend Node tests (19)
         working-directory: frontend
         run: |
           set -euo pipefail
           node --experimental-strip-types --test --test-reporter tap \
             src/lib/uploadVault.test.ts \
+            src/lib/daemonReads.test.ts \
             src/widgets/agents/agentSpace.test.ts \
             src/widgets/vega/prepareSpec.test.ts > "${RUNNER_TEMP}/frontend-node.tap"
           cat "${RUNNER_TEMP}/frontend-node.tap"
@@ -154,9 +155,9 @@ jobs:
                   if ln.startswith(f"# {key} "):
                       meta[key] = int(ln.split()[-1])
           bad = any(meta.get(k, 0) for k in ("fail", "skipped", "todo", "cancelled"))
-          if bad or meta.get("pass") != 13 or "1..13" not in lines:
-              raise SystemExit(f"expected 13 passing frontend Node tests, no skips: {meta}")
-          print("frontend node: 13/13 (no skips)")
+          if bad or meta.get("pass") != 19 or "1..19" not in lines:
+              raise SystemExit(f"expected 19 passing frontend Node tests, no skips: {meta}")
+          print("frontend node: 19/19 (no skips)")
           PY
       - name: Plot search Node tests (4)
         working-directory: frontend

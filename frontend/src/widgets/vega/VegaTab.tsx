@@ -1,3 +1,4 @@
+import { backfillFigurePages } from "../../lib/daemonReads";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useSelection } from "../../selection/SelectionContext";
 import PlotAdjustDialog from "./PlotAdjustDialog";
@@ -551,6 +552,7 @@ export default function VegaTab() {
 
   const reloadList = useCallback(async () => {
     try {
+      await backfillFigurePages();
       const r = await fetch("/api/plots");
       if (!r.ok) { setListError(`HTTP ${r.status}`); return; }
       const body = (await r.json()) as { plots?: PlotMeta[]; extracted?: ExtractedFigure[] };

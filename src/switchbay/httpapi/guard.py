@@ -136,15 +136,31 @@ async def _harden_response(request: web.Request, response: web.StreamResponse) -
     response.headers["Content-Security-Policy"] = ISOLATED_PAGE_CSP
     response.headers["X-Frame-Options"] = "SAMEORIGIN"
 
+# The one data route another site's redirect legitimately lands on.
+OAUTH_CALLBACK_PATH = "/api/streams/oauth/callback"
+# Prefixes a page on another site has no reason to navigate to: the JSON
+# API, the same-origin embed proxy, the socket and the figure files.
+_NO_CROSS_SITE_NAVIGATION = ("/api/", "/embed", "/ws", "/figures/")
+
+def _navigable_from_other_site(path: str) -> bool:
+    """A link on another site may open the app shell. It may not point a
+    browser at an API, embed or file route: a navigation carries cookies
+    and no CORS check, so it is the one request a hostile page can still
+    send. The OAuth redirect back from a provider is the exception."""
+    if path == OAUTH_CALLBACK_PATH:
+        return True
+    return not path.startswith(_NO_CROSS_SITE_NAVIGATION) and path != "/ws"
+
 def _cross_site_request(request: web.Request) -> bool:
-    """True for a request another site caused that is not a plain link
-    click. Browsers label every request; a navigation by GET (a link, or
-    the OAuth redirect back) is the only cross-site request we accept."""
+    """True for a request another site caused that we refuse. Browsers
+    label every request. Only a navigation by GET to the app shell, or
+    the OAuth redirect back, is accepted from another site."""
     if request.headers.get("Sec-Fetch-Site") != "cross-site":
         return False
     return not (
         request.method in ("GET", "HEAD")
         and request.headers.get("Sec-Fetch-Mode") == "navigate"
+        and _navigable_from_other_site(request.path)
     )
 
 @web.middleware

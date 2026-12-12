@@ -108,7 +108,7 @@ async def handle_restart(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 async def handle_versions(request: web.Request) -> web.Response:
-    """GET /api/versions — running Switch Bay / curiosity-engine /
+    """POST /api/versions — running Switch Bay / curiosity-engine /
     curiosity-merge versions for the Help panel.
 
     Local metadata first (git tag / the skill's own CHANGELOG). A skill
@@ -136,8 +136,9 @@ async def handle_versions(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "components": components})
 
 async def handle_update_check(request: web.Request) -> web.Response:
-    """GET /api/update/check — compare running versions to GitHub latest
-    releases (Switch Bay, curiosity-engine, curiosity-merge). Read-only."""
+    """POST /api/update/check — compare running versions to GitHub latest
+    releases (Switch Bay, curiosity-engine, curiosity-merge). Changes
+    nothing, but it contacts GitHub, so it is not a GET."""
     blocked = _daemon_ns._policy_block("in_app_update")
     if blocked:
         return blocked

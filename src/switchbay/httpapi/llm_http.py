@@ -151,14 +151,13 @@ async def _oneshot_json(
         return None
     return parsed if isinstance(parsed, dict) else None
 
-async def handle_llm_providers(request: web.Request) -> web.Response:
-    # has_key() for local backends can walk a large HF cache — keep it
-    # off the event loop so the Agent Dashboard does not freeze.
+async def handle_llm_providers_refresh(request: web.Request) -> web.Response:
+    """Refresh the model list of every provider that has a key and a
+    stale cache, and wait for it. Split from the provider list, which
+    only reads: Settings and the rail picker call this when the list says
+    models_fresh is false, so the first open after a new-Mac install
+    isn't a 24h-stale suggestion list."""
     providers = await asyncio.to_thread(llmgateway.list_providers)
-    # Available providers must show a live model list (Settings and
-    # the rail picker share this payload). Await a refresh when the
-    # cache is stale so the first open after a new-Mac install isn't
-    # a 24h-stale suggestion list. Unavailable providers stay cheap.
     stale = [
         p["id"] for p in providers
         if p.get("has_key") and not model_cache.get_cached(p["id"])[1]
@@ -168,14 +167,18 @@ async def handle_llm_providers(request: web.Request) -> web.Response:
             *(model_cache.refresh(pid) for pid in stale),
             return_exceptions=True,
         )
+    return web.json_response({"ok": True, "refreshed": stale})
+
+async def handle_llm_providers(request: web.Request) -> web.Response:
+    # has_key() for local backends can walk a large HF cache — keep it
+    # off the event loop so the Agent Dashboard does not freeze.
+    providers = await asyncio.to_thread(llmgateway.list_providers)
     for p in providers:
         pid = p["id"]
         p["chosen_model"] = llm_config.get_model(pid)
         models, fresh = model_cache.get_cached(pid)
         p["models"] = models
         p["models_fresh"] = fresh
-        if not fresh:
-            model_cache.kick_background_refresh(pid)
     current = _daemon_ns._resolve_default_provider()
     default_model = _daemon_ns._effective_model(current)
     # Effective routing: CE actions + micro-edits may deliberately run

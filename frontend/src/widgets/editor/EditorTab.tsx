@@ -1,3 +1,4 @@
+import { loadGraph, reportFileOpened, requestHydration } from "../../lib/daemonReads";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { marked } from "marked";
 import { sanitizeHtml } from "../../lib/sanitizeHtml";
@@ -132,8 +133,7 @@ export default function EditorTab({ tab }: { tab?: TabSpec } = {}) {
   // the cached state.
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/graph/data")
-      .then(async (r) => (r.ok ? ((await r.json()) as GraphData) : null))
+    loadGraph<GraphData>(null)
       .then((d) => { if (!cancelled && d) setGraphData(d); })
       .catch(() => { /* fresh workspace, no wiki/ — fine */ });
     return () => { cancelled = true; };
@@ -310,13 +310,17 @@ export default function EditorTab({ tab }: { tab?: TabSpec } = {}) {
           if (r.status === 202 && body.syncing) {
             if (!cancelled) {
               setState({ kind: "syncing", service: body.service ?? null });
+              void requestHydration(path, isMarkdownPage ? "page" : "file");
               retry = setTimeout(load, 1500);
             }
             return;
           }
           if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
           const content = body.content ?? body.text ?? "";
-          if (!cancelled) setState({ kind: "ready", original: content, draft: content });
+          if (!cancelled) {
+            setState({ kind: "ready", original: content, draft: content });
+            void reportFileOpened(path, isMarkdownPage ? "page" : "file");
+          }
         })
         .catch((e: Error) => {
           if (!cancelled) setState({ kind: "error", message: e.message });

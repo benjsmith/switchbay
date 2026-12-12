@@ -3,6 +3,72 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-12 — v0.22.4
+
+**Migration:** none for the app. A script that calls one of the routes
+listed under Changed must use POST.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Security
+
+- **A GET request no longer changes anything** — a page on another site
+  can make a browser send a plain GET to the daemon, with no cross-origin
+  check on the way in. Several GET routes did work when asked: building
+  and rebuilding the graph (which can create a virtual environment and
+  start processes), writing figure pages, thumbnails and sketch pictures
+  to disk, recording a file as opened and triggering the ingest that
+  follows an outside edit, downloading a cloud-sync placeholder,
+  refreshing model lists, seeding the model harness file, updating desk
+  records, starting an OAuth login, and reaching GitHub or Hugging Face.
+  Each of these now happens on a POST, or not at all (see Changed). The
+  reads that remain look something up and return it.
+- **A link on another site can open only the app shell** — the daemon
+  accepted any top-level GET navigation from another site. It now accepts
+  one only for the app's own pages, the OAuth redirect back and the public
+  discovery documents. The API, the embedded skill panels, the socket and
+  the figure files refuse it.
+- **A test walks the route table** — every GET route has to be on a
+  reviewed list, and each one is called with a before-and-after snapshot
+  of the home directory and a record of every process and outbound
+  connection it starts.
+- **The OAuth callback stays a GET, and is covered by tests** — a
+  provider redirects the browser back with a GET. It acts only on a state
+  value this daemon issued, once, within ten minutes (the existing single
+  use state and PKCE verifier); tests now cover an unknown state, a
+  reused state, an expired one, and a missing code.
+
+### Changed
+
+- These routes are POST instead of GET: `/api/update/check`, `/api/versions`,
+  `/api/local-models/search`, `/api/local-models/verify`, `/api/share/status` and
+  `/api/streams/{id}/login`. They contact other hosts, start processes
+  or register a login. The app's own callers are updated.
+- `GET /api/graph/data` and `GET /api/curation/history` serve what is cached and
+  never build. When no graph has been built the answer is 404 with
+  `needs_build`; `POST /api/graph/refresh` builds it, or revalidates a cached
+  one in the background. The curation history is built when a workspace
+  opens, at startup and by that refresh.
+- `GET /api/file` and `GET /api/page` only read. The editor reports an
+  opened file with `POST /api/file/opened` (so an outside edit is noticed
+  later) and starts a placeholder download with `POST /api/file/hydrate`.
+  Outside-edit detection now begins when the Editor opens a file, not
+  when any other view reads it.
+- `GET /api/plots`, `GET /api/library` and `GET /api/library/search` only list.
+  Figure pages for plots that lack one are written at startup and by
+  `POST /api/plots/backfill`, which the Library and Plot tabs call first.
+- `GET /api/llm/providers` reports each model list and whether it is fresh;
+  `POST /api/llm/providers/refresh` refreshes the stale ones, which Settings,
+  the rail picker and the Agents tab ask for.
+- Sketch pictures at `/figures/<id>.png` and plot thumbnails are rendered
+  for the request and kept in memory, not written to the workspace.
+- `GET /api/localllm/harness` returns the default harness text without
+  creating the file, `GET /api/desks` reports a desk's real state without
+  saving it, and the Curiosity Engine and okstratr status routes no
+  longer create the state directory.
+
 ## 2026-12-12 — v0.22.3
 
 **Migration:** none.

@@ -1,3 +1,4 @@
+import { loadGraph } from "../lib/daemonReads";
 import { useEffect, useRef, useState } from "react";
 import type { Workspaces } from "../ws";
 import { toast } from "../lib/toast";
@@ -219,7 +220,7 @@ function ShareDialog({ onClose }: { onClose: () => void }) {
 
   const refresh = async (): Promise<ShareStatus | null> => {
     try {
-      const r = await fetch("/api/share/status");
+      const r = await fetch("/api/share/status", { method: "POST" });
       if (!r.ok) return null;
       const b = (await r.json()) as ShareStatus;
       setSt(b);
@@ -541,11 +542,7 @@ export default function WorkspaceSwitcher({
     if (path === workspaces.active) return;
     if (prefetched.current.has(path)) return;
     prefetched.current.add(path);
-    void fetch(
-      `/api/graph/data?workspace=${encodeURIComponent(path)}`,
-      { cache: "force-cache" },
-    )
-      .then((r) => r.ok ? r.json() : null)
+    void loadGraph<unknown>(path, { cache: "force-cache" })
       .then((data) => {
         if (!data) return;
         window.dispatchEvent(new CustomEvent("sy:graph-prefetched", {

@@ -1,3 +1,4 @@
+import { loadProviders } from "../lib/daemonReads";
 import React, { useEffect, useRef, useState } from "react";
 import WebPolicyToggle from "../widgets/WebPolicyToggle";
 import { ExclusionRules, PresidioSetting } from "./LeakageControls";
@@ -124,9 +125,8 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
 
   useEffect(() => {
     if (!open) return;
-    fetch("/api/llm/providers")
-      .then((r) => r.json())
-      .then((b: ProvidersBody) => {
+    loadProviders<ProvidersBody>()
+      .then((b) => {
         const providers = Array.isArray(b?.providers) ? b.providers : [];
         setInfo({ ...b, providers });
       })
@@ -136,12 +136,11 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
   if (!open) return null;
 
   const refresh = async () => {
-    const r = await fetch("/api/llm/providers");
-    if (r.ok) {
-      const b = (await r.json()) as ProvidersBody;
+    try {
+      const b = await loadProviders<ProvidersBody>();
       const providers = Array.isArray(b?.providers) ? b.providers : [];
       setInfo({ ...b, providers });
-    }
+    } catch { /* keep the list already shown */ }
   };
 
   const saveKey = async (id: string) => {
@@ -2798,7 +2797,7 @@ function LocalModelPanel({
       const qs = new URLSearchParams({
         q, backend, sort, limit,
       });
-      const r = await fetch(`/api/local-models/search?${qs}`);
+      const r = await fetch(`/api/local-models/search?${qs}`, { method: "POST" });
       const b = await r.json().catch(() => ({} as {
         error?: string; results?: SearchHit[];
       }));
@@ -4856,7 +4855,7 @@ function StreamsPanel({ open }: { open: boolean }) {
   };
 
   const connect = async (id: string) => {
-    const b = await call("connect", `/api/streams/${id}/login`);
+    const b = await call("connect", `/api/streams/${id}/login`, { method: "POST" });
     const url = b && typeof b.auth_url === "string" ? b.auth_url : null;
     if (url) window.open(url, "_blank", "noopener");
   };

@@ -14,6 +14,7 @@
  * without re-running the queries client-side.
  */
 
+import { loadGraph } from "../../lib/daemonReads";
 import type * as duckdb from "@duckdb/duckdb-wasm";
 
 export type FileRow = { path: string; size: number; mtime: number; ext: string };
@@ -61,7 +62,7 @@ export async function seed(
 ): Promise<WorkspaceStats> {
   const [filesRes, graphRes] = await Promise.all([
     fetch("/api/fs/inventory").then((r) => r.json()) as Promise<{ files: FileRow[] }>,
-    fetch("/api/graph/data").then((r) => r.ok ? r.json() : { nodes: [] }) as Promise<{ nodes: PageRow[] }>,
+    loadGraph<{ nodes: PageRow[] }>(null).catch(() => ({ nodes: [] as PageRow[] })),
   ]);
 
   const files = filesRes.files ?? [];

@@ -22,9 +22,9 @@ from switchbay.httpapi._ns import _daemon_ns
 
 async def handle_curation_history(request: web.Request) -> web.Response:
     """Return the replayable curation timeline for the opening graph
-    animation. Cached under <ws>/.workbench/curation-history.json;
-    rebuilds in-line when the cache is missing. Cheap on the hot
-    path (cache hit is a single file read)."""
+    animation from its cache under <ws>/.workbench/curation-history.json.
+    Read-only: the cache is built when a workspace opens and refreshed
+    by POST /api/graph/refresh, never by this request."""
     qpath = request.query.get("workspace", "").strip()
     if qpath:
         target = Path(qpath).expanduser().resolve()
@@ -33,7 +33,7 @@ async def handle_curation_history(request: web.Request) -> web.Response:
         ws = target
     else:
         ws = request.app["workspace"]
-    data = await curation_history.read_or_build(ws)
+    data = await curation_history.read_cached(ws)
     if data is None:
         return web.json_response(
             {"duration": 15.0, "events": [], "source": "missing"},
@@ -58,86 +58,97 @@ def _put_graph_cache(app: web.Application, ws_key: str, data: dict) -> None:
     if str(app.get("workspace") and Path(app["workspace"]).resolve()) == ws_key:
         app["graph_data"] = data
 
-async def handle_graph_data(request: web.Request) -> web.Response:
-    """Return the workspace's data.json — stale-while-revalidate.
-
-    Order of preference (fastest to slowest):
-      1. In-memory cache from a previous build / read in this
-         daemon process (`app["graph_data_per_ws"]`).
-      2. On-disk data.json from a *previous* viewer.sh build —
-         possibly stale, but loads in milliseconds (json only —
-         no wiki FS walks on the request path).
-      3. Synchronous viewer.sh build — only when neither cache hit.
-
-    Disk-truth enrichment (resync types / inject decks / inject
-    on-disk pages) and the heavier kuzu+viewer rebuild both run
-    in background tasks. Progress is broadcast as ``graph_progress``;
-    when enrich finishes the cache is updated and ``files_changed``
-    tells the frontend to re-fetch. Large vaults (tens of thousands
-    of pages) must never wedge the PWA on first paint.
-    """
-    # Optional `?workspace=<abs-path>` arg lets the client warm
-    # another workspace's cache without changing app["workspace"].
-    # The WorkspaceSwitcher's hover-prefetch uses this so a click
-    # finds the data already hot.
+def _graph_workspace(request: web.Request) -> Path | web.Response:
+    """The workspace a graph request is about: the active one, or the
+    ?workspace=<abs-path> the WorkspaceSwitcher warms before a click."""
     qpath = request.query.get("workspace", "").strip()
-    if qpath:
-        target = Path(qpath).expanduser().resolve()
-        if not target.is_dir() or not workspaces.is_within_home(target):
-            return web.json_response({"error": "invalid workspace"}, status=400)
-        workspace: Path = target
-    else:
-        workspace = request.app["workspace"]
+    if not qpath:
+        return request.app["workspace"]
+    target = Path(qpath).expanduser().resolve()
+    if not target.is_dir() or not workspaces.is_within_home(target):
+        return web.json_response({"error": "invalid workspace"}, status=400)
+    return target
+
+def _cached_graph(app: web.Application, workspace: Path) -> dict | None:
+    """The graph bundle already in memory, else the last data.json on
+    disk (json only, no wiki walks). Never builds anything. A bundle
+    that came from disk is marked stale so the next refresh rebuilds."""
     ws_key = str(workspace.resolve())
-    cache: dict[str, dict] = request.app.setdefault("graph_data_per_ws", {})
+    cache: dict[str, dict] = app.setdefault("graph_data_per_ws", {})
     cached = cache.get(ws_key)
-    enriched: set[str] = request.app.setdefault("graph_enriched_ws", set())
-    served_from_disk = False
+    if cached is not None:
+        return cached
+    cached = cebridge.read_cached(workspace, enrich=False)
+    if cached is not None:
+        _put_graph_cache(app, ws_key, cached)
+        app.setdefault("graph_enriched_ws", set()).discard(ws_key)
+        app.setdefault("graph_stale_ws", set()).add(ws_key)
+    return cached
+
+async def handle_graph_data(request: web.Request) -> web.Response:
+    """Return the workspace's graph bundle from memory or the last
+    data.json on disk. Read-only: it never builds, enriches or starts a
+    process. When nothing is cached the answer is 404 with
+    needs_build, and the client asks for POST /api/graph/refresh.
+    """
+    workspace = _graph_workspace(request)
+    if isinstance(workspace, web.Response):
+        return workspace
+    cached = await asyncio.to_thread(_cached_graph, request.app, workspace)
     if cached is None:
-        # Hot path: json.load only. enrich=False — FS walks are minutes
-        # on a 29k-page vault and must not block the response.
-        await _daemon_ns._broadcast(request.app, protocol.graph_progress(
-            "cache", "Loading graph from cache…", workspace=ws_key,
-        ))
-        cached = await asyncio.to_thread(
-            cebridge.read_cached, workspace, enrich=False,
+        return web.json_response(
+            {"error": "no graph built yet", "needs_build": True}, status=404,
         )
-        if cached is not None:
-            _put_graph_cache(request.app, ws_key, cached)
-            enriched.discard(ws_key)  # needs background enrich
-            served_from_disk = True
+    return web.json_response(cached)
+
+async def handle_graph_refresh(request: web.Request) -> web.Response:
+    """Bring the graph up to date, stale-while-revalidate.
+
+    With a cached bundle: schedule the disk-truth enrich (once per cold
+    load) and, when the bundle came from disk, the heavier kuzu + viewer
+    rebuild, then answer 202 at once. Progress is broadcast as
+    graph_progress and files_changed tells clients to re-fetch.
+    With nothing cached: build synchronously and return the bundle, so a
+    first paint never waits on a client-side retry. Large vaults (tens of
+    thousands of pages) must never wedge the PWA on first paint.
+    """
+    workspace = _graph_workspace(request)
+    if isinstance(workspace, web.Response):
+        return workspace
+    ws_key = str(workspace.resolve())
+    app = request.app
+    cached = await asyncio.to_thread(_cached_graph, app, workspace)
     if cached is None:
-        # First time we've ever seen this workspace, no on-disk
-        # build either — synchronous build is unavoidable.
-        await _daemon_ns._broadcast(request.app, protocol.graph_progress(
+        await _daemon_ns._broadcast(app, protocol.graph_progress(
             "build", "Building graph (viewer.sh)…", workspace=ws_key,
         ))
         cached = await cebridge.build(workspace)
         if cached is None:
-            await _daemon_ns._broadcast(request.app, protocol.graph_progress(
+            await _daemon_ns._broadcast(app, protocol.graph_progress(
                 "ready", "Graph unavailable", workspace=ws_key, done=True,
             ))
             return web.json_response(
                 {"error": "no wiki/ in workspace, or viewer.sh build failed"},
                 status=404,
             )
-        _put_graph_cache(request.app, ws_key, cached)
-        enriched.add(ws_key)  # build() already ran enrich_from_disk
-        await _daemon_ns._broadcast(request.app, protocol.graph_progress(
+        _put_graph_cache(app, ws_key, cached)
+        app.setdefault("graph_enriched_ws", set()).add(ws_key)
+        await _daemon_ns._broadcast(app, protocol.graph_progress(
             "ready", "Graph ready", workspace=ws_key, done=True,
         ))
-    else:
-        # Serve immediately. Enrich at most once per cold disk load
-        # (deduped); full rebuild only when we just hydrated from disk.
-        if ws_key not in enriched:
-            asyncio.create_task(_daemon_ns._enrich_graph_cache(request.app, ws_key))
-        if served_from_disk:
-            # Stale-while-revalidate: also kick the heavier rebuild so
-            # kuzu edges catch up eventually. Enrich finishes first
-            # and paints a fresher node set; rebuild may take longer.
-            asyncio.create_task(_daemon_ns._refresh_graph_cache(request.app, ws_key))
-    cached = request.app.get("graph_data_per_ws", {}).get(ws_key) or cached
-    return web.json_response(cached)
+        asyncio.create_task(_daemon_ns._warm_curation_history(workspace))
+        return web.json_response(cached)
+    stale: set[str] = app.setdefault("graph_stale_ws", set())
+    if ws_key not in app.setdefault("graph_enriched_ws", set()):
+        asyncio.create_task(_daemon_ns._enrich_graph_cache(app, ws_key))
+    if ws_key in stale:
+        # Stale-while-revalidate: the bundle came from disk, so let the
+        # heavier rebuild catch kuzu edges up. Enrich finishes first and
+        # paints a fresher node set; the rebuild may take longer.
+        stale.discard(ws_key)
+        asyncio.create_task(_daemon_ns._refresh_graph_cache(app, ws_key))
+    asyncio.create_task(_daemon_ns._warm_curation_history(workspace))
+    return web.json_response({"status": "revalidating"}, status=202)
 
 async def handle_graph_rebuild(request: web.Request) -> web.Response:
     workspace: Path = request.app["workspace"]

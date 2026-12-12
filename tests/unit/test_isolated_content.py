@@ -157,9 +157,14 @@ async def test_cross_site_requests_are_refused(client):
     assert resp.status == 200
     resp = await client.get("/api/health", headers={"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate"})
     assert resp.status == 200
-    # A top-level link or redirect from another site (OAuth return).
+    # A link on another site may open the app shell, and the OAuth
+    # redirect lands on its callback. It may not open an API route.
     resp = await client.get("/api/health", headers={"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"})
+    assert resp.status == 403
+    resp = await client.get("/api/streams/oauth/callback", headers={"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"})
     assert resp.status == 200
+    resp = await client.get("/", headers={"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"})
+    assert resp.status != 403
 
 
 async def test_a_folder_symlinked_outside_is_not_served(client, workspace, tmp_path):
