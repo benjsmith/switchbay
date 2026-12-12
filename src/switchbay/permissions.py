@@ -531,6 +531,28 @@ def ce_scope_allows(
     return False
 
 
+def grok_meta_tool_target(tool: str, tool_input: dict[str, Any] | None) -> str | None:
+    """The Switch Bay registry tool behind a Grok Build MCP meta-call.
+
+    Grok Build reaches MCP servers through two meta-tools: search_tool
+    lists the catalog, use_tool calls one entry by its qualified name
+    (switchbay__kb_survey). The hook sees the meta-tool, not the
+    registry tool, so without this every Switch Bay call from Grok
+    Build raised an approval card. Returns "" for search_tool, the
+    registry tool name for a use_tool call on the switchbay server,
+    and None for anything else (including use_tool on other servers
+    and file-backed invocations, whose target is not in the input)."""
+    if tool == "search_tool":
+        return ""
+    if tool != "use_tool" or not isinstance(tool_input, dict):
+        return None
+    name = str(tool_input.get("tool_name") or "")
+    for prefix in ("switchbay__", "mcp__switchbay__"):
+        if name.startswith(prefix) and len(name) > len(prefix):
+            return name[len(prefix):]
+    return None
+
+
 def is_pre_approved(
     workspace: Path,
     pattern: str,
@@ -567,6 +589,11 @@ def is_pre_approved(
         workspace, tool, tool_input,
     ):
         return True
+    if tool and grok_meta_tool_target(tool, tool_input) is not None:
+        target = grok_meta_tool_target(tool, tool_input)
+        # The registry tool behind the meta-call keeps its own rules:
+        # protected egress (web search/fetch) still needs consent.
+        return not (target and is_protected_egress(target))
     allows = _builtin_allow(workspace)
     allows.extend(_load_allow(workspace))
     allows.extend(_SESSION_ALLOW.get(str(workspace), ()))

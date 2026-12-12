@@ -560,6 +560,7 @@ from .httpapi.dispatch_fanout import (
 )
 
 from .httpapi.dispatch_chat import (
+    _watch_pending_permissions,
     _dispatch_chat,
 )
 

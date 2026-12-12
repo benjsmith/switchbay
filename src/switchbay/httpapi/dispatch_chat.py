@@ -39,6 +39,44 @@ from switchbay.httpapi._ns import _daemon_ns
 
 log = logging.getLogger("switchbay.daemon")
 
+
+STALLED_PERMISSION_NOTICE_S = 120.0
+
+
+async def _watch_pending_permissions(app, ws_path, thread_id, run_id) -> None:
+    """Tell the user when a permission card has waited unanswered.
+
+    While a CLI provider waits on a card, the rail loop is blocked
+    inside the provider call, so the progress reviewer cannot run. After
+    STALLED_PERMISSION_NOTICE_S a notice names the waiting tool; the
+    card itself is left for the user to answer."""
+    told: set[str] = set()
+    ws_key = str(ws_path) if ws_path is not None else None
+    while True:
+        await asyncio.sleep(5)
+        now = time.time()
+        for rec in permissions.list_pending():
+            if rec.req_id in told or now - rec.created_at < STALLED_PERMISSION_NOTICE_S:
+                continue
+            if rec.thread_id and thread_id and rec.thread_id != thread_id:
+                continue
+            if ws_key and rec.workspace and str(rec.workspace) != ws_key:
+                continue
+            told.add(rec.req_id)
+            mins = int((now - rec.created_at) // 60)
+            waited = f"{mins} min" if mins else f"{int(now - rec.created_at)} s"
+            await _daemon_ns._broadcast(app, protocol.custom({
+                "type": "notice",
+                "text": (
+                    f"The agent is waiting for your answer on a permission "
+                    f"request for {rec.tool} ({waited} so far). Approve or "
+                    f"deny it in the approvals strip to let the run continue."
+                ),
+                "kind": "chat",
+                "run_id": run_id,
+            }))
+
+
 async def _dispatch_chat(
     app: web.Application,
     ws: web.WebSocketResponse | None,
@@ -533,124 +571,128 @@ async def _dispatch_chat(
             input_tokens: int | None = None
             output_tokens: int | None = None
 
-            async for ev in provider.chat_stream(req):
-                if isinstance(ev, llmgateway.TextChunk):
-                    if msg_id is None:
-                        msg_id = protocol.new_message_id()
-                        await _daemon_ns._broadcast(app, protocol.text_message_start(run_id, msg_id))
-                    await _daemon_ns._broadcast(app, protocol.text_message_content(run_id, msg_id, ev.text))
-                    current_text += ev.text
-                    if run_id in runs:
-                        runs[run_id]["last_chunk_at"] = time.time()
-                        # Show the user what's being typed right now in
-                        # the dashboard. Trail-of-the-stream rather
-                        # than head — the latest 80 chars give the
-                        # user better signal that progress is being
-                        # made on prose-heavy turns.
-                        runs[run_id]["activity"] = current_text[-120:].lstrip()
-                elif isinstance(ev, llmgateway.ReasoningChunk):
-                    # Private chain-of-thought — accumulate; flushed as a
-                    # collapsible block at the segment boundary. Keep the
-                    # dashboard alive so a long think doesn't read as a
-                    # stall.
-                    reasoning_text += ev.text
-                    if run_id in runs:
-                        runs[run_id]["last_chunk_at"] = time.time()
-                        runs[run_id]["activity"] = "💭 " + reasoning_text[-110:].lstrip()
-                elif isinstance(ev, llmgateway.ToolUseChunk):
-                    # Thinking that led to this call belongs before it.
-                    await _flush_reasoning()
-                    tool_calls_seen += 1
-                    if runlog is not None:
-                        step_index[str(ev.id)] = len(runlog.steps)
-                        runlog.add(str(ev.name), ev.input, "")
-                    if run_id in runs:
-                        runs[run_id]["tool_count"] += 1
-                        runs[run_id]["last_chunk_at"] = time.time()
-                        # Snapshot the tool the agent just kicked off.
-                        # Held until a tool_result for this id arrives
-                        # (downstream loop), so the dashboard shows
-                        # "running Bash …" while a long-running
-                        # subprocess executes.
-                        runs[run_id]["activity"] = (
-                            f"⚙ {ev.name}({_daemon_ns._summarise_input(ev.input)})"
-                        )
-                        runs[run_id]["current_tool"] = ev.name
-                    if msg_id is not None:
-                        # Close the open assistant message at the tool
-                        # boundary — the next prose gets a fresh id.
-                        await _daemon_ns._broadcast(app, protocol.text_message_end(run_id, msg_id))
-                        msg_id = None
-                    if current_text:
-                        assistant_blocks.append({"type": "text", "text": current_text})
-                        # Flushing assistant prose ahead of a tool_use:
-                        # persist what we have so far, then reset.
+            _stall_watch = asyncio.create_task(_watch_pending_permissions(app, workspace, thread_id, run_id))
+            try:
+                async for ev in provider.chat_stream(req):
+                    if isinstance(ev, llmgateway.TextChunk):
+                        if msg_id is None:
+                            msg_id = protocol.new_message_id()
+                            await _daemon_ns._broadcast(app, protocol.text_message_start(run_id, msg_id))
+                        await _daemon_ns._broadcast(app, protocol.text_message_content(run_id, msg_id, ev.text))
+                        current_text += ev.text
+                        if run_id in runs:
+                            runs[run_id]["last_chunk_at"] = time.time()
+                            # Show the user what's being typed right now in
+                            # the dashboard. Trail-of-the-stream rather
+                            # than head — the latest 80 chars give the
+                            # user better signal that progress is being
+                            # made on prose-heavy turns.
+                            runs[run_id]["activity"] = current_text[-120:].lstrip()
+                    elif isinstance(ev, llmgateway.ReasoningChunk):
+                        # Private chain-of-thought — accumulate; flushed as a
+                        # collapsible block at the segment boundary. Keep the
+                        # dashboard alive so a long think doesn't read as a
+                        # stall.
+                        reasoning_text += ev.text
+                        if run_id in runs:
+                            runs[run_id]["last_chunk_at"] = time.time()
+                            runs[run_id]["activity"] = "💭 " + reasoning_text[-110:].lstrip()
+                    elif isinstance(ev, llmgateway.ToolUseChunk):
+                        # Thinking that led to this call belongs before it.
+                        await _flush_reasoning()
+                        tool_calls_seen += 1
+                        if runlog is not None:
+                            step_index[str(ev.id)] = len(runlog.steps)
+                            runlog.add(str(ev.name), ev.input, "")
+                        if run_id in runs:
+                            runs[run_id]["tool_count"] += 1
+                            runs[run_id]["last_chunk_at"] = time.time()
+                            # Snapshot the tool the agent just kicked off.
+                            # Held until a tool_result for this id arrives
+                            # (downstream loop), so the dashboard shows
+                            # "running Bash …" while a long-running
+                            # subprocess executes.
+                            runs[run_id]["activity"] = (
+                                f"⚙ {ev.name}({_daemon_ns._summarise_input(ev.input)})"
+                            )
+                            runs[run_id]["current_tool"] = ev.name
+                        if msg_id is not None:
+                            # Close the open assistant message at the tool
+                            # boundary — the next prose gets a fresh id.
+                            await _daemon_ns._broadcast(app, protocol.text_message_end(run_id, msg_id))
+                            msg_id = None
+                        if current_text:
+                            assistant_blocks.append({"type": "text", "text": current_text})
+                            # Flushing assistant prose ahead of a tool_use:
+                            # persist what we have so far, then reset.
+                            _daemon_ns._append_event(app,
+                                workspace, thread_id, "assistant", current_text,
+                                run_id=run_id,
+                            )
+                            current_text = ""
+                        assistant_blocks.append({
+                            "type": "tool_use",
+                            "id": ev.id,
+                            "name": ev.name,
+                            "input": ev.input,
+                        })
+                        # Distinguish ours (the daemon will execute these and
+                        # emit a paired tool_result event) from the
+                        # provider's own internal tools (e.g. claude-code's
+                        # Bash/Read — handled inside the CLI; we only see
+                        # the call, not the result).
+                        is_ours = ev.name in tools.REGISTRY
                         _daemon_ns._append_event(app,
-                            workspace, thread_id, "assistant", current_text,
-                            run_id=run_id,
+                            workspace, thread_id, "tool_use",
+                            f"{ev.name}({_daemon_ns._summarise_input(ev.input)})",
+                            source="rail" if is_ours else f"agent:{pid}",
+                            actor=ev.name,
+                            payload={"id": ev.id, "name": ev.name, "input": ev.input},
+                            ref_id=ev.id, run_id=run_id,
                         )
-                        current_text = ""
-                    assistant_blocks.append({
-                        "type": "tool_use",
-                        "id": ev.id,
-                        "name": ev.name,
-                        "input": ev.input,
-                    })
-                    # Distinguish ours (the daemon will execute these and
-                    # emit a paired tool_result event) from the
-                    # provider's own internal tools (e.g. claude-code's
-                    # Bash/Read — handled inside the CLI; we only see
-                    # the call, not the result).
-                    is_ours = ev.name in tools.REGISTRY
-                    _daemon_ns._append_event(app,
-                        workspace, thread_id, "tool_use",
-                        f"{ev.name}({_daemon_ns._summarise_input(ev.input)})",
-                        source="rail" if is_ours else f"agent:{pid}",
-                        actor=ev.name,
-                        payload={"id": ev.id, "name": ev.name, "input": ev.input},
-                        ref_id=ev.id, run_id=run_id,
-                    )
-                    # AG-UI tool-call framing. Our providers deliver the
-                    # complete input at once, so START/ARGS/END go out
-                    # back-to-back; the RESULT event follows once the
-                    # tool actually runs (loop below / provider-internal).
-                    await _daemon_ns._broadcast(app, protocol.tool_call_start(run_id, ev.id, ev.name))
-                    await _daemon_ns._broadcast(app, protocol.tool_call_args(
-                        run_id, ev.id, json.dumps(ev.input or {}),
-                    ))
-                    await _daemon_ns._broadcast(app, protocol.tool_call_end(run_id, ev.id))
-                    # File-affecting tool calls from the provider's own
-                    # toolbox (Write/Edit/MultiEdit/NotebookEdit) hit
-                    # the disk inside the CLI without going through any
-                    # of our handlers — the file browser would never
-                    # learn about them otherwise. Surface a hint.
-                    if ev.name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
-                        await _daemon_ns._broadcast(app, protocol.files_changed())
-                        # Wiki edits also need a graph rebuild — schedule
-                        # one in the background so the model's next turn
-                        # doesn't block on it. A wiki-page write is also
-                        # a user-facing artifact (Zen pulse → Editor).
-                        try:
-                            inp = ev.input or {}
-                            fp = str(inp.get("file_path") or inp.get("path") or "")
-                            if "/wiki/" in fp or fp.startswith("wiki/"):
-                                asyncio.create_task(_daemon_ns._rebuild_graph_async(app))
-                            wiki_art = _daemon_ns._wiki_artifact_for_write(workspace, fp)
-                            if wiki_art is not None:
-                                await _daemon_ns._broadcast(app, wiki_art)
-                        except Exception:  # noqa: BLE001
-                            log.exception("graph rebuild scheduling failed")
-                elif isinstance(ev, llmgateway.DoneChunk):
-                    stop_reason = ev.stop_reason
-                    input_tokens = ev.input_tokens
-                    output_tokens = ev.output_tokens
-                    # Capture provider-issued session id so the next
-                    # turn on THIS thread can resume it. Keyed by
-                    # thread_id (not provider) → rail multi-turn resumes,
-                    # cross-workspace runs stay isolated.
-                    if ev.session_id:
-                        session_id = ev.session_id
-                        sessions[thread_id] = ev.session_id
+                        # AG-UI tool-call framing. Our providers deliver the
+                        # complete input at once, so START/ARGS/END go out
+                        # back-to-back; the RESULT event follows once the
+                        # tool actually runs (loop below / provider-internal).
+                        await _daemon_ns._broadcast(app, protocol.tool_call_start(run_id, ev.id, ev.name))
+                        await _daemon_ns._broadcast(app, protocol.tool_call_args(
+                            run_id, ev.id, json.dumps(ev.input or {}),
+                        ))
+                        await _daemon_ns._broadcast(app, protocol.tool_call_end(run_id, ev.id))
+                        # File-affecting tool calls from the provider's own
+                        # toolbox (Write/Edit/MultiEdit/NotebookEdit) hit
+                        # the disk inside the CLI without going through any
+                        # of our handlers — the file browser would never
+                        # learn about them otherwise. Surface a hint.
+                        if ev.name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+                            await _daemon_ns._broadcast(app, protocol.files_changed())
+                            # Wiki edits also need a graph rebuild — schedule
+                            # one in the background so the model's next turn
+                            # doesn't block on it. A wiki-page write is also
+                            # a user-facing artifact (Zen pulse → Editor).
+                            try:
+                                inp = ev.input or {}
+                                fp = str(inp.get("file_path") or inp.get("path") or "")
+                                if "/wiki/" in fp or fp.startswith("wiki/"):
+                                    asyncio.create_task(_daemon_ns._rebuild_graph_async(app))
+                                wiki_art = _daemon_ns._wiki_artifact_for_write(workspace, fp)
+                                if wiki_art is not None:
+                                    await _daemon_ns._broadcast(app, wiki_art)
+                            except Exception:  # noqa: BLE001
+                                log.exception("graph rebuild scheduling failed")
+                    elif isinstance(ev, llmgateway.DoneChunk):
+                        stop_reason = ev.stop_reason
+                        input_tokens = ev.input_tokens
+                        output_tokens = ev.output_tokens
+                        # Capture provider-issued session id so the next
+                        # turn on THIS thread can resume it. Keyed by
+                        # thread_id (not provider) → rail multi-turn resumes,
+                        # cross-workspace runs stay isolated.
+                        if ev.session_id:
+                            session_id = ev.session_id
+                            sessions[thread_id] = ev.session_id
+            finally:
+                _stall_watch.cancel()
 
             if stop_reason != "tool_use" and wiki_cites:
                 cited = _daemon_ns._with_wiki_cites(current_text, wiki_cites)
