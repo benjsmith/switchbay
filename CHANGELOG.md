@@ -3,6 +3,44 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-12 — v0.24.0
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Added
+
+- **Browser sidebar button on narrow windows** — below 760 px the Browser
+  column was hidden with no way to reach it. A button at the left of the
+  top bar now opens it as a drawer over the page. The button has a label
+  and `aria-expanded`, works from the keyboard, and the drawer closes with
+  Escape, the close button or a click outside it. Focus moves into the
+  drawer when it opens and back to the button when it closes, Tab stays
+  inside while it is open, and the drawer does not animate when the
+  system asks for reduced motion. Wider windows are unchanged and show no
+  button.
+
+### Fixed
+
+- **The Intro deck fits phone-width windows** — slides scroll vertically,
+  columns, card rows and diagrams stack, small text is larger, wide tables
+  scroll inside their own box, and nothing runs off the right edge at 390
+  or 320 px. Desktop windows show the same fixed slides as before.
+- **Zen mode fits narrow windows** — below 760 px the graph sits above the
+  surface instead of sharing a half-width pane, and the pane divider is
+  hidden. The theme and mode buttons move beside the surface picker, the
+  graph minimap is hidden, and the Browser surface scrolls its Files, Wiki
+  and Sources columns sideways. The chat box starts as its pill (a reply
+  or typing opens it); when open it spans the width with the reply above
+  the composer. Below 420 px the Economy and Maximum labels beside the
+  slider are hidden (here and in the Power rail), and the slider row
+  wraps instead of overlapping the Web toggle at 320 px.
+- **The top bar fits at 320 px** — the Switch Bay name is hidden below
+  420 px so the workspace switcher and the buttons keep their room.
+
 ## 2026-12-12 — v0.23.1
 
 **Migration:** none.

@@ -290,6 +290,7 @@ jobs:
           test -f frontend/tests/e2e/comms-desks.spec.ts
           test -f frontend/tests/e2e/graph-ce-embed.spec.ts
           test -f frontend/tests/e2e/zen-top-row.spec.ts
+          test -f frontend/tests/e2e/narrow-layout.spec.ts
           grep -F 'e2e_mock' frontend/tests/e2e/zen-web-policy.spec.ts
           grep -F 'e2e_mock' frontend/tests/e2e/comms-desks.spec.ts
           grep -F 'e2e_mock' frontend/tests/e2e/mock_backend.py
@@ -528,6 +529,48 @@ jobs:
           plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", Path(sys.argv[1]).read_text(errors="replace"))
           want, label = int(sys.argv[2]), sys.argv[3]
           if "zen-top-row.spec.ts" not in plain:
+              raise SystemExit(f"{label}: spec file did not run")
+          if re.search(r"\b[1-9]\d*\s+skipped\b", plain, re.I):
+              raise SystemExit(f"{label}: skips are not allowed")
+          if re.search(r"\b[1-9]\d*\s+flaky\b", plain, re.I):
+              raise SystemExit(f"{label}: flaky results are not allowed")
+          failed = re.search(r"\b(\d+)\s+failed\b", plain, re.I)
+          if failed and int(failed.group(1)) != 0:
+              raise SystemExit(f"{label}: failed tests")
+          passed = re.findall(r"(?m)^\s*(\d+)\s+passed\b", plain)
+          if not passed:
+              raise SystemExit(f"{label}: no 'N passed' summary")
+          got = int(passed[-1])
+          if got != want:
+              raise SystemExit(f"{label}: expected {want} passed, got {got}")
+          print(f"{label}: {got}/{want} passed, no skips")
+          PY
+      - name: Playwright narrow-window layout, sidebar toggle and Intro deck (mock port 41771)
+        working-directory: frontend
+        env:
+          E2E_MOCK: "1"
+          E2E_NARROW_PORT: "41771"
+          CI: "true"
+        run: |
+          set -euo pipefail
+          unset E2E_BASE_URL || true
+          if [ -n "${E2E_BASE_URL:-}" ]; then
+            echo "E2E_BASE_URL must stay unset so specs use their own ports"
+            exit 1
+          fi
+          if grep -nE 'test\.(skip|fixme)\(' tests/e2e/narrow-layout.spec.ts; then
+            echo "narrow layout e2e must not skip"
+            exit 1
+          fi
+          pnpm exec playwright test tests/e2e/narrow-layout.spec.ts \
+            --reporter=list --forbid-only --workers=1 \
+            | tee "${RUNNER_TEMP}/pw-narrow-layout.txt"
+          python3 - "${RUNNER_TEMP}/pw-narrow-layout.txt" 20 narrow-layout <<'PY'
+          from pathlib import Path
+          import re, sys
+          plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", Path(sys.argv[1]).read_text(errors="replace"))
+          want, label = int(sys.argv[2]), sys.argv[3]
+          if "narrow-layout.spec.ts" not in plain:
               raise SystemExit(f"{label}: spec file did not run")
           if re.search(r"\b[1-9]\d*\s+skipped\b", plain, re.I):
               raise SystemExit(f"{label}: skips are not allowed")

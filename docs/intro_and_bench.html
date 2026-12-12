@@ -384,6 +384,92 @@ ul.tight li b{color:var(--ink)}
   background:radial-gradient(120% 120% at 50% 30%,var(--panel2),var(--bg2));border:1px solid var(--line)}
 .curator .cgraph canvas{width:100%;height:100%;display:block}
 .curator .csteps{font-family:var(--mono);font-size:9.5px;color:var(--faint);text-align:center;letter-spacing:.03em}
+/* ---- narrow screens (phones, narrow app windows) ----
+   Slides scroll vertically and their columns stack, so nothing is
+   clipped or pushed off the right edge. */
+@media (max-width:760px){
+  .slide{
+    display:block;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
+    padding:56px clamp(16px,5vw,28px) 64px;
+  }
+  .slide-head{margin-bottom:0}
+  .slide-body{
+    flex-direction:column;gap:20px;margin-top:20px;min-height:0;
+  }
+  .slide-body > *{flex:none !important;min-width:0;max-width:100%}
+  .slide-body[style]{margin-top:20px !important}
+  .slide-body > .col{width:100%}
+  h1{max-width:none;font-size:clamp(26px,8vw,34px)}
+  .lede{font-size:15px}
+  .eyebrow{letter-spacing:.16em;font-size:11px;margin-bottom:14px}
+  .topbar{height:44px;padding:0 16px;background:linear-gradient(var(--bg) 65%,transparent);
+    font-size:10.5px;letter-spacing:.08em}
+  .wordmark{gap:6px;min-width:0;white-space:nowrap}
+  .ctrls{right:12px;bottom:12px}
+  .theme-btn{left:12px;bottom:12px}
+  .hint{display:none}
+  body::after{content:"";position:fixed;left:0;right:0;bottom:0;height:58px;z-index:15;pointer-events:none;
+    background:linear-gradient(transparent,var(--bg) 55%)}
+  .ctrls button,.theme-btn{height:34px}
+  .ctrls button{width:38px}
+
+  .graphwrap{min-height:300px}
+  .glegend{padding:8px 10px;gap:4px}
+  .stats{gap:18px}
+
+  /* stacked card groups */
+  .stores,.stores2{display:flex;flex-direction:column;gap:14px}
+  .stores .store,.stores2 .store,.curator{flex:none;width:100%}
+  .store .shot{min-height:140px}
+  .store .shot.contain{width:min(232px,100%);aspect-ratio:3/4;min-height:0}
+  .curator{padding:14px}
+  .curator .cgraph{min-height:110px;flex:none}
+  .onto{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .otype .r{overflow-wrap:anywhere}
+  .arch{grid-template-columns:minmax(0,1fr)}
+  .link{flex-direction:row;padding:6px 0}
+  .link .wire{width:auto;height:2px;flex:1;background:linear-gradient(90deg,transparent,var(--accent),transparent)}
+  .link .badge{writing-mode:horizontal-tb;padding:4px 10px}
+  .protocols,.outcomes{grid-template-columns:minmax(0,1fr)}
+  .ui{grid-template-columns:minmax(0,1fr);gap:18px}
+  .ui .pane{min-height:120px}
+  .wf{grid-template-columns:minmax(0,1fr);grid-template-rows:none}
+  .wfc .wfshot{flex:none;min-height:0;aspect-ratio:16/10}
+  .sumgrid{grid-template-columns:minmax(0,1fr);gap:24px}
+  .notcov,[style*="grid-template-columns:1fr 1fr"]{grid-template-columns:minmax(0,1fr) !important}
+  .looprow,.pipe{flex-direction:column;gap:6px}
+  .loopar,.pipear{justify-content:center;padding:2px 0;transform:rotate(90deg);height:26px}
+  .loopstep,.pipestage{flex:none}
+  .loopback{flex-direction:column;text-align:center;gap:6px}
+  .loop{justify-content:flex-start}
+  .modes .mode{min-width:0;flex:1 1 100%}
+  .schematic svg{height:auto;max-height:230px}
+  .exa{white-space:normal}
+  .glossary{column-count:1;font-size:12px;line-height:1.45}
+  .gterm .m{font-size:11px}
+  .gcat .glabel{font-size:10.5px}
+
+  /* tables: tighter cells; wide ones scroll inside their own box */
+  .tbl th,.tbl td,.tbl.compact th,.tbl.compact td{padding:6px 6px;font-size:12px}
+  .tbl th{font-size:10.5px;letter-spacing:.04em}
+  .barcell{gap:6px}
+  .bartrack,.tbl.compact .bartrack{min-width:0;flex:none;width:30px}
+  .barval,.tbl.compact .barval{min-width:0;font-size:11.5px}
+  .col > table.tbl,.slide-body > table.tbl{display:block;overflow-x:auto}
+
+  /* the full-window screenshot is unreadable at phone width: let it scroll sideways inside its own box */
+  .slide[data-name="Power interface"] .slide-body{display:block;overflow-x:auto;border-radius:10px;-webkit-overflow-scrolling:touch}
+  .slide[data-name="Power interface"] .slide-body > img{display:block;flex:none;max-width:none !important;width:900px !important;max-height:none !important}
+
+  /* small type: keep it legible */
+  .label,.ui .ttl,.node .t,.loopstep .k,.loopstep .who,.pipestage .k,.proto .ph span,
+  .storetag,.curator .csub,.curator .csteps,.rm .st{font-size:11px}
+  .store .tech,.wfc .flowmini,.curator .cin,.curator .cout,.exhead .tag,.finding .tag,.tab{font-size:11px}
+  .proto p,.pipestage p,.loopstep p,.wfc p,.outcome p,.otype .r,.mode span,.nc span,.rm .tx div{font-size:12.5px}
+}
+@media (max-width:420px){
+  .onto,.notcov{grid-template-columns:minmax(0,1fr)}
+}
 </style>
 </head>
 <body>
