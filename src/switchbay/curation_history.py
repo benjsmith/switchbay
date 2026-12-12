@@ -597,6 +597,29 @@ def _wiki_newest_mtime(workspace: Path) -> float:
 _REBUILDS: dict[str, asyncio.Task] = {}
 
 
+async def read_cached(workspace: Path) -> dict[str, Any] | None:
+    """The cached history, stale or not, or None when none was built.
+    Pure read: nothing is built or written."""
+    if not workspace.is_dir():
+        return None
+    cp = cache_path(workspace)
+
+    def _load() -> dict[str, Any] | None:
+        try:
+            obj = json.loads(cp.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        if (
+            isinstance(obj, dict)
+            and "events" in obj
+            and int(obj.get("version") or 0) >= SCHEMA_VERSION
+        ):
+            return obj
+        return None
+
+    return await asyncio.to_thread(_load)
+
+
 async def read_or_build(
     workspace: Path, *, duration_s: float = DEFAULT_DURATION_S,
 ) -> dict[str, Any] | None:

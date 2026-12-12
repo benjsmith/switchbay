@@ -132,16 +132,10 @@ async def handle_file(request: web.Request) -> web.Response:
         return web.json_response({"error": "not found"}, status=404)
     # Cloud-sync placeholder: the bytes aren't local yet, so reading
     # them would block for tens of seconds while the sync service
-    # hydrates. Don't make the user stare at a silent spinner — kick
-    # the download off-thread and tell the frontend it's syncing so it
-    # can show an honest "Downloading from <service>…" state and retry.
+    # hydrates. Tell the frontend it's syncing so it can show an honest
+    # "Downloading from <service>…" state; it starts the download with
+    # POST /api/file/hydrate and retries this read.
     if statedir.is_dataless(target):
-        async def _pull() -> None:
-            try:
-                await asyncio.to_thread(target.read_bytes)
-            except Exception:  # noqa: BLE001
-                log.exception("hydration read failed for %s", target)
-        asyncio.create_task(_pull())
         return web.json_response(
             {"path": rel, "syncing": True,
              "service": statedir.sync_service_hint(workspace)},
@@ -153,8 +147,72 @@ async def handle_file(request: web.Request) -> web.Response:
         text = await asyncio.to_thread(target.read_text, encoding="utf-8")
     except UnicodeDecodeError:
         return web.json_response({"error": "binary file"}, status=415)
-    _daemon_ns._check_external_edit(request.app, rel)
     return web.json_response({"path": rel, "text": text})
+
+def _opened_target(
+    request: web.Request, body: Any,
+) -> tuple[Path, str] | web.Response:
+    """Resolve the {path, kind} a client reports for POST /api/file/opened
+    and /api/file/hydrate. kind "page" is a wiki page (path relative to
+    wiki/ or wiki/-prefixed); anything else is a workspace-relative file.
+    Returns the file and the workspace-relative path file_state tracks."""
+    workspace: Path = request.app["workspace"]
+    if not isinstance(body, dict):
+        return web.json_response({"error": "invalid json"}, status=400)
+    rel = str(body.get("path") or "")
+    if not rel:
+        return web.json_response({"error": "missing path"}, status=400)
+    if body.get("kind") == "page":
+        target = _daemon_ns._resolve_wiki_md(workspace, rel)
+        tracked = rel if rel.startswith("wiki/") else f"wiki/{rel}"
+    else:
+        target = _daemon_ns._safe_resolve(workspace, rel)
+        tracked = rel
+    if target is None:
+        return web.json_response({"error": "invalid path"}, status=400)
+    if not target.is_file():
+        return web.json_response({"error": "not found"}, status=404)
+    return target, tracked
+
+async def handle_file_opened(request: web.Request) -> web.Response:
+    """The editor opened a file: record its state so a later external
+    edit is noticed (see file_state). Split from the GET that reads the
+    file, which must not change anything."""
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "invalid json"}, status=400)
+    found = _opened_target(request, body)
+    if isinstance(found, web.Response):
+        return found
+    _target, tracked = found
+    _daemon_ns._check_external_edit(request.app, tracked)
+    return web.json_response({"ok": True})
+
+async def handle_file_hydrate(request: web.Request) -> web.Response:
+    """Start downloading a cloud-sync placeholder so a read can succeed.
+    Returns at once; the client retries its read until the bytes land."""
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "invalid json"}, status=400)
+    found = _opened_target(request, body)
+    if isinstance(found, web.Response):
+        return found
+    target, _tracked = found
+    if not statedir.is_dataless(target):
+        return web.json_response({"ok": True, "syncing": False})
+
+    async def _pull() -> None:
+        try:
+            await asyncio.to_thread(target.read_bytes)
+        except Exception:  # noqa: BLE001
+            log.exception("hydration read failed for %s", target)
+    request.app.setdefault("hydrate_tasks", set())
+    task = asyncio.create_task(_pull())
+    request.app["hydrate_tasks"].add(task)
+    task.add_done_callback(request.app["hydrate_tasks"].discard)
+    return web.json_response({"ok": True, "syncing": True}, status=202)
 
 async def handle_file_save(request: web.Request) -> web.Response:
     """Save arbitrary text content to an in-workspace path. Used by

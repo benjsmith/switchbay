@@ -283,6 +283,16 @@ def _split_frontmatter(text: str) -> tuple[dict[str, str], str]:
     return meta, body
 
 
+def read_harness() -> str:
+    """The harness text as load_harness returns it, without writing the
+    default file when none exists. For read-only requests."""
+    try:
+        txt = harness_path().read_text(encoding="utf-8").strip()
+    except OSError:
+        return DEFAULT_HARNESS
+    return txt or DEFAULT_HARNESS
+
+
 def load_harness() -> str:
     """The full harness file (frontmatter + rules), for editing. Seeds
     DEFAULT_HARNESS on first read. Never raises."""

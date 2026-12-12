@@ -1,3 +1,4 @@
+import { backfillFigurePages } from "../../lib/daemonReads";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTabs } from "../../center/TabsContext";
 import { useSelection } from "../../selection/SelectionContext";
@@ -167,7 +168,8 @@ export default function LibraryTab() {
 
   const reload = useCallback(() => {
     setError(null);
-    fetch("/api/library")
+    backfillFigurePages()
+      .then(() => fetch("/api/library"))
       .then(async (r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json() as Promise<LibraryPayload>;

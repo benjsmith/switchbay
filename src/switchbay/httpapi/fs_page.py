@@ -61,15 +61,10 @@ async def handle_page_get(request: web.Request) -> web.Response:
         return web.json_response({"error": "invalid path"}, status=400)
     if not target.is_file():
         return web.json_response({"error": "not found"}, status=404)
-    # Cloud-sync placeholder — hydrate off-thread + tell the frontend to
-    # show an honest "syncing" state rather than blocking on the read.
+    # Cloud-sync placeholder — tell the frontend to show an honest
+    # "syncing" state rather than blocking on the read. It starts the
+    # download with POST /api/file/hydrate.
     if statedir.is_dataless(target):
-        async def _pull() -> None:
-            try:
-                await asyncio.to_thread(target.read_bytes)
-            except Exception:  # noqa: BLE001
-                log.exception("hydration read failed for %s", target)
-        asyncio.create_task(_pull())
         return web.json_response(
             {"path": rel, "syncing": True,
              "service": statedir.sync_service_hint(workspace)},
@@ -81,10 +76,6 @@ async def handle_page_get(request: web.Request) -> web.Response:
         content = await asyncio.to_thread(target.read_text, encoding="utf-8")
     except UnicodeDecodeError:
         return web.json_response({"error": "binary file"}, status=415)
-    # rel may be wiki/-prefixed or wiki-relative; normalise to the
-    # workspace-relative form that file_state stores.
-    norm_rel = rel if rel.startswith("wiki/") else f"wiki/{rel}"
-    _daemon_ns._check_external_edit(request.app, norm_rel)
     return web.json_response({"path": rel, "content": content})
 
 async def handle_fs_stat(request: web.Request) -> web.Response:
@@ -266,7 +257,7 @@ async def _enrich_graph_cache(app: web.Application, ws_key: str) -> None:
 
 async def _refresh_graph_cache(app: web.Application, ws_key: str) -> None:
     """Background rebuild of the per-workspace graph cache. Fires
-    after a stale-while-revalidate hit on /api/graph/data so the
+    after a stale-while-revalidate POST to /api/graph/refresh so the
     next fetch returns the fresh data.json. Broadcasts a
     `files_changed` so any connected client re-fetches.
 

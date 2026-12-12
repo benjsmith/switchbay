@@ -9,8 +9,10 @@ Run: python -m switchbay serve --workspace PATH
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from pathlib import Path
 import asyncio
+import hashlib
 import json
 import logging
 import uuid
@@ -96,6 +98,10 @@ async def handle_packs_install(request: web.Request) -> web.Response:
         return web.json_response({"error": str(e)}, status=400)
     return web.json_response({"pack": rec})
 
+# Sketch pictures rendered for /figures/<id>.png, newest last. Memory only.
+_RASTER_MEMORY: "OrderedDict[tuple[str, str, str], bytes]" = OrderedDict()
+_RASTER_MEMORY_MAX = 32
+
 async def handle_figure_file(request: web.Request) -> web.StreamResponse:
     """Serve a PNG (or any binary) referenced from rendered wiki HTML.
 
@@ -160,15 +166,32 @@ async def handle_figure_file(request: web.Request) -> web.StreamResponse:
                 and isinstance(rec.get("data"), dict)
             ):
                 try:
-                    # Pillow rasterization + write are CPU/IO heavy —
-                    # off the event loop so a slide render can't wedge it.
-                    def _raster() -> None:
-                        png_bytes = slide_layouts.rasterize_scene_png(rec["data"])
-                        sketch_root.mkdir(parents=True, exist_ok=True)
-                        sketch_target.write_bytes(png_bytes)
+                    # Pillow rasterization is CPU heavy — off the event
+                    # loop so a slide render can't wedge it. The picture
+                    # is kept in memory only: a GET never writes a file.
+                    key = (
+                        str(workspace), stem,
+                        hashlib.sha1(
+                            json.dumps(rec["data"], sort_keys=True).encode(),
+                        ).hexdigest(),
+                    )
 
-                    await asyncio.to_thread(_raster)
-                    return web.FileResponse(path=sketch_target)
+                    def _raster() -> bytes:
+                        hit = _RASTER_MEMORY.get(key)
+                        if hit is not None:
+                            _RASTER_MEMORY.move_to_end(key)
+                            return hit
+                        png_bytes = slide_layouts.rasterize_scene_png(rec["data"])
+                        _RASTER_MEMORY[key] = png_bytes
+                        while len(_RASTER_MEMORY) > _RASTER_MEMORY_MAX:
+                            _RASTER_MEMORY.popitem(last=False)
+                        return png_bytes
+
+                    return web.Response(
+                        body=await asyncio.to_thread(_raster),
+                        content_type="image/png",
+                        headers={"Cache-Control": "no-cache"},
+                    )
                 except Exception:  # noqa: BLE001
                     log.exception(
                         "on-demand raster failed for sketch %s", stem,

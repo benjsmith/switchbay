@@ -54,8 +54,11 @@ def _desk_has_live_work(
 
 def _reconcile_desk_state(
     app: web.Application, workspace: Path, rec: Any,
+    *, persist: bool = True,
 ) -> str:
-    """Derive working/quiet from live runs and launches only.
+    """Derive working/quiet from live runs and launches only. With
+    persist=False the answer is computed but the desk record is left
+    alone, for read requests.
 
     Checkpoints prove resumability, not liveness. A leftover
     running/interrupted/waiting_limits/planning snapshot without a live
@@ -65,7 +68,7 @@ def _reconcile_desk_state(
     if rec.state == sbk.STATE_DISMISSED:
         return rec.state
     if _desk_has_live_work(app, workspace, rec):
-        if rec.state != sbk.STATE_WORKING:
+        if persist and rec.state != sbk.STATE_WORKING:
             try:
                 sbk.set_working(workspace, rec.desk_id, run_id=rec.run_id)
             except Exception:  # noqa: BLE001
@@ -81,6 +84,8 @@ def _reconcile_desk_state(
             ck = None
         st = (ck or {}).get("status") if isinstance(ck, dict) else None
         phase = str((st or {}).get("phase") or "")
+    if not persist:
+        return sbk.STATE_QUIET
     try:
         sbk.quiet(
             workspace, rec.desk_id, run_id=rec.run_id,
@@ -103,7 +108,9 @@ async def handle_desks_list(request: web.Request) -> web.Response:
         objective = rec.objective
         if not objective and org and rec.run_id and rec.run_id == oid:
             objective = org.get("objective")
-        state = _reconcile_desk_state(request.app, workspace, rec)
+        state = _reconcile_desk_state(
+            request.app, workspace, rec, persist=False,
+        )
         row = rec.to_dict()
         row["state"] = state
         desks.append({

@@ -1,3 +1,4 @@
+import { loadProviders } from "../../lib/daemonReads";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { prettyJson, ReasoningRow } from "../../rail/Rail";
 import SkillsPanel from "./SkillsPanel";
@@ -320,7 +321,7 @@ export default function AgentDashboardTab() {
         fetch("/api/tools").then((r) => r.json()),
         fetch("/api/agent_rules").then((r) => r.json()),
         fetch("/api/command_palettes").then((r) => r.json()),
-        fetch("/api/llm/providers").then((r) => r.json()),
+        loadProviders<{ providers?: Provider[] }>(),
       ]);
       setTools(t.tools as Tool[]);
       setRules(r.rules as Rule[]);

@@ -16,6 +16,7 @@ import io
 import logging
 import os
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -784,8 +785,17 @@ def _asset_for_plot(workspace: Path, plot: dict[str, Any], index: dict[str, Path
     return path if path.is_file() else None
 
 
-def thumbnail_bytes(workspace: Path, plot_id: str) -> bytes | None:
-    """Cached thumbnail for a generated plot. Never the full-size asset."""
+# Thumbnails rendered for a request that must not write: newest last.
+_THUMB_MEMORY: "OrderedDict[tuple[str, str, float, bool], bytes]" = OrderedDict()
+_THUMB_MEMORY_MAX = 64
+
+
+def thumbnail_bytes(
+    workspace: Path, plot_id: str, *, persist: bool = True,
+) -> bytes | None:
+    """Cached thumbnail for a generated plot. Never the full-size asset.
+    With persist=False a missing thumbnail is rendered but kept in memory
+    only, so a read request leaves the workspace untouched."""
     try:
         plot = plots.get_plot(workspace, plot_id)
     except ValueError:
@@ -808,10 +818,21 @@ def thumbnail_bytes(workspace: Path, plot_id: str) -> bytes | None:
         and thumb.stat().st_mtime >= newest
     ):
         return thumb.read_bytes()
+    key = (str(workspace), plot_id, newest, use_asset)
+    if not persist:
+        hit = _THUMB_MEMORY.get(key)
+        if hit is not None:
+            _THUMB_MEMORY.move_to_end(key)
+            return hit
     if use_asset and asset is not None:
         data = _downscale_png(asset.read_bytes(), THUMB_MAX)
     else:
         data = render_chart_png(plot, width=THUMB_MAX, height=int(THUMB_MAX * 9 / 16))
+    if not persist:
+        _THUMB_MEMORY[key] = data
+        while len(_THUMB_MEMORY) > _THUMB_MEMORY_MAX:
+            _THUMB_MEMORY.popitem(last=False)
+        return data
     thumb.parent.mkdir(parents=True, exist_ok=True)
     thumb.write_bytes(data)
     return data

@@ -39,6 +39,7 @@ import UploadVaultDialog from "./widgets/upload/UploadVaultDialog";
 import {
   stashFormula, stashSheetSelect, stashSheetValues, stashSql, stashSketchShow, stashPlotShow,
 } from "./lib/pendingUiCommands";
+import { loadGraph } from "./lib/daemonReads";
 import { notifyHtmlDeckOpen } from "./widgets/htmldeck/htmlDeckOpen";
 import { notifyReportDocOpen } from "./widgets/library/reportDocOpen";
 import { notifyReportOpen } from "./widgets/report/reportOpen";
@@ -1730,14 +1731,7 @@ export default function App() {
     // spinning forever.
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => ctrl.abort(), 30_000);
-    fetch(`/api/graph/data?workspace=${encodeURIComponent(workspace)}`, { signal: ctrl.signal })
-      .then(async (r) => {
-        if (!r.ok) {
-          const body = (await r.json().catch(() => ({}))) as { error?: string };
-          throw new Error(body.error ?? `HTTP ${r.status}`);
-        }
-        return (await r.json()) as GraphData;
-      })
+    loadGraph<GraphData>(workspace, { signal: ctrl.signal })
       .then((d) => {
         if (cancelled) return;
         cache.set(workspace, d);

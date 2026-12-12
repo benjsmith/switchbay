@@ -315,20 +315,25 @@ async def handle_sheet_save_csv(request: web.Request) -> web.Response:
 async def handle_plots_list(request: web.Request) -> web.Response:
     workspace: Path = request.app["workspace"]
 
-    def _build() -> tuple[list[str], dict[str, Any]]:
-        created = plot_gallery.backfill_figure_docs(workspace)
-        return created, plot_gallery.gallery(workspace)
+    data = await asyncio.to_thread(plot_gallery.gallery, workspace)
+    return web.json_response(data)
 
-    created, data = await asyncio.to_thread(_build)
+async def handle_plots_backfill(request: web.Request) -> web.Response:
+    """Write the figure page of every generated plot that has none.
+    Split from the plot and library lists, which only read."""
+    workspace: Path = request.app["workspace"]
+    created = await asyncio.to_thread(plot_gallery.backfill_figure_docs, workspace)
     if created:
         await _daemon_ns._broadcast(request.app, protocol.files_changed())
-    return web.json_response(data)
+    return web.json_response({"ok": True, "created": created})
 
 async def handle_plot_thumb(request: web.Request) -> web.Response:
     """Small cached PNG for a generated plot. Not the full-size asset."""
     workspace: Path = request.app["workspace"]
     plot_id = request.match_info.get("plot_id", "").strip()
-    png = await asyncio.to_thread(plot_gallery.thumbnail_bytes, workspace, plot_id)
+    png = await asyncio.to_thread(
+        plot_gallery.thumbnail_bytes, workspace, plot_id, persist=False,
+    )
     if not png:
         return web.json_response({"error": "not found"}, status=404)
     return web.Response(

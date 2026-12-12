@@ -38,7 +38,7 @@ export default function HelpModal({ open, onClose }: Props) {
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    fetch("/api/versions")
+    fetch("/api/versions", { method: "POST" })
       .then((r) => r.json())
       .then((body: { components?: VersionRow[] }) => {
         if (cancelled) return;

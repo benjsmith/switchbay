@@ -1,3 +1,4 @@
+import { loadProviders } from "../lib/daemonReads";
 import { useEffect, useRef, useState } from "react";
 import { LLM_CHANGED_EVENT } from "./ReasoningPicker";
 
@@ -65,9 +66,8 @@ export default function ProviderPicker() {
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const refresh = () =>
-    fetch("/api/llm/providers")
-      .then((r) => r.json())
-      .then((b: ProvidersBody) => {
+    loadProviders<ProvidersBody>()
+      .then((b) => {
         // Guard: some embeds / older daemons returned providers as an
         // object (or omitted it). Workspace switcher focus refreshes
         // this picker — a non-array would crash on .find.

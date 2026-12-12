@@ -18,7 +18,6 @@ from . import html_decks, plot_gallery, report_packages, worksheets_store
 
 
 def list_all(workspace: Path) -> dict[str, Any]:
-    plot_gallery.backfill_figure_docs(workspace)
     reports = report_packages.list_packages(workspace)
     worksheets = worksheets_store.list_packages(workspace)
     plot_items = plot_gallery.library_items(workspace)

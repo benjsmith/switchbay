@@ -92,7 +92,14 @@ def wiki_build_slice() -> dict[str, Any]:
 
 
 def _state_dir() -> Path:
-    d = Path.home() / ".local" / "state" / "switchbay"
+    """Where the pid, log and bound-workspace files live. Pure: status
+    reads must not create it; the code that writes there calls
+    _ensure_state_dir first."""
+    return Path.home() / ".local" / "state" / "switchbay"
+
+
+def _ensure_state_dir() -> Path:
+    d = _state_dir()
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -130,6 +137,7 @@ def _set_bound_workspace(workspace: Path | None) -> None:
             pass
         return
     try:
+        _ensure_state_dir()
         p.write_text(
             str(Path(workspace).expanduser().resolve()) + "\n",
             encoding="utf-8",
@@ -301,6 +309,7 @@ def _start_unlocked(workspace: Path) -> dict[str, Any]:
     # Prefer the same CE root Switchbay already resolved.
     env.setdefault("SWITCHBAY_CE_ROOT", str(cebridge.ce_root()))
 
+    _ensure_state_dir()
     logf = log_path().open("a", encoding="utf-8")
     try:
         proc = subprocess.Popen(  # noqa: S603
