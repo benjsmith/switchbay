@@ -400,7 +400,10 @@ async def test_local_curate_deadline_cancels_worker(tmp_path: Path, monkeypatch)
             yield base.DoneChunk(stop_reason="end_turn")
 
     oid = "run-local-deadline"
-    plan = _curate_plan(oid, until=time.time() + 0.25)
+    # 2 s leaves room for setup on a slow runner before the worker
+    # starts; with 0.25 s the window could end before the worker ran,
+    # and a worker that never started cannot be cancelled.
+    plan = _curate_plan(oid, until=time.time() + 2.0)
     plan.bounds = orchestration.OrchestrationBounds(max_concurrency=1).clamp()
     app = _app()
     app["runs"][oid] = {
@@ -413,7 +416,7 @@ async def test_local_curate_deadline_cancels_worker(tmp_path: Path, monkeypatch)
         parent_run_id=oid, default_provider=LocalBlocked(), default_model="qwen",
     )
     elapsed = time.time() - t0
-    assert elapsed < 5, elapsed
+    assert elapsed < 8, elapsed
     assert result.telemetry.get("stop_reason") == "curate window ended"
     assert cancelled, "local worker was not cancelled on expiry"
 
