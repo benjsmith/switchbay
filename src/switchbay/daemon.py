@@ -576,6 +576,7 @@ from .httpapi.proposals_vet import (
     _review_page,
     _vet_proposal,
     _open_report_tab,
+    _open_reviews_tab,
 )
 
 from .httpapi.owid_intro import (

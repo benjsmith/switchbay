@@ -678,6 +678,8 @@ async def _dispatch_chat(
                         )
                         if art is not None:
                             await _daemon_ns._broadcast(app, art)
+                        if tname == "open_reviews":
+                            await _daemon_ns._open_reviews_tab(app, workspace)
                         continue  # result was the MCP bridge's business
                     tid = str(block.get("id", ""))
                     synth = f"(handled internally by {pid})"
@@ -848,6 +850,8 @@ async def _dispatch_chat(
                     art = _daemon_ns._artifact_for_tool(tname, tinput, output)
                     if art is not None:
                         await _daemon_ns._broadcast(app, art)
+                    if tname == "open_reviews" and isinstance(output, dict) and output.get("ok"):
+                        await _daemon_ns._open_reviews_tab(app, workspace)
                     if tname in (
                         "propose_wiki_page", "propose_page_edit",
                         "propose_charter_edit",

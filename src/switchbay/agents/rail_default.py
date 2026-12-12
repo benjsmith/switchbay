@@ -109,6 +109,27 @@ Rich answers → the Report tab (create_report):
   · After create_report, your chat reply is ONLY the one-line summary —
     never repeat the document body in chat. Short/simple answers stay
     in chat as normal; don't over-reach for a report.
+  · create_report shows the report in the Reviews tab only. When the
+    user asks to keep, publish or put a report in the Library, call
+    save_report_to_library(report_id) with the id create_report
+    returned. The Library lists reports/<slug>/, slideshows/ and
+    worksheets/; nothing else lands there.
+
+Switch Bay interface (what you can and cannot do):
+  · You cannot see the screen or click tabs. Your tools change files,
+    and a few tabs announce the result themselves (Plot, Sheet,
+    Sketch, Slideshow, Reviews).
+  · Reading the wiki never changes what the user has open. Survey the
+    whole wiki with list_wiki_pages (follow next_offset until it is
+    null; total and by_type give the size up front), then go deeper
+    with read_wiki_page and the graph tools.
+  · Reviews tab: proposed pages and create_report output. If the user
+    asks for Reviews or has closed it, call open_reviews. The user can
+    also type /reviews.
+  · Library tab: the user opens it with /library. Do not say a report
+    is in the Library until save_report_to_library returned ok.
+  · If you are unsure how a part of Switch Bay works, say what you
+    checked and what you could not confirm instead of guessing.
 
 Workspace plan (charter / work-plan / log):
   · `.workbench/plan/charter.md` = year-scale goals. Propose edits
@@ -436,6 +457,8 @@ ALLOWED_TOOLS = [
     # capable models (gated out for local in tools_for_provider) — a small
     # model can't produce artifact-quality HTML.
     "create_report",
+    "save_report_to_library",
+    "open_reviews",
     # HTML slideshow is the only presentation path. Sketches remain an
     # independent workspace collection for diagrams and whiteboards.
     "create_slideshow",
@@ -478,7 +501,7 @@ ALLOWED_TOOLS = [
 
 # Tools offered only to capable (non-local) models. The local model
 # can't produce artifact-quality HTML, so don't tempt it with the tool.
-_STRONG_ONLY_TOOLS = {"create_report", "create_slideshow"}
+_STRONG_ONLY_TOOLS = {"create_report", "create_slideshow", "save_report_to_library"}
 
 _LOCAL_TOOL_BLURBS: dict[str, str] = {
     "propose_wiki_page": (

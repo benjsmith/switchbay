@@ -118,3 +118,19 @@ async def _open_report_tab(app: web.Application, workspace: Path,
         ))
     except Exception:  # noqa: BLE001
         log.exception("open_report_tab failed for %s", report_id)
+
+
+async def _open_reviews_tab(app: web.Application, workspace: Path) -> None:
+    """Ensure the Reviews tab exists, refresh the client tab set
+    (hello), then focus it. Used by /reviews and the open_reviews tool.
+    Fail-soft."""
+    try:
+        await asyncio.to_thread(tabstore.add_report_tab, workspace)
+        if not _daemon_ns._is_focused_workspace(app, workspace):
+            return
+        await _daemon_ns._broadcast(app, _daemon_ns._hello_payload(app))
+        await _daemon_ns._broadcast(app, protocol.custom({
+            "type": "open_reviews", "workspace": str(workspace),
+        }))
+    except Exception:  # noqa: BLE001
+        log.exception("open_reviews_tab failed")

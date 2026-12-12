@@ -437,6 +437,16 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                                     await ws.send_json(protocol.notice(
                                         f"↗ Slideshow “{title}” opened.", kind="slash"))
                             continue
+                        if sname.lower() in ("reviews", "review"):
+                            # Reopen (or focus) the Reviews tab after the
+                            # user closed it with its own close button.
+                            asyncio.create_task(
+                                _daemon_ns._open_reviews_tab(
+                                    request.app, request.app["workspace"]),
+                            )
+                            await ws.send_json(protocol.notice(
+                                "↗ Reviews opened.", kind="slash"))
+                            continue
                         if sname.lower() in ("library", "lib", "portfolio"):
                             ws_path = request.app["workspace"]
                             arg = (sargs or "").strip().split()

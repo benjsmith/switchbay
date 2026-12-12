@@ -3,6 +3,39 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-12 — v0.21.0
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Added
+
+- **Save a report to the Library from the rail** — the new
+  `save_report_to_library` tool copies a report made with
+  `create_report` into `reports/<slug>/`, so it is listed in the Library
+  tab. Before, the agent had no way to put a report there.
+- **Reopen the Reviews tab** — type `/reviews`, or ask the agent, which
+  now has an `open_reviews` tool. Closing the tab used to leave no way
+  back until the next proposal or report arrived.
+
+### Fixed
+
+- **Agent reads no longer move your selection** — each wiki page the
+  agent read was announced as a new artifact, which selected it in the
+  graph and opened it in the Editor. Reads now stay in the background;
+  plots, sheets, sketches, slideshows and reports still announce
+  themselves.
+- **Whole-wiki surveys see every page** — `list_wiki_pages` stopped at
+  400 pages without saying so, and a long list was cut to a text
+  preview before it reached the model. It now returns batches with the
+  total, page counts by type and the offset of the next batch.
+- **The agent knows where reports go** — the rail instructions now say
+  that `create_report` shows a report in Reviews only, how to save it to
+  the Library, and that the agent cannot see the screen.
+
 ## 2026-12-12 — v0.20.1
 
 **Migration:** none.
