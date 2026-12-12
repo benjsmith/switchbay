@@ -205,6 +205,7 @@ async def handle_provider_retry_decide(request: web.Request) -> web.Response:
         ws_path = Path(rec["workspace"])
         t = asyncio.create_task(_daemon_ns._dispatch_chat(
             request.app, None, rec["text"],
+            run_id=rec.get("run_id") or None,
             workspace_override=ws_path,
             thread_id_override=rec.get("thread_id") or None,
             provider_override=provider,

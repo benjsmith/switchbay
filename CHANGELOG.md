@@ -3,6 +3,28 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-12 — v0.19.0
+
+**Migration:** none. Conversations databases get an index on `run_id`
+the next time they open. Runs from before this release have no
+`tool_called` rows, so a retry or resume of one runs its tools as before.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Changed
+
+- **A retried or resumed run does not run a tool twice** — before a tool
+  runs, Switchbay records a `tool_called` row keyed by the run id, the
+  tool name and the input. A provider retry now keeps the failed run's
+  id, and a resumed orchestration node keeps its own, so when the next
+  attempt asks for the same call it gets the recorded result instead of
+  a second run. If the result was never recorded (the process stopped
+  after the row was written), the call is still not run again and the
+  model is told to check its effect. Within one attempt, a repeated
+  identical call runs as before.
+
 ## 2026-12-12 — v0.18.0
 
 **Migration:** none. A run interrupted before this release keeps the

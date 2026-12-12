@@ -28,6 +28,7 @@ from switchbay import permissions
 from switchbay import proposals
 from switchbay import protocol
 from switchbay import reports
+from switchbay import tool_calls
 from switchbay import tools
 from switchbay import ui_focus
 from switchbay.agents import rail_default
@@ -402,6 +403,11 @@ async def _dispatch_chat(
     except Exception:  # noqa: BLE001
         pass
     executed_calls: dict[str, int] = {}
+    # Tool-call key: a provider retry keeps this run id, so a tool an
+    # earlier attempt already ran is not run again.
+    ledger = await asyncio.to_thread(
+        tool_calls.Ledger, workspace, run_id, tool_calls.new_attempt(),
+    )
     loop_hits = 0
     wiki_cites: list[str] = []
 
@@ -749,6 +755,25 @@ async def _dispatch_chat(
                         run_id, tid, protocol.new_message_id(), err, False,
                     ))
                     continue
+                taken = ledger.take(tname, tinput)
+                if taken is not None:
+                    note = tool_calls.skipped_content(tname, taken)
+                    tool_results.append({
+                        "type": "tool_result", "tool_use_id": tid, "content": note,
+                    })
+                    _daemon_ns._append_event(app,
+                        workspace, thread_id, "tool_result",
+                        f"{tname} not run again (earlier attempt)",
+                        actor=tname, ref_id=tid,
+                        payload={"ok": True, "skipped": True, "earlier_ref_id": taken["ref_id"]},
+                        run_id=run_id,
+                    )
+                    await _daemon_ns._broadcast(app, protocol.tool_call_result(
+                        run_id, tid, protocol.new_message_id(),
+                        f"{tname} not run again (earlier attempt)", True,
+                    ))
+                    continue
+                await asyncio.to_thread(ledger.record, thread_id, tname, tinput, tid)
                 try:
                     # Off-thread: handlers are sync (file/sqlite work,
                     # and ask_thread does a blocking localhost HTTP
@@ -978,7 +1003,7 @@ async def _dispatch_chat(
         try:
             await _daemon_ns._offer_provider_retry(
                 app, text, thread_id=thread_id, workspace=workspace,
-                failed_pid=pid, err=e,
+                failed_pid=pid, err=e, run_id=run_id,
             )
         except Exception:  # noqa: BLE001
             log.exception("provider-retry offer failed")
