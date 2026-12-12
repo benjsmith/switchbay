@@ -3,6 +3,36 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-12 — v0.22.2
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Changed
+
+- **Unanswered permission requests are pointed out** — while a CLI
+  provider waits for an answer on a permission card, the run cannot
+  continue and the progress reviewer cannot check it. When a card has
+  waited two minutes, the rail now shows a notice naming the tool and
+  asking you to approve or deny it. The card itself stays open.
+
+### Fixed
+
+- **Grok Build no longer asks before every Switch Bay tool** — Grok
+  Build calls MCP tools through its `search_tool` and `use_tool`
+  meta-tools, which were not on the pre-approved list, so each Switch
+  Bay call raised an approval card. Calls to the Switch Bay server
+  through these meta-tools are now allowed like direct calls.
+  `use_tool` on other MCP servers still asks, and web search and fetch
+  still need consent.
+- **Reports go through `create_report`** — the rail instructions now
+  say to write reports with `create_report` and
+  `save_report_to_library`, not with a file-write or shell tool or to a
+  scratch path such as `/tmp`.
+
 ## 2026-12-12 — v0.22.1
 
 **Migration:** none.
