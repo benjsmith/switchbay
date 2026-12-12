@@ -1,4 +1,5 @@
 import { loadGraph, reportFileOpened, requestHydration } from "../../lib/daemonReads";
+import EmptyState from "../../layout/EmptyState";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { marked } from "marked";
 import { sanitizeHtml } from "../../lib/sanitizeHtml";
@@ -379,7 +380,9 @@ export default function EditorTab({ tab }: { tab?: TabSpec } = {}) {
   if (!path) {
     return (
       <div className="sy-editor sy-editor--empty">
-        <p>Pick a page in the BROWSER (or click a node in the Graph tab) to edit it.</p>
+        <EmptyState icon="page" title="No page open">
+          Pick a page in the Browser, or click a node in the Graph tab, to edit it here.
+        </EmptyState>
       </div>
     );
   }

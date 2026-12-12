@@ -3,6 +3,26 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-12 — v0.23.1
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Changed
+
+- **Empty tabs show what to do next** — the Editor with no page open, the
+  Plot tab with no figures and the Sketch tab with no sketches now show a
+  centred icon, a title and the hint, instead of a plain paragraph.
+- **One type scale for the interface** — interface text uses four sizes
+  (11, 12, 13 and 14 px, as `--fs-xs` to `--fs-lg`) instead of the
+  half-pixel steps between them, so 10–10.5 px labels are now 11 px and
+  11.5 and 12.5 px text moved up to the next step. Uppercase section
+  labels share one letter spacing, and stray weights (550, 620, 650) are
+  now 600. Wiki pages, the graph and the agent desks are unchanged.
+
 ## 2026-12-12 — v0.23.0
 
 **Migration:** none.

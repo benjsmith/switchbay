@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import EmptyState from "../../layout/EmptyState";
 import { useSelection } from "../../selection/SelectionContext";
 import { ackUiCommand, takeSketchShow } from "../../lib/pendingUiCommands";
 
@@ -733,8 +734,7 @@ export default function SketchTab() {
           />
         )}
         {!creating && !active && sketches && sketches.length === 0 && (
-          <div className="sy-vega-empty">
-            <h2>No sketches yet</h2>
+          <EmptyState icon="sketch" title="No sketches yet">
             <p>
               Click <strong>+ Add Sketch</strong> to start one. Sketches save to
               <code> .workbench/sketches/</code> as JSON; PNG exports go
@@ -742,7 +742,7 @@ export default function SketchTab() {
               for easy embedding in docs. Presentations are HTML slideshows
               — use <strong>→ Slideshow</strong> in the Editor.
             </p>
-          </div>
+          </EmptyState>
         )}
       </div>
     </div>

@@ -1,4 +1,5 @@
 import { backfillFigurePages } from "../../lib/daemonReads";
+import EmptyState from "../../layout/EmptyState";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useSelection } from "../../selection/SelectionContext";
 import PlotAdjustDialog from "./PlotAdjustDialog";
@@ -1059,8 +1060,7 @@ export default function VegaTab() {
             + New Plot…
           </button>
         </div>
-        <div className="sy-vega-empty">
-          <h2>No figures yet</h2>
+        <EmptyState icon="chart" title="No figures yet">
           <p>
             Extracted figures from your sources show up here beside
             plots generated in the workspace. Click <strong>+ New Plot…</strong>{" "}
@@ -1070,7 +1070,7 @@ export default function VegaTab() {
             plots from its data.
           </p>
           {listError && <p className="sy-vega-err">List error: {listError}</p>}
-        </div>
+        </EmptyState>
       </div>
     );
   }

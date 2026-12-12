@@ -93,6 +93,12 @@
 
   --sidebar-w:    280px;
 
+  /* Type scale: chrome text uses these four steps. */
+  --fs-xs:        11px;
+  --fs-sm:        12px;
+  --fs-md:        13px;
+  --fs-lg:        14px;
+
   /* Shape and motion. */
   --r-sm:         6px;
   --r-md:         8px;
