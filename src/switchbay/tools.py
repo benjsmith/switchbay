@@ -360,6 +360,86 @@ register(Tool(
 ))
 
 
+def _visible_tabs(workspace: Path) -> list[dict[str, Any]]:
+    from . import modestore, tabstore
+    out = []
+    for t in modestore.load(workspace).get("tabs", []):
+        if not isinstance(t, dict) or not t.get("kind"):
+            continue
+        if not tabstore.is_enabled(workspace, str(t.get("id") or "")):
+            continue
+        out.append({"id": str(t.get("id") or ""), "kind": str(t["kind"]),
+                    "title": str(t.get("title") or t["kind"])})
+    return out
+
+
+def tab_for_kind(workspace: Path, kind: str) -> dict[str, Any] | None:
+    """The open tab of this kind (or with this title), or None."""
+    want = str(kind or "").strip().casefold()
+    if not want:
+        return None
+    for t in _visible_tabs(workspace):
+        if want in (t["kind"].casefold(), t["title"].casefold(), t["id"].casefold()):
+            return t
+    return None
+
+
+def _ui_state(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    from . import ui_focus
+    active = ui_focus.load(workspace, "tabs") or {}
+    return {
+        "tabs": _visible_tabs(workspace),
+        "active": {
+            "id": active.get("active_id"), "kind": active.get("active_kind"),
+            "title": active.get("active_title"),
+        } if active.get("active_id") else None,
+        "mode": active.get("mode"),
+        "as_of": active.get("updated_at"),
+        "note": "Read-only. You cannot see the screen; this is the tab list "
+                "and the tab the user last had in front.",
+    }
+
+
+register(Tool(
+    name="ui_state",
+    description=(
+        "Read-only: which tabs are open in Switch Bay and which one the "
+        "user last had in front. Use it instead of guessing about the "
+        "interface. Changes nothing."
+    ),
+    input_schema={"type": "object", "properties": {}},
+    handler=_ui_state,
+))
+
+
+def _open_tab(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    kind = str(payload.get("tab") or payload.get("kind") or "").strip()
+    t = tab_for_kind(workspace, kind)
+    if t is None:
+        names = ", ".join(x["title"] for x in _visible_tabs(workspace))
+        return {"ok": False, "error": f"no open tab {kind!r}. Open tabs: {names}. "
+                "For a closed Reviews tab use open_reviews."}
+    return {"ok": True, **t}
+
+
+register(Tool(
+    name="open_tab",
+    description=(
+        "Bring an existing tab to the front (focus only; it opens, "
+        "closes and edits nothing). Only when the user asks to see a "
+        "tab, never on your own during a task. 'tab' is a kind or title "
+        "from ui_state, e.g. library, agents, graph. For a closed "
+        "Reviews tab use open_reviews."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["tab"],
+        "properties": {"tab": {"type": "string", "description": "Tab kind or title."}},
+    },
+    handler=_open_tab,
+))
+
+
 def _create_slideshow(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     title = str(payload.get("title") or "").strip()
     raw_slides = _parse_json_value(payload.get("slides"))
@@ -2868,6 +2948,72 @@ register(Tool(
         },
     },
     handler=_list_wiki_pages,
+))
+
+def _kb_survey(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    """Whole-wiki overview in one call: size, shape and where to read first."""
+    g = _graph_index(workspace)
+    pages = sorted(g.ptype)
+    try:
+        per = max(1, min(int(payload.get("hubs_per_section") or 5), 10))
+    except (TypeError, ValueError):
+        per = 5
+    degree = {p: len(g.out.get(p, ())) + len(g.inc.get(p, ())) for p in pages}
+    by_type: dict[str, int] = {}
+    sections: dict[str, list[str]] = {}
+    for p in pages:
+        t = g.ptype.get(p) or "untyped"
+        by_type[t] = by_type.get(t, 0) + 1
+        parts = p.split("/")
+        sec = parts[1] if len(parts) > 2 else "(top level)"
+        sections.setdefault(sec, []).append(p)
+
+    def _row(p: str) -> dict[str, Any]:
+        return {"page": p, "title": g.ptitle.get(p) or Path(p).stem,
+                "type": g.ptype.get(p) or "", "links": degree[p],
+                "sources": len(g.cites.get(p, ()))}
+
+    outline = []
+    for sec, members in sorted(sections.items(), key=lambda kv: -len(kv[1])):
+        hubs = sorted(members, key=lambda p: (-degree[p], p))[:per]
+        outline.append({"section": sec, "pages": len(members),
+                        "read_first": [_row(p) for p in hubs]})
+    orphans = [p for p in pages if degree[p] == 0]
+    sources = set()
+    for c in g.cites.values():
+        sources |= set(c)
+    return {
+        "total_pages": len(pages),
+        "by_type": dict(sorted(by_type.items())),
+        "sections": outline,
+        "top_hubs": [_row(p) for p in sorted(pages, key=lambda p: (-degree[p], p))[:10]],
+        "orphans": len(orphans),
+        "orphan_examples": orphans[:5],
+        "distinct_sources_cited": len(sources),
+        "next": "Draft an outline from 'sections', write it to the work plan "
+                "as a checklist with update_work_plan, then read the "
+                "read_first pages per section (read_wiki_page, wiki_neighbors) "
+                "and tick each section off as you write it. Use "
+                "list_wiki_pages to see every page in a section.",
+    }
+
+
+register(Tool(
+    name="kb_survey",
+    description=(
+        "Read-only overview of the WHOLE wiki in one call: total pages, "
+        "counts by type, sections (top-level folders) with the most "
+        "linked pages to read first in each, top hubs, orphan pages and "
+        "how many sources are cited. Start any whole-knowledge-base task "
+        "(overview, report, audit) here, then go deeper section by section."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "hubs_per_section": {"type": "integer", "description": "Pages to suggest per section (default 5, max 10)."},
+        },
+    },
+    handler=_kb_survey,
 ))
 
 register(Tool(

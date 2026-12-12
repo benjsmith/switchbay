@@ -226,6 +226,12 @@ def list_skills(workspace: Path) -> list[Skill]:
     `.workbench/skills/<name>/`)."""
     by_name: dict[str, Skill] = {}
 
+    # 0. Built-in interface skill, generated from the verb registry so it
+    #    stays current. Any installed skill of the same name overrides it.
+    from . import interface_skill
+    builtin = interface_skill.skill()
+    by_name[builtin.name] = builtin
+
     # 1. CE repo as a single-skill bundle. Resolve CE's root the same way
     #    cebridge does (env override → bundled global skill → legacy
     #    checkout) so it works on any machine, not a hardcoded path.

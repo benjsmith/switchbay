@@ -280,6 +280,9 @@ export default function App() {
     jump?: { workspace?: string; threadId: string; kind?: string };
     /** "Open" button that switches to this workspace (merge done). */
     switchTo?: string;
+    /** "Open" button that goes to an agent result made in the background. */
+    openKind?: string;
+    openSelection?: Selection | null;
   };
   const [toasts, setToasts] = useState<Toast[]>([]);
   const pushToast = useCallback((t: Omit<Toast, "id">, ttlMs = 8000) => {
@@ -1069,15 +1072,25 @@ export default function App() {
         // Proxied Graph/Agents panels listen for this to soft-refetch /embed/*.
         window.dispatchEvent(new CustomEvent("sy:files-changed"));
       } else if (msg.type === "artifact") {
-        // Pend a pulse badge (Zen) AND switch to the surface the
-        // agent just wrote — sheet/plot requests used to finish
-        // silently while the user was still on Table.
+        // Zen never auto-switches: the pulse badge is the way through.
+        // A long agent run (background) shows a toast with an Open
+        // button. Only a short request in Power mode switches the tab,
+        // so a quick "plot X" still lands on the plot.
         if (uiModeRef.current === "zen") {
           setZenArtifact({
             kind: msg.kind,
             label: msg.label,
             selection: msg.selection ?? null,
           });
+          return;
+        }
+        if (msg.background) {
+          pushToast({
+            text: "agent made " + msg.label,
+            openKind: msg.kind,
+            openSelection: msg.selection ?? null,
+          }, 15000);
+          return;
         }
         if (msg.selection) setSelection(msg.selection);
         switchToKindRef.current?.(msg.kind);
@@ -1476,6 +1489,13 @@ export default function App() {
         // until switch-by-kind finds it.
         if (msg.workspace && !sameWorkspace(msg.workspace, focusedWsRef.current)) return;
         notifyReportOpen(String(msg.report_id || ""), String(msg.title || "Report"));
+        if (msg.background || uiModeRef.current === "zen") {
+          pushToast({
+            text: "report ready: " + String(msg.title || "Report"),
+            openKind: "report",
+          }, 15000);
+          return;
+        }
         const focus = (tries: number) => {
           if (switchToKindRef.current?.("report")) return;
           if (tries > 0) window.setTimeout(() => focus(tries - 1), 60);
@@ -1506,6 +1526,13 @@ export default function App() {
           // Stash + event so the lazy HtmlDeckTab still picks up the
           // show if it mounts after this message (first package click).
           notifyHtmlDeckOpen(m.slug, m.title || m.slug);
+          if ((msg as { background?: boolean }).background || uiModeRef.current === "zen") {
+            pushToast({
+              text: "slideshow ready: " + (m.title || m.slug),
+              openKind: "html-deck",
+            }, 15000);
+            return;
+          }
           const focus = (tries: number) => {
             if (switchToKindRef.current?.("html-deck")) return;
             if (tries > 0) window.setTimeout(() => focus(tries - 1), 60);
@@ -2470,6 +2497,20 @@ export default function App() {
   // Stable handle for the WS callback (mounted once) to call the
   // latest switchToKind without re-binding the listener every time
   // mode changes.
+  // Publish the active tab for the agent's read-only ui_state tool.
+  useEffect(() => {
+    const t = visibleTabs.find((x) => x.id === activeTab);
+    if (!t) return;
+    void fetch("/api/ui/focus", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        surface: "tabs", active_id: t.id, active_kind: t.kind,
+        active_title: t.title, mode: uiModeRef.current,
+      }),
+    }).catch(() => { /* ignore */ });
+  }, [activeTab, visibleTabs]);
+
   const switchToKindRef = useRef(switchToKind);
   useEffect(() => {
     switchToKindRef.current = switchToKind;
@@ -2698,6 +2739,19 @@ export default function App() {
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ path }),
                       });
+                    }}
+                  >
+                    open ↗
+                  </button>
+                )}
+                {t.openKind && (
+                  <button
+                    type="button"
+                    className="sy-toast-jump"
+                    onClick={() => {
+                      setToasts((cur) => cur.filter((x) => x.id !== t.id));
+                      if (t.openSelection) setSelection(t.openSelection);
+                      switchToKindRef.current?.(t.openKind!);
                     }}
                   >
                     open ↗

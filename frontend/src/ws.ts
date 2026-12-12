@@ -276,6 +276,7 @@ export type OpenReport = {
   report_id: string;
   title: string;
   workspace?: string;
+  background?: boolean;
 };
 
 /** The Intro tab was added (via /intro or the first-install seed) —
@@ -299,6 +300,7 @@ export type OpenHtmlDeck = {
   type: "open_html_deck";
   slug: string;
   title?: string;
+  background?: boolean;
 };
 
 /** Open a durable report package (reports/<slug>/). */
@@ -332,6 +334,8 @@ export type ArtifactMsg = {
   kind: string;
   label: string;
   selection?: Selection | null;
+  /** Made during a long run: toast with Open, no tab switch. */
+  background?: boolean;
 };
 
 /** The model's private chain-of-thought for one assistant segment

@@ -213,6 +213,38 @@ Key points:
   self-tuning operating-rules block is appended to the system prompt and
   a loop-guard breaks repeated identical tool calls (Settings → Local
   agent model → *Model harness (advanced)*).
+- **Named results and the progress reviewer**: when a request names a
+  result (a report in the Library, a report in Reviews, a slideshow) and
+  the agent stops before that result exists, a reviewer reads a summary
+  of the run: the goal, the requested result, whether it exists, the
+  outline progress and the recent steps with their results. It answers
+  *continue* (the agent gets another prompt with the next step),
+  *done* (accepted only when the result is on disk) or *stop*. On a stop,
+  and when the safety limit for runaway loops is reached, the rail shows
+  what was done, what is missing and why the run looks stuck, and asks
+  how you want to go on. If the agent makes no new tool calls after a
+  prompt to continue, the run stops the same way without another review.
+  Long runs are also reviewed every 12 steps or after 5 minutes without
+  new output; change this in `.workbench/progress-review.json`:
+
+  ```json
+  {"every_steps": 12, "every_seconds": 300}
+  ```
+
+  In Auto runs the reviewer is a separate node after the final
+  synthesis, shown in the run graph with its decisions.
+- **Whole-KB work**: `kb_survey` gives the page total, counts by type,
+  sections with the pages to read first, hubs and orphans. For a long
+  write-up the agent records an outline in the work plan
+  (`set_outline`) and ticks sections off (`tick_outline`).
+- **Results during long runs**: after more than six tool calls, new plots,
+  reports and slideshows arrive as a notice with an Open button
+  instead of switching tabs. Zen mode never switches.
+- **Questions about the screen**: the agent can read the open tabs and
+  the active one (`ui_state`) and bring a tab forward when you ask
+  (`open_tab`, or `open_reviews` and `/reviews` for Reviews). The
+  built-in `switchbay-interface` skill, generated from the slash
+  commands, describes the tabs and where results land.
 
 ---
 

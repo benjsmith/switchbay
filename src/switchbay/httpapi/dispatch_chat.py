@@ -20,6 +20,8 @@ from aiohttp import web
 from switchbay import ce_tools
 from switchbay import command_palettes
 from switchbay import conversations
+from switchbay import deliverables
+from switchbay import progress_review
 from switchbay import html_decks
 from switchbay import llmgateway
 from switchbay import localllm
@@ -418,6 +420,50 @@ async def _dispatch_chat(
     # MCP subprocess. Neither storage handler broadcasts, so scan new reports
     # and slideshows at run-end and open their transient tabs consistently.
     _artifact_fence = time.time()
+    # Requested result (report / Library / slideshow) for this run and the
+    # progress reviewer's view of it. When the model stops before the result
+    # exists, the reviewer decides: continue (prompt again), done, or stop
+    # (ask the user). Long runs are also reviewed every few steps.
+    top_level = micro_meta is None and command is None and command_template is None
+    contract = deliverables.expected(text) if top_level else None
+    runlog = (
+        progress_review.RunLog(goal=text, contract=contract, started=_artifact_fence)
+        if top_level else None
+    )
+    review_cfg = progress_review.load_config(workspace)
+    steps_at_last_prompt = 0
+    step_index: dict[str, int] = {}
+
+    async def _review(final_text: str = "") -> dict[str, str]:
+        assert runlog is not None
+        decision = await progress_review.review(
+            provider, model, runlog, workspace, final_text=final_text,
+        )
+        runlog.mark_reviewed(decision)
+        _daemon_ns._append_event(app,
+            workspace, thread_id, "progress_review",
+            f"{decision['decision']}: {decision['reason']}"[:280],
+            actor="progress-reviewer", payload=decision, run_id=run_id,
+        )
+        await _daemon_ns._broadcast(app, protocol.notice(
+            f"Progress review: {decision['decision']}"
+            + (f" — {decision['reason']}" if decision["reason"] else ""),
+            kind="chat", workspace=str(workspace),
+            run_id=run_id, thread_id=thread_id,
+        ))
+        return decision
+
+    async def _say(body: str) -> None:
+        nid = protocol.new_message_id()
+        await _daemon_ns._broadcast(app, protocol.text_message_start(run_id, nid))
+        await _daemon_ns._broadcast(app, protocol.text_message_content(run_id, nid, body))
+        await _daemon_ns._broadcast(app, protocol.text_message_end(run_id, nid))
+        _daemon_ns._append_event(app,
+            workspace, thread_id, "assistant", body, run_id=run_id,
+        )
+    # Tool calls so far. Past LONG_RUN_TOOL_CALLS the run counts as a long
+    # goal: its results announce themselves without switching the user's tab.
+    tool_calls_seen = 0
 
     # No functional limit — loop detection (below) is what stops a run early.
     # `turns_cap` is only the last-resort safety backstop; callers may raise it
@@ -514,6 +560,10 @@ async def _dispatch_chat(
                 elif isinstance(ev, llmgateway.ToolUseChunk):
                     # Thinking that led to this call belongs before it.
                     await _flush_reasoning()
+                    tool_calls_seen += 1
+                    if runlog is not None:
+                        step_index[str(ev.id)] = len(runlog.steps)
+                        runlog.add(str(ev.name), ev.input, "")
                     if run_id in runs:
                         runs[run_id]["tool_count"] += 1
                         runs[run_id]["last_chunk_at"] = time.time()
@@ -677,9 +727,12 @@ async def _dispatch_chat(
                             tname, binput if isinstance(binput, dict) else {}, None,
                         )
                         if art is not None:
-                            await _daemon_ns._broadcast(app, art)
-                        if tname == "open_reviews":
-                            await _daemon_ns._open_reviews_tab(app, workspace)
+                            await _daemon_ns._broadcast(app, _daemon_ns._mark_background(
+                                art, _daemon_ns._is_long_run(tool_calls_seen)))
+                        await _daemon_ns._after_ui_tool(
+                            app, workspace, tname,
+                            binput if isinstance(binput, dict) else {}, None,
+                        )
                         continue  # result was the MCP bridge's business
                     tid = str(block.get("id", ""))
                     synth = f"(handled internally by {pid})"
@@ -692,6 +745,39 @@ async def _dispatch_chat(
                     await _daemon_ns._broadcast(app, protocol.tool_call_result(
                         run_id, tid, protocol.new_message_id(), synth, True,
                     ))
+                if (
+                    runlog is not None and contract is not None
+                    and await asyncio.to_thread(
+                        deliverables.missing, contract, workspace, _artifact_fence,
+                    )
+                ):
+                    if len(runlog.steps) == steps_at_last_prompt and runlog.decisions:
+                        decision = {
+                            "decision": "stop",
+                            "reason": "no new steps since the last prompt to continue",
+                            "next": "",
+                        }
+                        runlog.mark_reviewed(decision)
+                        _daemon_ns._append_event(app,
+                            workspace, thread_id, "progress_review",
+                            f"stop: {decision['reason']}", actor="progress-reviewer",
+                            payload=decision, run_id=run_id,
+                        )
+                    else:
+                        decision = await _review(current_text)
+                    if decision["decision"] == "continue":
+                        steps_at_last_prompt = len(runlog.steps)
+                        said = [b for b in assistant_blocks if b.get("type") == "text"]
+                        messages.append({
+                            "role": "assistant",
+                            "content": said or [{"type": "text", "text": "(stopped)"}],
+                        })
+                        messages.append({
+                            "role": "user",
+                            "content": progress_review.continue_prompt(runlog, decision),
+                        })
+                        continue
+                    await _say(progress_review.stop_status(runlog, workspace, decision))
                 break
 
             # Execute the tools the model requested, feed results back.
@@ -835,6 +921,10 @@ async def _dispatch_chat(
                         "content": payload,
                     })
                     summary = _daemon_ns._summarise(output)
+                    if runlog is not None and tid in step_index:
+                        st = runlog.steps[step_index[tid]]
+                        st.result = progress_review._clip(summary)
+                        st.ok = not (isinstance(output, dict) and output.get("ok") is False)
                     _daemon_ns._append_event(app,
                         workspace, thread_id, "tool_result", summary,
                         actor=tname, ref_id=tid,
@@ -849,9 +939,9 @@ async def _dispatch_chat(
                     # badge jumps to the exact artifact from this.
                     art = _daemon_ns._artifact_for_tool(tname, tinput, output)
                     if art is not None:
-                        await _daemon_ns._broadcast(app, art)
-                    if tname == "open_reviews" and isinstance(output, dict) and output.get("ok"):
-                        await _daemon_ns._open_reviews_tab(app, workspace)
+                        await _daemon_ns._broadcast(app, _daemon_ns._mark_background(
+                            art, _daemon_ns._is_long_run(tool_calls_seen)))
+                    await _daemon_ns._after_ui_tool(app, workspace, tname, tinput, output)
                     if tname in (
                         "propose_wiki_page", "propose_page_edit",
                         "propose_charter_edit",
@@ -861,6 +951,9 @@ async def _dispatch_chat(
                             _daemon_ns._schedule_after_wiki_write(app, workspace, rel)
                 except Exception as e:  # noqa: BLE001
                     log.exception("tool %s crashed", tname)
+                    if runlog is not None and tid in step_index:
+                        st = runlog.steps[step_index[tid]]
+                        st.result, st.ok = progress_review._clip(f"error: {e}"), False
                     tool_results.append({
                         "type": "tool_result",
                         "tool_use_id": tid,
@@ -908,6 +1001,18 @@ async def _dispatch_chat(
                         thread_id=thread_id,
                     ))
                 break
+            # Long runs get a progress review every few steps (or after a
+            # while). A stop ends the run with a status and a question for
+            # the user; continue and done let the agent carry on.
+            if (
+                runlog is not None
+                and _daemon_ns._is_long_run(tool_calls_seen)
+                and runlog.due(review_cfg)
+            ):
+                decision = await _review()
+                if decision["decision"] == "stop":
+                    await _say(progress_review.stop_status(runlog, workspace, decision))
+                    break
             messages.append({"role": "user", "content": tool_results})
             if is_local_model and local_rung is not None:
                 messages = rail_default.clip_messages_to_budget(
@@ -927,6 +1032,12 @@ async def _dispatch_chat(
             # Should be unreachable in a healthy run. Still a real run with
             # persisted turns — report the run_id (the docstring's contract;
             # A2A's message/send reads the reply back by it).
+            if runlog is not None:
+                await _say(progress_review.stop_status(runlog, workspace, {
+                    "decision": "stop",
+                    "reason": f"it reached the {turns_cap}-turn safety limit",
+                    "next": "",
+                }))
             await _daemon_ns._broadcast(
                 app,
                 protocol.run_error(
@@ -970,7 +1081,8 @@ async def _dispatch_chat(
             reports.created_since, workspace, _artifact_fence)
         for meta in new_reports:
             await _daemon_ns._open_report_tab(app, workspace, meta["id"],
-                                   meta.get("title") or "Report")
+                                   meta.get("title") or "Report",
+                                   background=_daemon_ns._is_long_run(tool_calls_seen))
         new_slideshows = await asyncio.to_thread(html_decks.list_decks, workspace)
         for meta in new_slideshows:
             if float(meta.get("updated_at") or 0) <= _artifact_fence:
@@ -980,6 +1092,7 @@ async def _dispatch_chat(
                 workspace,
                 str(meta["slug"]),
                 str(meta.get("title") or meta["slug"]),
+                background=_daemon_ns._is_long_run(tool_calls_seen),
             )
         # Vet any page proposals this run staged. propose_* tools run
         # in-daemon for HTTP providers but in the MCP subprocess for

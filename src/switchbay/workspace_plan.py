@@ -13,6 +13,8 @@ charter changes (those land in Reviews).
 
 from __future__ import annotations
 
+from typing import Any
+
 from datetime import date
 from pathlib import Path
 
@@ -112,6 +114,76 @@ def append_log(workspace: Path, text: str) -> None:
     atomicio.write_text_atomic(p, cur.rstrip() + "\n\n" + block + "\n")
 
 
+# ── Working outline (a checklist inside work-plan.md) ──────────────
+# A long write-up keeps its outline in the work plan so progress
+# survives a restart and the progress reviewer can see it. The block
+# sits between two markers; the rest of the plan is never touched.
+
+_OUT_START = "<!-- outline:start -->"
+_OUT_END = "<!-- outline:end -->"
+
+
+def _read_work_plan(workspace: Path) -> str:
+    try:
+        return (plan_root(workspace) / "work-plan.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def _split_outline(text: str) -> tuple[str, str, str]:
+    a = text.find(_OUT_START)
+    b = text.find(_OUT_END, a + 1) if a >= 0 else -1
+    if a < 0 or b < 0:
+        return text, "", ""
+    return text[:a], text[a + len(_OUT_START):b], text[b + len(_OUT_END):]
+
+
+def outline(workspace: Path) -> dict[str, Any]:
+    """Current outline: title, items with done flags, counts."""
+    _, body, _ = _split_outline(_read_work_plan(workspace))
+    title = ""
+    items: list[dict[str, Any]] = []
+    for line in body.splitlines():
+        s = line.strip()
+        if s.startswith("## "):
+            title = s[3:].strip()
+        elif s.startswith("- [ ] ") or s.lower().startswith("- [x] "):
+            items.append({"section": s[6:].strip(), "done": s[3] in "xX"})
+    done = sum(1 for i in items if i["done"])
+    return {"title": title, "items": items, "done": done, "total": len(items)}
+
+
+def _write_outline(workspace: Path, title: str, items: list[dict[str, Any]]) -> None:
+    before, _, after = _split_outline(_read_work_plan(workspace))
+    lines = [_OUT_START, f"## {title or 'Outline'}"]
+    lines += [f"- [{'x' if i['done'] else ' '}] {i['section']}" for i in items]
+    lines.append(_OUT_END)
+    block = "\n".join(lines)
+    head = before.rstrip()
+    tail = after.strip()
+    text = (head + "\n\n" if head else "") + block + ("\n\n" + tail if tail else "")
+    write_work_plan(workspace, text)
+
+
+def set_outline(workspace: Path, title: str, sections: list[str]) -> dict[str, Any]:
+    clean = [str(s).strip() for s in sections if str(s).strip()]
+    _write_outline(workspace, title, [{"section": s, "done": False} for s in clean])
+    return outline(workspace)
+
+
+def tick_outline(workspace: Path, section: str) -> dict[str, Any] | None:
+    cur = outline(workspace)
+    want = section.strip().casefold()
+    hit = next((i for i in cur["items"] if i["section"].casefold() == want), None)
+    if hit is None:
+        hit = next((i for i in cur["items"] if want and want in i["section"].casefold()), None)
+    if hit is None:
+        return None
+    hit["done"] = True
+    _write_outline(workspace, cur["title"], cur["items"])
+    return outline(workspace)
+
+
 # ── Rail tools ──────────────────────────────────────────────────────
 
 
@@ -126,6 +198,25 @@ def _write_plan(workspace: Path, payload: dict) -> dict:
         return {"ok": False, "error": "text is required"}
     write_work_plan(workspace, text)
     return {"ok": True, "path": str(plan_root(workspace) / "work-plan.md")}
+
+
+def _set_outline(workspace: Path, payload: dict) -> dict:
+    raw = payload.get("sections")
+    if isinstance(raw, str):
+        raw = [ln.strip("-* \t") for ln in raw.splitlines()]
+    if not isinstance(raw, list) or not [s for s in raw if str(s).strip()]:
+        return {"ok": False, "error": "sections must be a non-empty list"}
+    cur = set_outline(workspace, str(payload.get("title") or ""), [str(s) for s in raw])
+    return {"ok": True, **cur}
+
+
+def _tick_outline(workspace: Path, payload: dict) -> dict:
+    sec = str(payload.get("section") or "")
+    cur = tick_outline(workspace, sec)
+    if cur is None:
+        have = [i["section"] for i in outline(workspace)["items"]]
+        return {"ok": False, "error": f"no outline section {sec!r}", "sections": have}
+    return {"ok": True, **cur}
 
 
 def _append_wlog(workspace: Path, payload: dict) -> dict:
@@ -177,6 +268,36 @@ def register_tools() -> None:
             "required": ["text"],
         },
         handler=_write_plan,
+    ))
+    register(Tool(
+        name="set_outline",
+        description=(
+            "Write the working outline for a long write-up into the work "
+            "plan as a checklist (replaces any earlier outline; the rest "
+            "of the plan is kept). Use after kb_survey, before writing."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "sections": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["sections"],
+        },
+        handler=_set_outline,
+    ))
+    register(Tool(
+        name="tick_outline",
+        description=(
+            "Mark one outline section done once it is written. Returns "
+            "how many sections are left."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {"section": {"type": "string"}},
+            "required": ["section"],
+        },
+        handler=_tick_outline,
     ))
     register(Tool(
         name="append_workspace_log",

@@ -119,10 +119,16 @@ Switch Bay interface (what you can and cannot do):
   · You cannot see the screen or click tabs. Your tools change files,
     and a few tabs announce the result themselves (Plot, Sheet,
     Sketch, Slideshow, Reviews).
-  · Reading the wiki never changes what the user has open. Survey the
-    whole wiki with list_wiki_pages (follow next_offset until it is
-    null; total and by_type give the size up front), then go deeper
-    with read_wiki_page and the graph tools.
+  · Reading the wiki never changes what the user has open.
+  · Whole-wiki work (overview, report, audit): kb_survey first, then
+    set_outline with the sections you will write, read the read_first
+    pages per section (list_wiki_pages with next_offset shows every
+    page), write, and tick_outline each section as it is done.
+  · ui_state tells you which tabs exist and which one is in front.
+    open_tab brings a tab forward, only when the user asks for it.
+  · Long tasks are checked by a progress reviewer. If it says you are
+    not finished, carry on toward the requested result.
+  · load_skill("switchbay-interface") for every slash command and tab.
   · Reviews tab: proposed pages and create_report output. If the user
     asks for Reviews or has closed it, call open_reviews. The user can
     also type /reviews.
@@ -459,6 +465,11 @@ ALLOWED_TOOLS = [
     "create_report",
     "save_report_to_library",
     "open_reviews",
+    "kb_survey",
+    "set_outline",
+    "tick_outline",
+    "ui_state",
+    "open_tab",
     # HTML slideshow is the only presentation path. Sketches remain an
     # independent workspace collection for diagrams and whiteboards.
     "create_slideshow",
