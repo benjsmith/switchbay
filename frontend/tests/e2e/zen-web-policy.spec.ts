@@ -9,6 +9,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { captureMock, mockExited, mockReport } from "./mockLog";
 
 const shotDir = "test-results/shots";
 const MOCK_WS = "/tmp/switchbay-e2e-mock-ws";
@@ -30,6 +31,7 @@ async function defWait(ms: number): Promise<void> {
 async function waitHealth(url: string, timeoutMs = 20_000): Promise<void> {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
+    if (mockExited()) break;
     try {
       const r = await fetch(`${url}/api/health`);
       if (r.ok) {
@@ -42,7 +44,7 @@ async function waitHealth(url: string, timeoutMs = 20_000): Promise<void> {
     }
     await defWait(150);
   }
-  throw new Error(`mock backend did not become healthy at ${url}`);
+  throw new Error(`mock backend did not become healthy at ${url}\n${mockReport()}`);
 }
 
 test.beforeAll(async () => {
@@ -73,6 +75,7 @@ test.beforeAll(async () => {
       stdio: "pipe",
     },
   );
+  captureMock(mockProc);
   startedHere = true;
   await waitHealth(BASE);
 });
