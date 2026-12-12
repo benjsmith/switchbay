@@ -9,33 +9,8 @@
 
 @import "tailwindcss";
 
-:root[data-theme="dark"] {
-  --bg:           #0f1115;
-  --bg-soft:      #161a21;
-  --bg-modal:     #14181f;
-  --bg-elev:      #1f242c;
-  --line:         #232830;
-  --line-strong:  #343942;
-  --text:         #e6e8eb;
-  --text-muted:   #9aa0a8;
-  --text-faint:   #5a6068;
-  --accent:       #6be8b3;
-  --shadow:       0 16px 48px rgba(0, 0, 0, 0.55);
-}
-
-:root[data-theme="light"] {
-  --bg:           #f8f9fb;
-  --bg-soft:      #f0f2f5;
-  --bg-modal:     #ffffff;
-  --bg-elev:      #e8ebf0;
-  --line:         #dfe2e7;
-  --line-strong:  #c4c9d0;
-  --text:         #1a1d22;
-  --text-muted:   #5a6068;
-  --text-faint:   #98a0a8;
-  --accent:       #2f9874;
-  --shadow:       0 12px 36px rgba(20, 30, 50, 0.10);
-}
+/* Theme tokens (--bg, --text, --accent, --line, shadows, radii, motion)
+ * are defined once, in palette.css. */
 
 /* Type palette is defined in palette.css — that file
  * is the single source of truth for `--type-*` variables (sidebar
@@ -51,12 +26,8 @@
   --bottom-strip-h: 35px;
   --topbar-h:    40px;
   --col-head-h:  34px;
-  --sidebar-w:   260px;
-  --rail-w:      380px;
+  --rail-w:      min(380px, 100vw);
 
-  --font-sans:   'Inter', ui-sans-serif, system-ui, -apple-system,
-                 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  --font-mono:   ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 }
 
 * { box-sizing: border-box; }
@@ -370,7 +341,7 @@ body {
   background: var(--accent);
   pointer-events: none;
 }
-.sy-ws-row--active .sy-ws-name { color: var(--accent); }
+.sy-ws-row--active .sy-ws-name { color: var(--accent-text); }
 .sy-ws-row-action {
   flex-shrink: 0;
   display: inline-flex;
@@ -448,7 +419,7 @@ body {
   background: var(--line);
   margin: 4px 4px;
 }
-.sy-ws-add { color: var(--accent); }
+.sy-ws-add { color: var(--accent-text); }
 
 /* Add-workspace dialog reuses .sy-confirm chrome with a wider body. */
 .sy-ws-dialog { max-width: 500px; }
@@ -500,7 +471,7 @@ body {
   overflow: auto;
 }
 .sy-confirm-btn--primary {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 .sy-confirm-btn--primary:hover:not(:disabled) {
@@ -698,7 +669,7 @@ body {
   margin: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   text-align: left;
   text-decoration: underline;
@@ -707,7 +678,7 @@ body {
   word-break: break-all;
 }
 .sy-source-cite:hover { color: var(--text); }
-a.sy-source-cite { color: var(--accent); }
+a.sy-source-cite { color: var(--accent-text); }
 
 /* First-run wizard (D5) */
 .sy-wizard { max-width: 520px; }
@@ -914,8 +885,8 @@ a.sy-source-cite { color: var(--accent); }
 .sy-settings-keychain { font-size: 11.5px; color: var(--text-faint); margin-bottom: 12px; }
 .sy-settings-provider {
   border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 10px 12px;
+  border-radius: var(--r-lg);
+  padding: 12px 14px;
   margin-bottom: 10px;
   background: var(--bg-soft);
 }
@@ -957,11 +928,11 @@ a.sy-source-cite { color: var(--accent); }
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
-.sy-settings-badge--ok { color: var(--accent); }
+.sy-settings-badge--ok { color: var(--accent-text); }
 /* Clickable pill — Ornith's "not installed" jumps to the installer. */
 .sy-settings-badge--action {
   border: 1px solid var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
   cursor: pointer;
   font-family: inherit;
   letter-spacing: 0.04em;
@@ -1118,7 +1089,7 @@ a.sy-source-cite { color: var(--accent); }
 .sy-settings-status {
   margin: 6px 0 0;
   font-size: 11px;
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--font-mono);
 }
 .sy-settings-status--err { color: var(--type-fact); }
@@ -1526,10 +1497,10 @@ a.sy-source-cite { color: var(--accent); }
 }
 .sy-settings-pill:disabled { cursor: default; opacity: 0.7; }
 .sy-settings-pill--on {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
-.sy-settings-pill--on:hover:not(:disabled) { color: var(--accent); }
+.sy-settings-pill--on:hover:not(:disabled) { color: var(--accent-text); }
 .sy-settings-pack-name {
   font-weight: 600;
   color: var(--text);
@@ -1628,7 +1599,7 @@ a.sy-source-cite { color: var(--accent); }
 .sy-pack-filelist-status {
   margin: 6px 0 0;
   font-size: 11.5px;
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--font-mono);
 }
 .sy-pack-filelist-empty {
@@ -1777,7 +1748,7 @@ a.sy-source-cite { color: var(--accent); }
   cursor: pointer;
 }
 .sy-fb-ctrl:hover { color: var(--text); border-color: var(--text-faint); }
-.sy-fb-ctrl--active { color: var(--accent); border-color: var(--accent); }
+.sy-fb-ctrl--active { color: var(--accent-text); border-color: var(--accent); }
 
 .sy-fb-filter-pop {
   position: absolute;
@@ -1807,7 +1778,7 @@ a.sy-source-cite { color: var(--accent); }
 .sy-fb-filter-clear {
   background: transparent;
   border: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   font-size: 11px;
   cursor: pointer;
@@ -1871,10 +1842,10 @@ a.sy-source-cite { color: var(--accent); }
   -webkit-touch-callout: none;
 }
 .sy-fb-row:hover { background: var(--bg-elev); }
-.sy-fb-row--active { background: var(--bg-elev); color: var(--accent); }
+.sy-fb-row--active { background: var(--bg-elev); color: var(--accent-text); }
 /* Sealed slideshow package — click opens the show, not a folder tree */
 .sy-fb-row--package .sy-fb-name { font-weight: 550; }
-.sy-fb-row--package .sy-fb-glyph { color: var(--accent); opacity: 0.85; }
+.sy-fb-row--package .sy-fb-glyph { color: var(--accent-text); opacity: 0.85; }
 /* Brief pulse when a wiki-sidebar (or other surface) reveals a
  * file in the browser — confirms wiki ↔ file sync visually. */
 .sy-fb-row--pulse {
@@ -1884,7 +1855,7 @@ a.sy-source-cite { color: var(--accent); }
   background: color-mix(in oklab, var(--accent), transparent 82%);
   color: var(--text);
 }
-.sy-fb-row--search-hit .sy-fb-name { color: var(--accent); }
+.sy-fb-row--search-hit .sy-fb-name { color: var(--accent-text); }
 @keyframes sy-fb-pulse {
   0%   { background: color-mix(in oklab, var(--accent), transparent 70%); }
   100% { background: transparent; }
@@ -2082,7 +2053,7 @@ a.sy-source-cite { color: var(--accent); }
   height: 48px;
   border-radius: 12px;
   background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
   display: grid;
   place-items: center;
   font-weight: 700;
@@ -2125,7 +2096,7 @@ a.sy-source-cite { color: var(--accent); }
   position: relative;
 }
 .sy-lib-card-body:hover .sy-lib-card-title {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .sy-lib-card-title {
   font-weight: 600;
@@ -2161,20 +2132,23 @@ a.sy-source-cite { color: var(--accent); }
   position: fixed;
   inset: 0;
   z-index: 300;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(6, 8, 12, 0.5);
+  backdrop-filter: blur(3px);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
+  animation: sy-fade-in var(--dur-fast) ease-out both;
 }
 .sy-confirm {
   width: 100%;
   max-width: 380px;
   background: var(--bg-modal);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: var(--shadow);
-  padding: 20px 22px;
+  border: 0;
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+  padding: 22px 24px;
+  animation: sy-pop-in var(--dur-med) var(--ease) both;
   color: var(--text);
   font-size: 13px;
   line-height: 1.5;
@@ -2284,6 +2258,7 @@ a.sy-source-cite { color: var(--accent); }
    reveals its destructive red. */
 .sy-settings-footer {
   justify-content: space-between;
+  align-items: center;
   /* Divider so the action bar (Quit · Close) reads as its own region,
      clearly below the scroll body — not clustered with the cryptic
      "fire thrusters?" egg that ends that body. */
@@ -2294,9 +2269,9 @@ a.sy-source-cite { color: var(--accent); }
 /* Power controls (Update · Restart · Quit) grouped at the footer's left
    edge, away from Close on the right. */
 .sy-settings-power { display: flex; gap: 8px; flex-wrap: wrap; }
-.sy-settings-update { color: var(--accent); }
+.sy-settings-update { color: var(--accent-text); }
 .sy-settings-update:hover:not(:disabled) {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 .sy-settings-restart { color: var(--text-muted); }
@@ -2651,7 +2626,7 @@ a.sy-source-cite { color: var(--accent); }
 }
 .sy-sheet-dest-chip:hover { color: var(--text); border-color: var(--text-muted); }
 .sy-sheet-dest-chip--active {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 .sy-sheet-dest-chip--browse {
@@ -3768,7 +3743,7 @@ a.sy-source-cite { color: var(--accent); }
   color: var(--text-faint);
 }
 .sy-agent-space-telem-hot {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .sy-agent-space-tools {
@@ -3955,7 +3930,7 @@ a.sy-source-cite { color: var(--accent); }
   letter-spacing: 0.05em;
   font-size: 9.5px;
 }
-.sy-agent-space-bb-verdict { color: var(--accent); }
+.sy-agent-space-bb-verdict { color: var(--accent-text); }
 .sy-agent-space-bb-claim {
   margin: 2px 0 0;
   font-size: 12px;
@@ -4133,11 +4108,11 @@ a.sy-source-cite { color: var(--accent); }
   white-space: nowrap;
 }
 .sy-schedules-chip--global {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
 .sy-schedules-chip--live {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 .sy-schedules-panel { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -4876,7 +4851,7 @@ a.sy-source-cite { color: var(--accent); }
   cursor: pointer;
 }
 .sy-agents-bg:hover {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 .sy-agents-bg-tag {
@@ -4884,7 +4859,7 @@ a.sy-source-cite { color: var(--accent); }
   text-transform: uppercase;
   letter-spacing: 0.06em;
   background: color-mix(in srgb, var(--accent) 18%, var(--bg));
-  color: var(--accent);
+  color: var(--accent-text);
   padding: 2px 6px;
   border-radius: 8px;
   font-weight: 600;
@@ -4996,12 +4971,12 @@ a.sy-source-cite { color: var(--accent); }
  * accent colour so the chip reads as "this is active right now"
  * across a dashboard of mixed live/complete runs. */
 .sy-agents-run-workerchip--live {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
   font-weight: 500;
 }
 .sy-agents-run-workerchip--live:hover {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 .sy-agents-rungroup {
@@ -5088,7 +5063,7 @@ a.sy-source-cite { color: var(--accent); }
   overflow: auto;
 }
 .sy-agents-tx-live {
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -5265,7 +5240,7 @@ a.sy-source-cite { color: var(--accent); }
   cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
-.sy-duckdb-data-row:hover:not(:disabled) { background: var(--bg-elev); color: var(--accent); }
+.sy-duckdb-data-row:hover:not(:disabled) { background: var(--bg-elev); color: var(--accent-text); }
 .sy-duckdb-data-row:disabled { cursor: default; opacity: 0.7; }
 .sy-duckdb-data-name {
   font-family: var(--font-mono);
@@ -5283,7 +5258,7 @@ a.sy-source-cite { color: var(--accent); }
   font-size: 10.5px;
 }
 .sy-duckdb-data-rows {
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 10.5px;
 }
 .sy-duckdb-data-li {
@@ -5305,7 +5280,7 @@ a.sy-source-cite { color: var(--accent); }
   cursor: pointer;
 }
 .sy-duckdb-data-sheet:hover {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 
@@ -5447,7 +5422,7 @@ a.sy-source-cite { color: var(--accent); }
   font-size: 12px;
   cursor: pointer;
 }
-.sy-starters-add:hover { color: var(--accent); border-color: var(--accent); }
+.sy-starters-add:hover { color: var(--accent-text); border-color: var(--accent); }
 
 .sy-duckdb-editor {
   flex-shrink: 0;
@@ -5584,7 +5559,7 @@ a.sy-source-cite { color: var(--accent); }
 .sy-editor-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .sy-editor-btn--primary {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .sy-editor-btn--back {
   /* Back-link to the originating project; subtle so it doesn't
@@ -5846,15 +5821,16 @@ a.sy-source-cite { color: var(--accent); }
 .sy-rail-reset {
   flex: 0 0 auto;
   white-space: nowrap;
-  padding: 2px 8px;
-  font-size: 10.5px;
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11px;
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0;
   background: transparent;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  color: var(--text-faint);
+  border-radius: var(--r-md);
+  color: var(--text-muted);
   cursor: pointer;
   font-family: inherit;
 }
@@ -5868,15 +5844,16 @@ a.sy-source-cite { color: var(--accent); }
   max-width: calc(100% - 7rem);
 }
 .sy-rail-pickbtn {
-  padding: 2px 8px;
-  font-size: 10.5px;
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11px;
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0;
   background: transparent;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  color: var(--text-faint);
+  border-radius: var(--r-md);
+  color: var(--text-muted);
   cursor: pointer;
   font-family: inherit;
   display: inline-flex;
@@ -6218,7 +6195,7 @@ a.sy-source-cite { color: var(--accent); }
   font-size: 11px;
   margin-right: 6px;
 }
-.sy-rail-prefix[data-kind="user"]      { color: var(--accent); }
+.sy-rail-prefix[data-kind="user"]      { color: var(--accent-text); }
 .sy-rail-prefix[data-kind="system"]    { color: var(--text-faint); }
 .sy-rail-prefix[data-kind="notice"]    { color: var(--text-muted); }
 .sy-rail-prefix[data-kind="assistant"] { color: var(--type-concept); }
@@ -6295,7 +6272,7 @@ a.sy-source-cite { color: var(--accent); }
   cursor: pointer;
   line-height: 1;
 }
-.sy-rail-jump:hover { color: var(--accent); }
+.sy-rail-jump:hover { color: var(--accent-text); }
 /* The Bash "↗ term" variant is wider (icon + label). Same anchor
  * as `.sy-rail-jump` but with breathing room for the text. */
 .sy-rail-jump--terminal,
@@ -6536,11 +6513,11 @@ a.sy-source-cite { color: var(--accent); }
 }
 .sy-rail-permission-menu button:hover { background: var(--bg-soft, var(--bg-elev)); }
 .sy-rail-permission-btn--approve {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 .sy-rail-permission-btn--approve-remember {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
   font-weight: 500;
 }
@@ -6617,7 +6594,7 @@ a.sy-source-cite { color: var(--accent); }
   margin-left: 6px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .sy-settings-local-pill--warm { opacity: 0.9; }
 .sy-settings-local-pill--idle { color: var(--text-muted); font-weight: 600; }
@@ -6647,7 +6624,7 @@ a.sy-source-cite { color: var(--accent); }
   align-items: center;
   margin-top: 4px;
 }
-.sy-rail-prefix[data-kind="permission"] { color: var(--accent); }
+.sy-rail-prefix[data-kind="permission"] { color: var(--accent-text); }
 /* Charter-amendment review card (D9) — rides the permission-card
    visual language; only the decision quote + proposal fold are new. */
 .sy-rail-decision-text {
@@ -6912,7 +6889,7 @@ a.sy-source-cite { color: var(--accent); }
   background: var(--bg-elev);
   color: var(--text-muted);
 }
-.sy-kind-chip[data-kind="chat"]    { color: var(--accent); }
+.sy-kind-chip[data-kind="chat"]    { color: var(--accent-text); }
 .sy-kind-chip[data-kind="cmd"]     { color: var(--type-entity); }
 .sy-kind-chip[data-kind="slash"]   { color: var(--type-concept); }
 .sy-kind-chip[data-kind="formula"] { color: var(--type-evidence); }
@@ -7040,7 +7017,7 @@ a.sy-source-cite { color: var(--accent); }
 }
 .sy-effort-item:hover:not(:disabled) { background: var(--bg-hover, rgba(255, 255, 255, 0.06)); }
 .sy-effort-item:disabled { opacity: 0.5; cursor: default; }
-.sy-effort-item--on { color: var(--accent); }
+.sy-effort-item--on { color: var(--accent-text); }
 .sy-effort-item--on .sy-effort-item-label::after { content: " ✓"; }
 .sy-effort-item-label { font-size: 11.5px; }
 .sy-effort-item-hint { font-size: 10px; color: var(--text-faint); }
@@ -7237,18 +7214,20 @@ a.sy-source-cite { color: var(--accent); }
   padding: 4px 0 6px;
 }
 .sy-rail-action-btn {
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 3px 10px;
+  height: 28px;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: var(--font-sans);
+  padding: 0 11px;
   background: transparent;
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  transition: color var(--dur-fast), border-color var(--dur-fast), background var(--dur-fast);
   color: var(--text-muted);
   cursor: pointer;
 }
 .sy-rail-action-btn:hover {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
@@ -7304,7 +7283,7 @@ a.sy-source-cite { color: var(--accent); }
   color: var(--text-faint);
 }
 .sy-rail-action-add:hover {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 /* Add-custom-button dialog rows */
@@ -7461,12 +7440,13 @@ a.sy-source-cite { color: var(--accent); }
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
-  font-size: 11.5px;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
   font-family: inherit;
   background: transparent;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   color: var(--text-muted);
   cursor: pointer;
   text-align: left;
@@ -7483,8 +7463,8 @@ a.sy-source-cite { color: var(--accent); }
 .sy-thread-caret { flex-shrink: 0; opacity: 0.6; font-size: 9px; }
 .sy-thread-new {
   flex-shrink: 0;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   font-size: 13px;
   line-height: 1;
   font-family: inherit;
@@ -7992,12 +7972,16 @@ a.sy-source-cite { color: var(--accent); }
   padding: 8px 10px;
   font-size: 12px;
   color: var(--text);
-  background: var(--bg-raised, var(--bg));
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  background: var(--bg-raised);
+  border: 0;
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-md);
+  animation: sy-toast-in var(--dur-med) var(--ease) both;
 }
-.sy-toast--err { border-color: var(--err, #f38ba8); }
+.sy-toast--err {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3), 0 0 0 1px var(--err);
+  background: color-mix(in srgb, var(--err) 10%, var(--bg-raised));
+}
 .sy-toast-text { flex: 1; min-width: 0; white-space: pre-line; }
 .sy-toast-jump {
   flex-shrink: 0;
@@ -8249,7 +8233,7 @@ a.sy-source-cite { color: var(--accent); }
   font-family: inherit;
 }
 .sy-zen-surf-item:hover { background: var(--bg-soft); }
-.sy-zen-surf-item--sel { color: var(--accent); }
+.sy-zen-surf-item--sel { color: var(--accent-text); }
 .sy-zen-surf-item-dot { color: var(--text-faint); font-size: 9px; }
 .sy-zen-surf-item-kind {
   margin-left: auto;
@@ -8744,7 +8728,7 @@ a.sy-source-cite { color: var(--accent); }
   bottom: 8px;
   background: var(--bg-elev);
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
-  color: var(--accent);
+  color: var(--accent-text);
   border-radius: 999px;
   padding: 3px 12px;
   font-size: 12px;
@@ -8782,7 +8766,7 @@ a.sy-source-cite { color: var(--accent); }
     0 0 16px color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .sy-zen-pill:hover { color: var(--text); }
-.sy-zen-pill-glyph { color: var(--accent); }
+.sy-zen-pill-glyph { color: var(--accent-text); }
 .sy-zen-pill-dot {
   width: 7px;
   height: 7px;
@@ -9062,7 +9046,7 @@ a.sy-source-cite { color: var(--accent); }
 .sy-owid-search { padding: 7px 12px; font-size: 13px; background: var(--bg-soft);
   border: 1px solid var(--line); border-radius: 8px; color: var(--text); }
 .sy-owid-import { padding: 7px 14px; font-size: 12.5px; font-weight: 600; white-space: nowrap;
-  background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-text);
   border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); border-radius: 8px; cursor: pointer; }
 .sy-owid-import:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .sy-owid-import:disabled { opacity: 0.45; cursor: default; }
@@ -9075,7 +9059,7 @@ a.sy-source-cite { color: var(--accent); }
 .sy-owid-row-main { display: flex; align-items: baseline; gap: 10px; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }
 .sy-owid-title { font-weight: 600; font-size: 13.5px; }
 .sy-owid-topic { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em;
-  color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent-text); background: color-mix(in srgb, var(--accent) 12%, transparent);
   padding: 2px 7px; border-radius: 5px; }
 .sy-owid-slug { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: var(--text-faint); }
 .sy-owid-empty { padding: 16px; font-size: 13px; color: var(--text-faint); }
@@ -9102,7 +9086,7 @@ a.sy-source-cite { color: var(--accent); }
 .sy-adj-triple label span { flex: none; font-size: 11px; color: var(--text-faint); }
 .sy-adj-triple input { width: 100%; }
 .sy-vega-toolbar-btn--primary { background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent); border-color: color-mix(in srgb, var(--accent) 32%, transparent); }
+  color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 32%, transparent); }
 .sy-vega-toolbar-btn--primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 24%, transparent); }
 
 /* Web egress policy toggle (rail head / zen composer) */
@@ -9127,10 +9111,11 @@ a.sy-source-cite { color: var(--accent); }
 .sy-web-policy-btn {
   background: transparent;
   border: 1px solid var(--line);
-  border-radius: 4px;
-  color: var(--text-faint);
+  border-radius: var(--r-sm);
+  color: var(--text-muted);
   cursor: pointer;
-  padding: 1px 7px;
+  height: 22px;
+  padding: 0 8px;
   font-size: 11px;
   font-family: inherit;
   text-transform: lowercase;
@@ -9537,4 +9522,72 @@ body.sy-embed-hosting {
 :root[data-theme="light"] .sy-agents-row {
   background: var(--bg-modal, #fff);
   color: var(--text, #1a1d22);
+}
+
+/* ── Focus, motion, narrow layouts ─────────────────────────────────
+ * One focus ring for keyboard users. Text fields keep their own
+ * focus border. The CE graph embed draws its own focus states. */
+:where(button, [role="tab"], [role="button"], a[href], summary, select):not(.sy-ce-atlas-embed-root *):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Hover and press feedback on the shell's own controls. */
+.sy-tab,
+.sy-icon-btn,
+.sy-confirm-btn,
+.sy-thread-btn,
+.sy-thread-new,
+.sy-rail-reset,
+.sy-rail-pickbtn,
+.sy-web-policy-btn,
+.sy-toast-jump {
+  transition: color var(--dur-fast), background var(--dur-fast), border-color var(--dur-fast);
+}
+
+@keyframes sy-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sy-pop-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes sy-toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sy-confirm, .sy-confirm-backdrop, .sy-toast { animation: none; }
+  .sy-tab, .sy-icon-btn, .sy-confirm-btn, .sy-thread-btn, .sy-thread-new,
+  .sy-rail-reset, .sy-rail-pickbtn, .sy-web-policy-btn, .sy-toast-jump,
+  .sy-rail-action-btn { transition: none; }
+}
+
+/* Tab strip: hide the scrollbar, fade the right edge while more tabs
+ * are off-screen (TabStrip sets data-overflow-end). */
+.sy-tabstrip { scrollbar-width: none; }
+.sy-tabstrip::-webkit-scrollbar { display: none; }
+.sy-tabstrip[data-overflow-end="true"] {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent);
+}
+.sy-tab { font-weight: 500; border-radius: var(--r-sm) var(--r-sm) 0 0; }
+.sy-tab:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.sy-tab[data-active="true"] { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+
+/* Zen chat box: below ~1180px the left half is too narrow for the
+ * Economy/Maximum end labels beside Balanced and the Web toggle. */
+.sy-zen-chatbox { backdrop-filter: blur(14px) saturate(1.2); }
+@media (max-width: 1180px) {
+  .sy-zen-chatbox .sy-orch-end { display: none; }
+}
+
+/* Narrow windows: below 760px the centre pane and rail stack instead of
+ * squeezing the centre (--rail-w also never exceeds the viewport). */
+@media (max-width: 760px) {
+  .sy-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--topbar-h) minmax(0, 1fr) minmax(0, 46vh);
+    grid-template-areas: "topbar" "center" "rail";
+  }
+  .sy-side { display: none; }
+  .sy-rail { border-top: 1px solid var(--line-strong); }
 }

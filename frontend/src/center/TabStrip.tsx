@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import type { TabSpec } from "../ws";
 import type { GraphData } from "../lib/graphTypes";
 import type { TerminalWsApi } from "../rail/PtyThreadSurface";
@@ -73,6 +73,27 @@ export default function TabStrip({
   const [, setTick] = useState(0);
   useEffect(() => onRegistryChange(() => setTick((t) => t + 1)), []);
 
+  // Mark the strip while tabs extend past its right edge, so CSS can fade
+  // that edge as a hint to scroll.
+  const stripRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const update = () => {
+      const more = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      el.dataset.overflowEnd = more ? "true" : "false";
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    for (const child of Array.from(el.children)) ro.observe(child);
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro.disconnect();
+    };
+  });
+
   // If activeId points at a tab that no longer exists (mode/workspace
   // swap removed it), we render tabs[0] but App still thinks the old id
   // is active — keyboard tab-cycling and any activeTab-keyed logic then
@@ -144,7 +165,7 @@ export default function TabStrip({
 
   return (
     <>
-      <nav className="sy-tabstrip" role="tablist">
+      <nav className="sy-tabstrip" role="tablist" ref={stripRef}>
         <span className="sy-tabstrip-label">TABS</span>
         {normalTabs.map((t, i) => {
           const prev = i > 0 ? (normalTabs[i - 1]!.source ?? "core") : null;
