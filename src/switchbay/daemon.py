@@ -577,6 +577,7 @@ from .httpapi.proposals_vet import (
     _vet_proposal,
     _open_report_tab,
     _open_reviews_tab,
+    _after_ui_tool,
 )
 
 from .httpapi.owid_intro import (
@@ -649,6 +650,9 @@ from .httpapi.harness_tune import (
     _summarise_input,
     _artifact_for_tool,
     _wiki_artifact_for_write,
+    _is_long_run,
+    _mark_background,
+    LONG_RUN_TOOL_CALLS,
     _summarise,
 )
 

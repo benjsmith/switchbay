@@ -182,6 +182,7 @@ async def handle_slideshow_from_md(request: web.Request) -> web.Response:
 
 async def _open_html_deck_tab(
     app: web.Application, workspace: Path, slug: str, title: str,
+    *, background: bool = False,
 ) -> None:
     try:
         await asyncio.to_thread(tabstore.add_html_deck_tab, workspace)
@@ -190,6 +191,7 @@ async def _open_html_deck_tab(
             "type": "open_html_deck",
             "slug": slug,
             "title": title,
+            "background": background,
         }))
     except Exception:  # noqa: BLE001
         log.exception("open_html_deck_tab failed for %s", slug)

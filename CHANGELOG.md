@@ -3,6 +3,49 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-12 — v0.22.0
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Added
+
+- **Progress reviewer** — when you ask for a named result, such as a
+  report in the Library or a slideshow, and the agent stops before it
+  exists, a reviewer reads a short summary of the run (goal, requested
+  result, steps and their results) and decides to continue, accept the
+  result, or stop. On a stop you get a status with what was done, what
+  is missing and why the run looks stuck, and a question about how to
+  go on. There is no fixed turn limit; a safety limit for runaway loops
+  is reported the same way. Long runs are also reviewed every 12 steps
+  or after 5 minutes without new output. Set `every_steps` and
+  `every_seconds` in `.workbench/progress-review.json` to change this.
+  In Auto runs the reviewer is a node after the final synthesis.
+- **Whole-KB survey** — the `kb_survey` tool returns the page total,
+  counts by type, sections with the pages to read first, hubs and
+  orphans in one call. The agent writes an outline into the work plan
+  with `set_outline` and ticks sections off with `tick_outline` while
+  it writes.
+- **Interface questions** — the agent can read which tabs are open and
+  which is active (`ui_state`) and bring a tab to the front when you ask
+  (`open_tab`). A built-in `switchbay-interface` skill, generated from
+  the slash commands, describes the tabs and where results land.
+
+### Changed
+
+- **Results from long runs no longer pull you away** — when a run has
+  made more than six tool calls, new plots, reports and
+  slideshows appear as a notice with an Open button instead of
+  switching tabs. Short requests still switch. Zen mode never switches.
+
+### Fixed
+
+- **`/reviews` and `open_reviews` in Auto runs** — the Reviews tab now
+  opens when an Auto node asks for it.
+
 ## 2026-12-12 — v0.21.0
 
 **Migration:** none.

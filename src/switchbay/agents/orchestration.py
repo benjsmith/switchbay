@@ -18,7 +18,7 @@ import os
 import re
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +55,7 @@ READ_ONLY_TOOLS: tuple[str, ...] = (
     "ce_graph_retrieve",
     "ce_query",
     "recall_rail",
+    "kb_survey",
 )
 
 WRITE_TOOLS = frozenset({
@@ -97,8 +98,16 @@ EXECUTE_TOOLS: tuple[str, ...] = (
 # Single-owner synthesizer may emit a Library/Report artifact. Not
 # granted to investigators (keeps sibling independence).
 SYNTH_TOOLS: tuple[str, ...] = (
-    "create_report", "create_slideshow", "propose_wiki_page", "propose_page_edit",
+    "create_report", "save_report_to_library", "create_slideshow",
+    "propose_wiki_page", "propose_page_edit", "set_outline", "tick_outline",
+    "open_reviews",
 )
+
+# Progress reviewer on the final node: rounds of "continue" before the
+# hard backstop. The reviewer, not this number, normally ends the loop;
+# the backstop only catches a runaway and is reported as a stop.
+SYNTH_REVIEW_BACKSTOP = 10
+REVIEW_NODE_ID = "progress-review"
 
 # Curation keeps one writer: investigators independently inspect the wiki,
 # vault, and graph; the final curator alone may run CE mutations/proposals.
@@ -2601,6 +2610,12 @@ async def _run_pi_package_node(
     reports_landed = 0
     for tname in trace:
         low = str(tname or "")
+        if low.endswith("open_reviews"):
+            try:
+                from ..httpapi._ns import _daemon_ns
+                await _daemon_ns._after_ui_tool(app, workspace, "open_reviews", {}, None)
+            except Exception:  # noqa: BLE001
+                log.exception("open_reviews after pi node failed")
         if low.endswith("create_report") or low == "create_report":
             reports_landed += 1
             _note_landing(app, parent_run_id, "create_report")
@@ -3177,6 +3192,9 @@ async def _run_agent_node(
                         elif tname == "create_report":
                             reports_landed += 1
                             _note_landing(app, parent_run_id, tname)
+                    if tname in ("open_reviews", "open_tab"):
+                        from ..httpapi._ns import _daemon_ns
+                        await _daemon_ns._after_ui_tool(app, workspace, tname, tinput, output)
                 except Exception as e:  # noqa: BLE001
                     err = f"{type(e).__name__}: {e}"
                     results.append({
@@ -4477,12 +4495,75 @@ async def execute(
                 text=f"{n} row{'' if n == 1 else 's'} of evidence",
             )
 
+    async def _review_final(node: PlanNode, rec: dict[str, Any]) -> dict[str, Any]:
+        """Progress-review node after the final synthesizer. Re-runs the
+        synthesizer toward the requested result while the reviewer says
+        continue; stop returns a status that asks the user how to proceed."""
+        from .. import deliverables, progress_review
+        contract = deliverables.expected(plan.objective)
+        if contract is None or not rec.get("ok"):
+            return rec
+        log = progress_review.RunLog(goal=plan.objective, contract=contract, started=started)
+        for nid, r in results_by_id.items():
+            log.add(f"node:{nid}", r.get("kind") or "", r.get("output") or r.get("error") or "",
+                    ok=bool(r.get("ok")))
+        log.add(f"node:{node.node_id}", node.kind, rec.get("output") or "")
+        rounds = 0
+        while True:
+            if not deliverables.missing(contract, workspace, started):
+                decision = {"decision": "done", "reason": f"{contract.describe()} exists", "next": ""}
+                called = False
+            elif rounds >= SYNTH_REVIEW_BACKSTOP:
+                decision = {"decision": "stop",
+                            "reason": f"it reached the {SYNTH_REVIEW_BACKSTOP}-round safety limit",
+                            "next": ""}
+                called = False
+            else:
+                decision = await progress_review.review(
+                    default_provider, default_model, log, workspace,
+                    final_text=str(rec.get("output") or ""),
+                )
+                called = True
+            log.mark_reviewed(decision)
+            rid = f"{parent_run_id}-{REVIEW_NODE_ID}-{len(log.decisions)}"
+            await _broadcast(app, protocol.run_started(
+                thread_id, rid, getattr(default_provider, "ID", "?"),
+                str(default_model or "?"), str(workspace),
+                parent_run_id=parent_run_id, node_kind="review", hide_from_rail=True,
+            ))
+            await _emit_handoff(
+                app, parent, parent_run_id, src=REVIEW_NODE_ID, dst=CHIEF_ID,
+                kind="review",
+                text=f"{decision['decision']}: {decision['reason']}"[:240],
+            )
+            await _broadcast(app, protocol.run_finished(thread_id, rid, None, None, "end_turn"))
+            if parent is not None:
+                parent.setdefault("progress_reviews", []).append(
+                    {**decision, "model_call": called})
+            if decision["decision"] == "done":
+                return rec
+            if decision["decision"] == "stop":
+                status = progress_review.stop_status(log, workspace, decision)
+                return {**rec, "output": (str(rec.get("output") or "") + "\n\n" + status).strip(),
+                        "progress_stop": decision}
+            rounds += 1
+            cont = replace(node, objective=(
+                node.objective + "\n\n" + progress_review.continue_prompt(log, decision)))
+            rec = await _run_one_inner(cont)
+            log.add(f"node:{node.node_id}#{rounds + 1}", node.kind,
+                    rec.get("output") or rec.get("error") or "", ok=bool(rec.get("ok")))
+            if not rec.get("ok"):
+                return rec
+
     async def _run_one(node: PlanNode) -> dict[str, Any]:
         sid = desk_slot(parent_run_id, node.node_id)
         live_running.add(node.node_id)
         await desk_gate.acquire(sid, kind=node.kind or "worker")
         try:
-            return await _run_one_inner(node)
+            rec = await _run_one_inner(node)
+            if node.kind == "synthesize" and node.output_contract != "concat":
+                rec = await _review_final(node, rec)
+            return rec
         finally:
             live_running.discard(node.node_id)
             await desk_gate.release_async(sid)

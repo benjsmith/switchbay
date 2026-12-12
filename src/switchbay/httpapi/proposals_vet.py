@@ -95,7 +95,8 @@ async def _vet_proposal(app: web.Application, workspace: Path, pid: str,
         log.exception("vet_proposal failed for %s", pid)
 
 async def _open_report_tab(app: web.Application, workspace: Path,
-                           report_id: str, title: str) -> None:
+                           report_id: str, title: str, *,
+                           background: bool = False) -> None:
     """Ensure the Report tab exists, tell every client the tab set
     changed (hello), then broadcast `open_report` so the tab focuses +
     loads this report. Fail-soft: a report that can't open still left
@@ -110,6 +111,7 @@ async def _open_report_tab(app: web.Application, workspace: Path,
             "report_id": report_id,
             "title": title,
             "workspace": str(workspace),
+            "background": background,
         }))
         await _daemon_ns._broadcast(app, protocol.notice(
             f"↗ Review ready — “{title}” opened in the Reviews tab.",
@@ -134,3 +136,26 @@ async def _open_reviews_tab(app: web.Application, workspace: Path) -> None:
         }))
     except Exception:  # noqa: BLE001
         log.exception("open_reviews_tab failed")
+
+
+async def _after_ui_tool(
+    app: web.Application, workspace: Path, tname: str,
+    tinput: dict[str, Any], output: Any,
+) -> None:
+    """Daemon side of the agent's tab tools. The tool itself may run in an
+    MCP subprocess (CLI providers) that cannot reach the browser, so the
+    daemon re-checks the request and does the broadcast. The output is
+    None when only the call was seen."""
+    if isinstance(output, dict) and output.get("ok") is False:
+        return
+    if tname == "open_reviews":
+        await _open_reviews_tab(app, workspace)
+        return
+    if tname != "open_tab":
+        return
+    from switchbay import tools as _tools
+    want = str(tinput.get("tab") or tinput.get("kind") or "")
+    tab = await asyncio.to_thread(_tools.tab_for_kind, workspace, want)
+    if tab is None or not _daemon_ns._is_focused_workspace(app, workspace):
+        return
+    await _daemon_ns._broadcast(app, protocol.nav(tab["kind"], {}, tab["title"]))

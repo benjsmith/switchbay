@@ -150,6 +150,23 @@ def _summarise_input(input: dict[str, Any]) -> str:
     rest = f" +{len(input) - 3}" if len(input) > 3 else ""
     return ", ".join(parts) + rest
 
+# Past this many tool calls a run is a long goal: what it makes is announced
+# with a toast (Open button) instead of switching the user's tab.
+LONG_RUN_TOOL_CALLS = 6
+
+
+def _is_long_run(tool_calls: int) -> bool:
+    return tool_calls > LONG_RUN_TOOL_CALLS
+
+
+def _mark_background(art: dict[str, Any], background: bool) -> dict[str, Any]:
+    """Flag an artifact broadcast as background (toast, no tab switch)."""
+    value = art.get("value")
+    if isinstance(value, dict):
+        value["background"] = bool(background)
+    return art
+
+
 def _artifact_for_tool(
     name: str, tinput: dict[str, Any], output: dict[str, Any] | str | None,
 ) -> dict[str, Any] | None:
