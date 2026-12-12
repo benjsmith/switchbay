@@ -3,6 +3,59 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-12 — v0.23.0
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Fixed
+
+- **Power mode fits narrow windows** — the rail was a fixed 380 px, so
+  below 380 px the page scrolled sideways, and below about 760 px the
+  centre pane shrank to a sliver (10 px at 390 px). The rail now never
+  exceeds the window, and below 760 px the centre pane takes the full
+  width with the rail stacked underneath it.
+- **Strong borders are visible again in dark mode** — the dark
+  `--line-strong` value had two stray hex digits, which made it about
+  20% opaque.
+- **Toasts sit above the page** — their background used an undefined
+  colour and fell back to the page background. Error toasts now have a
+  tinted background as well as a red edge.
+- **The Settings footer lines up** — Close no longer stretches to the
+  height of the Update, Restart and Quit buttons.
+- **Zen chat box controls no longer overlap** — below about 1180 px the
+  Economy and Maximum labels are hidden so Balanced and the Web toggle
+  have room. The slider keeps its tooltip and accessible name.
+
+### Changed
+
+- **Faint text meets WCAG AA contrast** — hints, placeholders and
+  secondary labels are lighter in dark mode and darker in light mode
+  (at least 4.5:1 on the sidebar background). In light mode, mint text
+  uses a darker shade of the accent for the same reason; accent fills,
+  borders and the wiki type colours are unchanged.
+- **One focus ring** — buttons, tabs, links and selects show the same
+  accent outline when reached from the keyboard.
+- **Rail controls share one size** — the rail's buttons and pickers use
+  the same height and corner radius, and curate, rebuild viewer and
+  rescan are no longer set in uppercase.
+- **Dialogs and toasts** — dialogs open with a short fade and rise over a
+  lightly blurred backdrop and use a softer outline; toasts slide in.
+  Both are off when the system asks for reduced motion.
+- **Tab strip** — tabs have a hover background and a tinted active tab.
+  The scrollbar is hidden, and the right edge fades while more tabs are
+  off-screen.
+- **Theme tokens live in one file** — palette.css now holds the light and
+  dark tokens that index.css also defined. New tokens: `--bg-raised`,
+  `--bg-hover`, `--err`, `--accent-text`, `--focus-ring`, `--shadow-sm`,
+  `--shadow-md`, `--shadow-lg`, `--r-sm`, `--r-md`, `--r-lg`, `--dur-fast`,
+  `--dur-med` and `--ease`. Existing token names, the accent and the
+  wiki type colours are unchanged, so okbay and okstratr theming is
+  unaffected.
+
 ## 2026-12-12 — v0.22.4
 
 **Migration:** none for the app. A script that calls one of the routes
