@@ -100,7 +100,11 @@ export default function ZenChatBox({
   hasMoreHistory, loadingOlder, onLoadOlder,
   docked = false, onDock, onFloat,
 }: Props) {
-  const [collapsed, setCollapsed] = useState(false);
+  // On a phone-width window the open box would cover most of the
+  // surface, so it starts as the pill. A reply or a keystroke reopens it.
+  const [collapsed, setCollapsed] = useState(
+    () => window.matchMedia("(max-width: 760px)").matches,
+  );
   const [input, setInput] = useComposerDraft();
   const orch = useOrchestrationControl();
   const inputRef = useRef<HTMLTextAreaElement>(null);

@@ -76,6 +76,12 @@ export default function HelpModal({ open, onClose }: Props) {
             <code> vault/</code> of raw sources and a <code>wiki/</code> of
             markdown pages.
           </p>
+          <p>
+            On a narrow window (under 760 px wide) the Browser is hidden: open
+            it with the sidebar button at the left of the top bar, and close it
+            with Escape or the close button. Zen then stacks the graph above
+            the surface, and the chat box starts as a pill.
+          </p>
 
           <h4>The Rail — what you can type</h4>
           <p>The prefix on the first character decides where your input goes:</p>

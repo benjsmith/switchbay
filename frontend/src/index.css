@@ -9581,15 +9581,116 @@ body.sy-embed-hosting {
 }
 
 /* Narrow windows: below 760px the centre pane and rail stack instead of
- * squeezing the centre (--rail-w also never exceeds the viewport). */
+ * squeezing the centre (--rail-w also never exceeds the viewport), and
+ * the Browser column becomes a drawer opened from the top bar. The
+ * toggle and the drawer's own header only exist at these widths. */
+.sy-side-toggle,
+.sy-side-drawer-head,
+.sy-side-backdrop { display: none; }
 @media (max-width: 760px) {
   .sy-shell {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: var(--topbar-h) minmax(0, 1fr) minmax(0, 46vh);
     grid-template-areas: "topbar" "center" "rail";
   }
-  .sy-side { display: none; }
   .sy-rail { border-top: 1px solid var(--line-strong); }
+
+  .sy-topbar { gap: 8px; padding: 0 8px; min-width: 0; }
+  .sy-side-toggle {
+    display: inline-flex;
+    flex: 0 0 auto;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--bg-elev);
+  }
+  .sy-side-toggle[aria-expanded="true"] { color: var(--accent-text); border-color: var(--accent); }
+
+  .sy-side {
+    display: flex;
+    position: fixed;
+    z-index: 200;
+    top: var(--topbar-h);
+    bottom: 0;
+    left: 0;
+    width: min(340px, 88vw);
+    border-right: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-lg);
+    visibility: hidden;
+    transform: translateX(-102%);
+    transition:
+      transform var(--dur-med) var(--ease),
+      visibility 0s linear var(--dur-med);
+  }
+  .sy-side--open {
+    visibility: visible;
+    transform: none;
+    transition-delay: 0s;
+  }
+  .sy-side-backdrop {
+    display: block;
+    position: fixed;
+    inset: var(--topbar-h) 0 0 0;
+    z-index: 190;
+    background: rgba(0, 0, 0, 0.45);
+  }
+  .sy-side-drawer-head {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 2px 6px;
+    border-bottom: 1px solid var(--line);
+  }
+  .sy-side-drawer-head .sy-icon-btn { padding: 8px 10px; }
+}
+@media (max-width: 420px) {
+  .sy-topbar .sy-brand { display: none; }
+  .sy-orch-end { display: none; }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) {
+  .sy-side { transition: none; }
+}
+
+/* Zen on a narrow window: the graph sits above the surface instead of
+ * beside it (a half-width pane at phone size is unusable), the pane
+ * divider is dropped, the Browser surface scrolls its three columns sideways, the chat
+ * box starts as its pill and, once open, spans the width with the reply above
+ * the composer, and the corner chrome moves clear of it. */
+@media (max-width: 760px) {
+  .sy-zen { flex-direction: column; }
+  .sy-zen-left { flex: 0 0 36% !important; width: 100%; height: auto; min-height: 0; }
+  .sy-zen-divider { display: none; }
+  .sy-zen-right { flex: 1 1 0; width: 100%; height: auto; min-height: 0; }
+  .sy-zen-surf-head { padding-right: 96px; }
+  .sy-zen-chrome--bottom { top: calc(36% + 6px); bottom: auto; left: auto; right: 6px; }
+  .sy-zen .graph-controls { bottom: 10px; gap: 4px; }
+  .sy-zen .sy-graph-count { bottom: 10px; left: auto; right: 10px; }
+  .sy-zen-browse { overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
+  .sy-zen-browse-col { flex: 0 0 min(88%, 320px); scroll-snap-align: start; }
+  .sy-zen .atlas-minimap,
+  .sy-zen .classic-minimap { display: none; }
+
+  .sy-zen-chatbox:not(.sy-zen-chatbox--docked) {
+    width: calc(100% - 16px);
+    bottom: 8px;
+    max-height: 62%;
+  }
+  .sy-zen-chatbox:not(.sy-zen-chatbox--docked):not(.sy-zen-chatbox--pty) { height: auto !important; }
+  .sy-zen-chatbox:not(.sy-zen-chatbox--docked) .sy-zen-box-handle { display: none; }
+  .sy-zen-composer { padding-bottom: 8px; }
+  .sy-zen-composer-meta { flex-wrap: wrap; row-gap: 4px; margin-top: 6px; }
+  .sy-zen-composer-meta .sy-orch { flex: 1 1 150px; }
+  .sy-zen-chat-halves { flex-direction: column-reverse; }
+  .sy-zen-chat-left { flex: 0 0 auto; border-right: none; border-top: 1px solid var(--line); }
+  .sy-zen-chat-right { flex: 1 1 auto; min-height: 0; }
+  .sy-zen-chatbox:not(.sy-zen-chatbox--docked) .sy-zen-chat-response {
+    min-height: 0;
+    max-height: min(12vh, 90px);
+    border-radius: 16px 16px 0 0;
+  }
 }
 
 /* ── Empty states (layout/EmptyState.tsx) ─────────────────────────── */
