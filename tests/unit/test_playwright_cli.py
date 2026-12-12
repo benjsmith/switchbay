@@ -100,7 +100,7 @@ def test_enterprise_skips_install_and_hides_skill_and_tool(
         raise AssertionError("installer ran")
 
     result = playwright_cli.install(
-        runner=boom, node_major=20, npm_bin="npm",
+        runner=boom, node_major=24, npm_bin="npm",
     )
     assert result.status == "skipped"
     assert result.reason == "admin policy browser_use=false"
@@ -153,7 +153,7 @@ def test_install_pins_cli_skill_and_browsers(tmp_path: Path, monkeypatch):
     result = playwright_cli.install(
         runner=_recording_runner(calls),
         with_deps=False,
-        node_major=20,
+        node_major=24,
         npm_bin="npm",
     )
     assert result.status == "installed", result.reason
@@ -177,7 +177,7 @@ def test_install_pins_cli_skill_and_browsers(tmp_path: Path, monkeypatch):
     again = playwright_cli.install(
         runner=_recording_runner(calls),
         with_deps=True,
-        node_major=20,
+        node_major=24,
         npm_bin="npm",
     )
     assert again.status == "installed", again.reason
@@ -193,7 +193,7 @@ def test_old_node_fails_before_npm():
         runner=boom, node_major=18, npm_bin="npm", with_deps=False,
     )
     assert result.status == "failed"
-    assert "20" in result.reason
+    assert "24" in result.reason
     assert result.commands == []
 
 

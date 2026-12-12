@@ -51,7 +51,7 @@ SKILL_NAME = "playwright-cli"
 TOOL_NAME = "playwright_cli"
 SESSION = "switchbay"
 
-NODE_MIN_MAJOR = 20
+NODE_MIN_MAJOR = 24
 NPM_TIMEOUT_S = 300
 SKILL_TIMEOUT_S = 120
 BROWSER_TIMEOUT_S = 600
@@ -331,7 +331,7 @@ def install(
     major = node_major
     if major is None:
         if not node:
-            msg = "Node.js 20 or newer is required (node was not found)"
+            msg = f"Node.js {NODE_MIN_MAJOR} or newer is required (node was not found)"
             print(f"  playwright-cli: FAILED ({msg})")
             return InstallResult("failed", msg)
         major = _node_major(node, run)

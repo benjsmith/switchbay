@@ -81,8 +81,8 @@ admin turns `browser_use` on. Details: [`docs/browser.md`](docs/browser.md).
 The locked Python install includes kuzu, which the first graph rebuild
 uses when the workspace does not yet have its own `.venv`.
 
-> **Prerequisites:** `git`, **Node.js + pnpm** (the installer guides you
-> if they're missing), and `uv` (auto-installed). Python ≥3.11 is
+> **Prerequisites:** `git`, **Node.js 24 or newer + pnpm** (the installer
+> guides you if they're missing or too old), and `uv` (auto-installed). Python ≥3.11 is
 > provisioned by `uv`. The base install is ~50 MB of Python deps;
 > `SEMANTIC=1` adds ~150 MB (fastembed, no PyTorch). Semantic recall is
 > fail-soft — without it, `recall_rail` degrades to full-text search

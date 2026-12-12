@@ -28,7 +28,8 @@
     "mlx"
   ],
   "engines": {
-    "vscode": "^1.134.0"
+    "vscode": "^1.134.0",
+    "node": ">=24"
   },
   "categories": ["Other"],
   "activationEvents": [

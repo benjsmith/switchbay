@@ -48,6 +48,10 @@ ensure_uv() {
 # ── Node + pnpm (cannot auto-install cleanly; guide the user) ─────────
 ensure_node_pnpm() {
   command -v node >/dev/null 2>&1 || die "Node.js not found. Install it (macOS: \`brew install node\`; or https://nodejs.org) and re-run."
+  node_major="$(node --version | sed 's/^v//' | cut -d. -f1)"
+  if [ "${node_major:-0}" -lt 24 ] 2>/dev/null; then
+    die "Node.js $(node --version) is too old. Switch Bay needs Node.js 24 or newer (macOS: \`brew install node\`; or https://nodejs.org). Upgrade and re-run."
+  fi
   ok "node $(node --version)"
   if command -v pnpm >/dev/null 2>&1; then ok "pnpm $(pnpm --version)"; return; fi
   # corepack ships with Node ≥16 and can activate pnpm without a global install.

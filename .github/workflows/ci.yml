@@ -49,7 +49,7 @@ jobs:
       - uses: pnpm/setup@v2
         with:
           version: 11
-          runtime: node@22
+          runtime: node@24.22.3
           cache: true
           install: false
       - name: Install
@@ -268,7 +268,7 @@ jobs:
       - uses: pnpm/setup@v2
         with:
           version: 11
-          runtime: node@22
+          runtime: node@24.22.3
           cache: true
           install: false
       - name: Install uv
