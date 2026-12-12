@@ -64,6 +64,7 @@ async def _offer_provider_retry(
     workspace: Path,
     failed_pid: str,
     err: llmgateway.ProviderError,
+    run_id: str | None = None,
 ) -> bool:
     """When a run dies on a transient/capacity/billing error and OTHER
     keyed providers are idle, offer a one-click retry on one of them
@@ -85,8 +86,11 @@ async def _offer_provider_retry(
     except llmgateway.ProviderError:
         failed_label = failed_pid
     rid = f"retry-{uuid.uuid4().hex[:8]}"
+    # The retry keeps the failed run's id so the tool-call key can see
+    # the tools that run already ran.
     app.setdefault("provider_retries", {})[rid] = {
         "text": text, "thread_id": thread_id, "workspace": str(workspace),
+        "run_id": run_id,
     }
     await _daemon_ns._broadcast(app, protocol.custom({
         "type": "provider_retry_offer",

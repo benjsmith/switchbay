@@ -6,6 +6,7 @@ import asyncio
 import json
 import time
 from pathlib import Path
+import uuid
 
 import pytest
 
@@ -698,6 +699,70 @@ async def test_process_stop_then_resume_restarts_in_flight_node(tmp_path: Path, 
     ck = orchestration.load_checkpoint(tmp_path, "run-int3")
     assert ck["status"]["failed"] == []
     assert "w0" in ck["status"]["completed"]
+
+
+@pytest.mark.asyncio
+async def test_resume_does_not_rerun_tool_already_called(tmp_path: Path, monkeypatch):
+    """A SIGKILL-style resume must not run a tool whose earlier attempt
+    already wrote the tool_called row."""
+    import sys
+    monkeypatch.setattr(
+        "switchbay.modestore.resolve_for_difficulty", lambda *a, **k: (None, None),
+    )
+    marker = tmp_path / "calls.log"
+
+    class ToolProv(ScriptedProvider):
+        async def chat_stream(self, req):
+            self.calls.append(req)
+            last = req.messages[-1].get("content") if req.messages else ""
+            answered = isinstance(last, list) and any(
+                isinstance(b, dict) and b.get("type") == "tool_result" for b in last
+            )
+            if not answered:
+                yield base.ToolUseChunk(
+                    id=f"toolu_{len(self.calls)}_{uuid.uuid4().hex[:8]}",
+                    name="run_command",
+                    input={"argv": [sys.executable, "-c",
+                                    f"open({str(marker)!r}, 'a').write('CALL\\n')"]},
+                )
+                yield base.DoneChunk(stop_reason="tool_use", input_tokens=1, output_tokens=1)
+            else:
+                yield base.TextChunk(text="done")
+                yield base.DoneChunk(stop_reason="end_turn", input_tokens=1, output_tokens=1)
+
+    plan = orchestration.plan_fixed_fanout(
+        "t", [{"description": "a"}], orchestration_id="run-key",
+    )
+    by_id = {n.node_id: n for n in plan.nodes}
+    by_id["w0"].kind = "execute"
+    by_id["w0"].tools = ["run_command"]
+    app = _app()
+    app["runs"]["run-key"] = {
+        "run_id": "run-key", "status": "running", "started_at": 0.0,
+        "provider": "openai", "model": "fake",
+    }
+    first = ToolProv([])
+    result = await orchestration.execute(
+        plan, app=app, workspace=tmp_path, thread_id="th",
+        parent_run_id="run-key", default_provider=first, default_model="fake",
+    )
+    assert result.ok
+    assert marker.read_text().splitlines() == ["CALL"]
+    # Pretend the node never completed: clear completed and fail set so
+    # resume re-runs it.
+    orchestration.persist_checkpoint(
+        tmp_path, "run-key",
+        phase="interrupted", completed=[], failed=[],
+        expansions=0, results={}, elapsed_s=0.0, thread_id="th",
+    )
+    second = ToolProv([])
+    result = await orchestration.execute(
+        plan, app=_app(), workspace=tmp_path, thread_id="th",
+        parent_run_id="run-key", default_provider=second, default_model="fake",
+        resume=True,
+    )
+    assert result.ok
+    assert marker.read_text().splitlines() == ["CALL"]
 
 
 @pytest.mark.asyncio

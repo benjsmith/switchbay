@@ -159,6 +159,10 @@ def _ensure_schema(conn: sqlite3.Connection, db_path: Path) -> None:
         "CREATE INDEX IF NOT EXISTS events_pending_embed_idx "
         "ON events(needs_embedding) WHERE needs_embedding = 1"
     )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS events_run_idx ON events(run_id, id) "
+        "WHERE run_id IS NOT NULL"
+    )
 
 
 def _table_names(conn: sqlite3.Connection) -> set[str]:
@@ -1335,6 +1339,28 @@ def clear_all(workspace: Path) -> dict[str, int]:
         conn.execute("DELETE FROM threads")
         conn.commit()
     return {"events": int(events_n), "threads": int(threads_n)}
+
+
+def run_tool_rows(workspace: Path, run_id: str) -> list[dict[str, Any]]:
+    """The ``tool_called`` and ``tool_result`` rows of one run, oldest
+    first, with decoded payloads. Used by the tool-call key."""
+    with _connect(workspace) as conn:
+        rows = conn.execute(
+            "SELECT id, kind, ref_id, payload_json FROM events "
+            "WHERE run_id = ? AND kind IN ('tool_called', 'tool_result') "
+            "ORDER BY id",
+            (run_id,),
+        ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        payload: Any = None
+        if r["payload_json"]:
+            try:
+                payload = json.loads(r["payload_json"])
+            except (ValueError, TypeError):
+                payload = None
+        out.append({"id": r["id"], "kind": r["kind"], "ref_id": r["ref_id"], "payload": payload})
+    return out
 
 
 def list_events(

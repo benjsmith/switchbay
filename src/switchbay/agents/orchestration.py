@@ -24,7 +24,7 @@ from typing import Any
 
 from .. import (
     atomicio, llmgateway, modestore, orchestrator_fs, permissions,
-    protocol, routing_status, statedir, tools,
+    protocol, routing_status, statedir, tool_calls, tools,
 )
 from . import evidence, fanout, orchestration_policy as policy, rail_default
 
@@ -2702,6 +2702,10 @@ async def _run_agent_node(
         hide_from_rail=hide_rail,
     ))
 
+    # Tool-call key: the node run id is stable across resume, so a
+    # restarted node does not run a tool its earlier attempt ran.
+    ledger: tool_calls.Ledger | None = None
+
     def _persist(kind: str, summary: str, **kw: Any) -> None:
         payload = kw.get("payload")
         extra: dict[str, Any] = dict(payload) if isinstance(payload, dict) else {}
@@ -3086,13 +3090,42 @@ async def _run_agent_node(
                         payload={"ok": False, "content": err[:8_000]},
                     )
                     continue
+                pre_dispatched = tname == "ce_dispatch_worker" and tid in dispatch_out
+                if not pre_dispatched:
+                    if ledger is None:
+                        ledger = await asyncio.to_thread(
+                            tool_calls.Ledger, workspace, run_id,
+                            tool_calls.new_attempt(),
+                        )
+                    taken = ledger.take(tname, tinput)
+                    if taken is not None:
+                        note = tool_calls.skipped_content(tname, taken)
+                        results.append({
+                            "type": "tool_result", "tool_use_id": tid, "content": note,
+                        })
+                        await _broadcast(app, protocol.tool_call_result(
+                            run_id, tid, protocol.new_message_id(),
+                            f"{tname} not run again (earlier attempt)", True,
+                        ))
+                        _persist(
+                            "tool_result", f"{tname} not run again (earlier attempt)",
+                            source="rail", actor=tname, ref_id=tid, run_id=run_id,
+                            payload={
+                                "ok": True, "skipped": True,
+                                "earlier_ref_id": taken["ref_id"],
+                            },
+                        )
+                        continue
+                    await asyncio.to_thread(
+                        ledger.record, thread_id, tname, tinput, tid,
+                    )
                 _touch_child(
                     app, run_id, parent_run_id,
                     current_tool=tname,
                     activity=f"⚙ {tname}({_summarise_tool_input(tinput)})",
                 )
                 try:
-                    if tname == "ce_dispatch_worker" and tid in dispatch_out:
+                    if pre_dispatched:
                         output = dispatch_out[tid]
                     elif permissions.needs_web_consent(tname, tinput):
                         async def _bcast(msg: Any) -> None:
