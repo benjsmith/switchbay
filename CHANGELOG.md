@@ -3,6 +3,30 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-12 — v0.22.1
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Fixed
+
+- **Zen workspace switcher and wiki search no longer overlap** — in Zen
+  mode the workspace switcher (the brand button) and Curiosity Engine's
+  wiki search were placed independently, so the centred search slid
+  under the switcher whenever the graph pane was not very wide, and on
+  narrow windows the switcher ran past the right edge or over the right
+  pane. The Zen shell now measures the corner buttons, the switcher, the
+  graph pane and the floating controls, and places both from those
+  measurements. The search stays on the top row, centred when it can,
+  while there is room beside the switcher; otherwise it moves to a row
+  below. On narrow graph panes the switcher moves below the corner
+  buttons, and long workspace names are shortened with an ellipsis. A
+  browser test sweeps widths from 320 to 2560 px at several heights and
+  pane splits.
+
 ## 2026-12-12 — v0.22.0
 
 **Migration:** none.
