@@ -21,7 +21,7 @@ one copy of each in the Playwright browser cache.
 Playwright `1.65.0-alpha-2026-10-30` and would download a separate
 pre-release set (Chromium 1252, Firefox 1569, WebKit 2386).
 
-Node.js 20 or newer is required. On Linux the installer also installs
+Node.js 24 or newer is required. On Linux the installer also installs
 Chromium's system libraries when it can do that without asking for a
 password. If it cannot, the browser files are still downloaded. If
 Chromium then fails to start, run:

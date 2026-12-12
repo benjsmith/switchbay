@@ -3,6 +3,23 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-12 — v0.20.0
+
+**Migration:** Switch Bay now needs Node.js 24 or newer. If `node --version`
+shows an older release, upgrade Node.js before installing or updating.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Changed
+
+- **Node.js 24 is the minimum** — CI builds on Node.js 24.22.3, and the
+  frontend and the VS Code extension declare Node.js 24 or newer. The
+  installer stops with a message when Node.js is older than 24. The local
+  browser install also requires Node.js 24 or newer, where it previously
+  accepted 20.
+
 ## 2026-12-12 — v0.19.0
 
 **Migration:** none. Conversations databases get an index on `run_id`
