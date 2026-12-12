@@ -371,6 +371,37 @@ async def test_local_duration_dispatch_reaches_host_waves(tmp_path: Path, monkey
     assert rid
 
 
+class _StartGatedClock:
+    """A stand-in for orchestration.time whose time() stands still until
+    start() is called, then runs at real speed.
+
+    A curate window is an absolute timestamp, so it starts running when
+    the plan is built, not when the worker starts. On a slow runner the
+    window could end before the worker's first step, and a worker that
+    never started cannot be cancelled. Holding the clock until the worker
+    reports that it is running makes the window begin at that point,
+    with no sleep and no larger window."""
+
+    def __init__(self) -> None:
+        self._base = time.time()
+        self._since: float | None = None
+
+    def deadline_in(self, seconds: float) -> float:
+        return self._base + seconds
+
+    def start(self) -> None:
+        if self._since is None:
+            self._since = time.monotonic()
+
+    def time(self) -> float:
+        if self._since is None:
+            return self._base
+        return self._base + (time.monotonic() - self._since)
+
+    def __getattr__(self, name: str):
+        return getattr(time, name)
+
+
 @pytest.mark.asyncio
 async def test_local_curate_deadline_cancels_worker(tmp_path: Path, monkeypatch):
     from switchbay.agents import orchestration
@@ -380,6 +411,8 @@ async def test_local_curate_deadline_cancels_worker(tmp_path: Path, monkeypatch)
         "switchbay.modestore.resolve_for_difficulty", lambda *a, **k: (None, None),
     )
     cancelled: list[int] = []
+    clock = _StartGatedClock()
+    monkeypatch.setattr(orchestration, "time", clock)
 
     class LocalBlocked:
         ID = "mlx"
@@ -391,6 +424,7 @@ async def test_local_curate_deadline_cancels_worker(tmp_path: Path, monkeypatch)
             return True
 
         async def chat_stream(self, req):
+            clock.start()
             try:
                 await asyncio.sleep(30)
             except asyncio.CancelledError:
@@ -400,10 +434,7 @@ async def test_local_curate_deadline_cancels_worker(tmp_path: Path, monkeypatch)
             yield base.DoneChunk(stop_reason="end_turn")
 
     oid = "run-local-deadline"
-    # 2 s leaves room for setup on a slow runner before the worker
-    # starts; with 0.25 s the window could end before the worker ran,
-    # and a worker that never started cannot be cancelled.
-    plan = _curate_plan(oid, until=time.time() + 2.0)
+    plan = _curate_plan(oid, until=clock.deadline_in(0.25))
     plan.bounds = orchestration.OrchestrationBounds(max_concurrency=1).clamp()
     app = _app()
     app["runs"][oid] = {
@@ -416,7 +447,7 @@ async def test_local_curate_deadline_cancels_worker(tmp_path: Path, monkeypatch)
         parent_run_id=oid, default_provider=LocalBlocked(), default_model="qwen",
     )
     elapsed = time.time() - t0
-    assert elapsed < 8, elapsed
+    assert elapsed < 5, elapsed
     assert result.telemetry.get("stop_reason") == "curate window ended"
     assert cancelled, "local worker was not cancelled on expiry"
 
@@ -430,6 +461,8 @@ async def test_short_deadline_cancels_blocked_worker(tmp_path: Path, monkeypatch
         "switchbay.modestore.resolve_for_difficulty", lambda *a, **k: (None, None),
     )
     cancelled = []
+    clock = _StartGatedClock()
+    monkeypatch.setattr(orchestration, "time", clock)
 
     class Blocked:
         ID = "openai"
@@ -441,6 +474,7 @@ async def test_short_deadline_cancels_blocked_worker(tmp_path: Path, monkeypatch
             return True
 
         async def chat_stream(self, req):
+            clock.start()
             try:
                 await asyncio.sleep(30)
             except asyncio.CancelledError:
@@ -450,7 +484,7 @@ async def test_short_deadline_cancels_blocked_worker(tmp_path: Path, monkeypatch
             yield base.DoneChunk(stop_reason="end_turn")
 
     oid = "run-deadline"
-    plan = _curate_plan(oid, until=time.time() + 0.25)
+    plan = _curate_plan(oid, until=clock.deadline_in(0.25))
     app = _app()
     app["runs"][oid] = {
         "run_id": oid, "status": "running", "started_at": time.time(),

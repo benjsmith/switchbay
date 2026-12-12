@@ -48,6 +48,10 @@ Works with curiosity-engine v1.11.0
   the digest endpoint rejects a non-finite `since`, saving a sheet as
   CSV does not write through a symlink, and the rejected-request log
   line quotes the request path.
+- The curate deadline tests wait until the worker has started before the
+  window begins, instead of widening it, so they keep the 0.25 s window
+  and the 5 s limit they had before v0.22.2 and do not depend on runner
+  speed.
 
 ## 2026-12-12 — v0.22.2
 

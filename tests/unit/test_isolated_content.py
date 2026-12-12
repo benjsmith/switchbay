@@ -46,9 +46,17 @@ def workspace(tmp_path: Path) -> Path:
     return ws
 
 
+def _app(workspace: Path):
+    """The real route table and middleware, without the startup hooks
+    (CE install, supervisors, schedulers) a request test has no use for."""
+    app = daemon.build_app(workspace)
+    app.on_startup.clear()
+    return app
+
+
 @pytest.fixture
 async def client(workspace: Path):
-    app = daemon.build_app(workspace)
+    app = _app(workspace)
     async with TestServer(app) as server:
         async with TestClient(server) as c:
             yield c
@@ -123,7 +131,7 @@ async def test_the_app_shell_is_not_sandboxed(workspace, tmp_path, monkeypatch):
     (dist / "assets").mkdir(parents=True)
     (dist / "index.html").write_text("<!doctype html><div id=root></div>")
     monkeypatch.setenv("SWITCHBAY_FRONTEND_DIST", str(dist))
-    app = daemon.build_app(workspace)
+    app = _app(workspace)
     async with TestServer(app) as server:
         async with TestClient(server) as c:
             resp = await c.get("/")
