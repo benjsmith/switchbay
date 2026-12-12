@@ -8487,6 +8487,42 @@ a.sy-source-cite { color: var(--accent); }
 .sy-zen-brand-btn--open { opacity: 1; }
 .sy-zen-brand-btn .chev { color: var(--text-faint); font-size: 10px; }
 
+/* Zen top row: the switcher and the wiki search are placed from the
+ * geometry that zenTopRowLayout.ts measures (custom properties on
+ * .sy-zen), so they never overlap and neither runs off the window.
+ * The search rules outrank Curiosity Engine's own .graph-search rule,
+ * whose stylesheet loads after this one. */
+.sy-ws-wrap--zen {
+  left: var(--sy-zen-ws-left, 124px);
+  top: var(--sy-zen-ws-top, 16px);
+  max-width: var(--sy-zen-ws-max, calc(100% - 136px));
+  min-width: 0;
+}
+.sy-ws-wrap--zen .sy-zen-brand-btn {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+.sy-ws-wrap--zen .sy-zen-brand,
+.sy-ws-wrap--zen .sy-zen-wsname {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.sy-ws-wrap--zen .sy-zen-brand { flex: 0 1 auto; }
+.sy-ws-wrap--zen .sy-zen-wsname { flex: 0 2 auto; }
+.sy-ws-wrap--zen .sy-zen-brand-btn .chev { flex: 0 0 auto; }
+.sy-zen .graph-search {
+  position: absolute;
+  left: var(--sy-zen-search-left, 50%);
+  top: var(--sy-zen-search-top, 14px);
+  width: var(--sy-zen-search-width, min(420px, calc(100% - 120px)));
+  transform: none;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
 /* ── Floating chat box ── */
 .sy-zen-chatbox {
   position: absolute;

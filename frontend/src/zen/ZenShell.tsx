@@ -14,6 +14,7 @@ import RunningTasksButton from "../layout/RunningTasksButton";
 import HelpButton from "../layout/HelpButton";
 import SettingsButton from "../layout/SettingsButton";
 import WorkspaceSwitcher from "../layout/WorkspaceSwitcher";
+import useZenTopRowLayout from "./zenTopRowLayout";
 
 /**
  * Zen mode (charter, designed 2026-07-05): a minimal alternate shell —
@@ -83,6 +84,7 @@ export default function ZenShell({
   // ── Divider ────────────────────────────────────────────────────
   const [split, setSplit] = useState(readSplit);
   const rootRef = useRef<HTMLDivElement>(null);
+  useZenTopRowLayout(rootRef);
   const draggingRef = useRef(false);
   useEffect(() => {
     try { localStorage.setItem(SPLIT_KEY, String(split)); } catch { /* quota */ }
