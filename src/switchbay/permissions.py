@@ -211,6 +211,19 @@ def request_protected_sync(
     timeout: float | None = None,
 ) -> str:
     """Long-poll the daemon permission card. Fail closed. Never skip."""
+    return request_protected_sync_with_reason(
+        workspace, tool, tool_input, timeout=timeout,
+    )[0]
+
+
+def request_protected_sync_with_reason(
+    workspace: Path,
+    tool: str,
+    tool_input: dict[str, Any] | None = None,
+    *,
+    timeout: float | None = None,
+) -> tuple[str, str]:
+    """As request_protected_sync, plus the reason for a deny."""
     import urllib.error
     import urllib.request
 
@@ -233,13 +246,13 @@ def request_protected_sync(
         with urllib.request.urlopen(req, timeout=wait) as resp:
             payload = json.loads(resp.read().decode("utf-8") or "{}")
     except (urllib.error.URLError, OSError, json.JSONDecodeError, TimeoutError, ValueError):
-        return "deny"
+        return "deny", "approval unavailable (Switch Bay daemon unreachable)"
     if not isinstance(payload, dict):
-        return "deny"
+        return "deny", "approval unavailable (unreadable reply)"
     decision = str(payload.get("decision") or "deny")
-    if decision == "skip":
-        return "deny"
-    return "approve" if decision == "approve" else "deny"
+    if decision == "approve":
+        return "approve", ""
+    return "deny", str(payload.get("reason") or "denied in the Switch Bay rail")
 
 
 # Generous: a single-user local app shouldn't auto-deny while the user
@@ -276,6 +289,9 @@ class PendingRequest:
     event: asyncio.Event = field(default_factory=asyncio.Event)
     decision: str | None = None
     remember: bool = False
+    reason: str = ""
+    """Why a deny happened, passed back to the agent: the user's own
+    words from the rail, or a note that the request timed out."""
 
 
 # Single shared registry — request ids are universally unique, no need
@@ -795,7 +811,7 @@ def list_pending() -> list[PendingRequest]:
 
 def resolve(
     req_id: str, *, decision: str, remember: bool,
-    pattern: str | None = None, session: bool = False,
+    pattern: str | None = None, session: bool = False, reason: str = "",
 ) -> PendingRequest | None:
     """Set the verdict and signal the waiting hook subprocess. Drops
     the entry from the registry once signalled — the hook reads its
@@ -809,6 +825,7 @@ def resolve(
     if rec is None:
         return None
     rec.decision = decision
+    rec.reason = " ".join(str(reason or "").split())[:300]
     protected = (
         is_protected_egress(rec.tool)
         or is_protected_pattern(rec.pattern)
@@ -915,5 +932,17 @@ async def await_decision(rec: PendingRequest) -> str:
     except asyncio.TimeoutError:
         _PENDING.pop(rec.req_id, None)
         log.warning("permission request %s timed out (default deny)", rec.req_id)
+        rec.reason = (
+            f"no answer in the Switch Bay rail within {int(REQUEST_TIMEOUT_S // 60)} minutes"
+        )
         return "deny"
     return rec.decision or "deny"
+
+
+def deny_reason_for_agent(rec: PendingRequest, decision: str) -> str:
+    """The reason an agent sees when its call is denied from a card."""
+    if decision == "approve":
+        return ""
+    if rec.reason:
+        return rec.reason if rec.reason.startswith("no answer") else f"denied by the user: {rec.reason}"
+    return "denied by the user in the Switch Bay rail"

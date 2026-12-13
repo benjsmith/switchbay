@@ -83,13 +83,16 @@ def _exclusion_block(workspace: Path, name: str, data: dict[str, Any]) -> dict[s
         audit.record(workspace, "refused_write", why="exclusion deny", tool=name)
         return {"ok": False, "error": "denied by an exclusion rule", "decision": "deny"}
     from . import permissions
-    decision = permissions.request_protected_sync(
+    decision, why = permissions.request_protected_sync_with_reason(
         workspace, "exclusion", {"tool": name, "action": action},
     )
     if decision != "approve":
         from .federation import audit
         audit.record(workspace, "refused_write", why="exclusion ask", tool=name)
-        return {"ok": False, "error": "exclusion rule needs approval", "decision": "ask"}
+        return {
+            "ok": False, "error": "exclusion rule needs approval", "decision": "ask",
+            "reason": why,
+        }
     return None
 
 
@@ -124,9 +127,9 @@ def execute(
             or permissions.invocation_approved()
         )
         if not approved:
-            decision = permissions.request_protected_sync(workspace, name, data)
+            decision, why = permissions.request_protected_sync_with_reason(workspace, name, data)
             if decision != "approve":
-                return {"ok": False, "error": "web egress denied"}
+                return {"ok": False, "error": f"web egress denied: {why}", "reason": why}
         blocked = permissions.web_egress_block_reason(workspace, name, data)
         if blocked:
             return {"ok": False, "error": blocked}

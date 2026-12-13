@@ -3,6 +3,33 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-13 — v0.25.0
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Added
+
+- **Denials tell the agent why** — when a tool call is denied, the agent
+  now gets the reason instead of a bare refusal: the workspace policy
+  that blocked it, the reason typed with the denial, or a note that the
+  request went unanswered. A denial with no typed reason says it was
+  denied in the Switch Bay rail. The approval card in the rail has an
+  optional reason field (press Enter or Deny to send it), and the
+  approval endpoint accepts `reason` with a deny. Switch Bay's own
+  tools (web access, exclusion rules) also pass the reason back.
+
+### Fixed
+
+- **The progress reviewer no longer runs as a full agent on Grok Build** —
+  its check is a single judgement, so the Grok Build and Claude Code
+  spawns for it now have no Switch Bay tools, no permission hook and no
+  shell, edit or write tools. It answers in a few seconds and cannot change the
+  workspace.
+
 ## 2026-12-13 — v0.24.1
 
 **Migration:** none.

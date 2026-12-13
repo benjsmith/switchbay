@@ -207,14 +207,15 @@ def test_exclusion_matcher_runs_before_the_tool(workspace, monkeypatch):
         "decision": "ask",
     }])
     monkeypatch.setattr(
-        "switchbay.permissions.request_protected_sync",
-        lambda *args, **kwargs: "deny",
+        "switchbay.permissions.request_protected_sync_with_reason",
+        lambda *args, **kwargs: ("deny", "denied by the user: not this list"),
     )
     asked = tools.execute("search_wiki", workspace, {"query": "export the customer list"})
     assert asked["decision"] == "ask"
+    assert asked["reason"] == "denied by the user: not this list"
     monkeypatch.setattr(
-        "switchbay.permissions.request_protected_sync",
-        lambda *args, **kwargs: "approve",
+        "switchbay.permissions.request_protected_sync_with_reason",
+        lambda *args, **kwargs: ("approve", ""),
     )
     allowed = tools.execute("search_wiki", workspace, {"query": "export the customer list"})
     assert allowed.get("decision") != "ask"

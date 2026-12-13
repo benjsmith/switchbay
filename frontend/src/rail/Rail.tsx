@@ -2059,10 +2059,11 @@ export function PermissionRow(props: {
   const { entry } = props;
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [reason, setReason] = useState("");
 
   const decide = async (
     decision: "approve" | "deny",
-    opts: { remember?: boolean; session?: boolean; pattern?: string } = {},
+    opts: { remember?: boolean; session?: boolean; pattern?: string; reason?: string } = {},
   ) => {
     if (busy || entry.state !== "pending") return;
     setBusy(true);
@@ -2101,6 +2102,24 @@ export function PermissionRow(props: {
           </span>
         </div>
         <ToolInputView input={entry.tool_input} />
+        {!settled && (
+          <input
+            type="text"
+            className="sy-rail-permission-reason"
+            aria-label="Reason for denying (optional)"
+            placeholder="Reason, if you deny (optional; the agent sees it)"
+            maxLength={300}
+            value={reason}
+            disabled={busy}
+            onChange={(e) => setReason(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && reason.trim()) {
+                e.preventDefault();
+                void decide("deny", { reason: reason.trim() });
+              }
+            }}
+          />
+        )}
         {!settled && (
           <div className="sy-rail-permission-actions">
             <button
@@ -2164,8 +2183,8 @@ export function PermissionRow(props: {
               type="button"
               className="sy-rail-permission-btn sy-rail-permission-btn--deny"
               disabled={busy}
-              onClick={() => void decide("deny")}
-              title="Refuse — the agent will see a denial"
+              onClick={() => void decide("deny", reason.trim() ? { reason: reason.trim() } : {})}
+              title="Refuse — the agent sees the denial and your reason, if you gave one"
             >
               Deny
             </button>

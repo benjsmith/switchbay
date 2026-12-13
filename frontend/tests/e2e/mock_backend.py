@@ -501,6 +501,23 @@ async def handle_push(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+async def handle_permission_decide(request: web.Request) -> web.Response:
+    """Record what the rail card posts so a spec can check it."""
+    body = await request.json()
+    STATE.setdefault("permission_decisions", []).append(body if isinstance(body, dict) else {})
+    if isinstance(body, dict):
+        await _broadcast({
+            "type": "permission_resolved",
+            "req_id": body.get("req_id"),
+            "decision": body.get("decision"),
+        })
+    return web.json_response({"ok": True})
+
+
+async def handle_permission_decisions(_request: web.Request) -> web.Response:
+    return web.json_response({"decisions": STATE.get("permission_decisions", [])})
+
+
 async def handle_ce_mode(request: web.Request) -> web.Response:
     try:
         body = await request.json()
@@ -1021,6 +1038,8 @@ def build_app(dist: pathlib.Path) -> web.Application:
     app.router.add_post("/api/e2e/fail-save", handle_fail_save)
     app.router.add_post("/api/e2e/push", handle_push)
     app.router.add_post("/api/e2e/ce", handle_ce_mode)
+    app.router.add_post("/api/permission/decide", handle_permission_decide)
+    app.router.add_get("/api/e2e/permission-decisions", handle_permission_decisions)
     app.router.add_get("/embed/ce/data.json", handle_ce_data)
     app.router.add_get("/embed/ce/static/{name:.*}", handle_ce_static)
     app.router.add_get("/ws", handle_ws)

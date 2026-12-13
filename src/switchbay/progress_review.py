@@ -223,6 +223,7 @@ async def review(
         tools=None,
         workspace=str(workspace),
         max_tokens=300,
+        no_tools=True,
     )
     parts: list[str] = []
     try:
