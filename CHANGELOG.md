@@ -3,6 +3,49 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-13 — v0.27.0
+
+**Migration:** none. Pi stays opt-in and the rail stays the default.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Added
+
+- **`ce_wave_finish`** — the last call of a CURATE wave. It passes only
+  when the wiki has a new commit since `ce_wave_prime` and no
+  uncommitted changes, and otherwise says which step is missing.
+  `ce_wave_prime` now records the wiki commit it started from. Curator
+  nodes on both harnesses get the tool.
+
+### Fixed
+
+- **`ce_wiki_commit` commits on machines with no git identity** — on a
+  machine with no `user.name` and `user.email`, the commit failed after
+  `git add`, leaving staged pages and no commit, and the curator spent
+  its budget trying to set an identity itself. When neither is
+  configured, the commit now uses `Switch Bay curator <curator@localhost>`.
+  A configured identity and the `GIT_AUTHOR_*` and `GIT_COMMITTER_*`
+  variables still take precedence. A successful commit now returns its
+  `sha`.
+- **A Pi CURATE wave only succeeds when the commit is verified** — a Pi
+  run that called `ce_wave_prime` now ends with an error unless
+  `ce_wave_finish` passed. The model's own report of a commit no longer
+  counts.
+- **Pi curator runs spend fewer tool calls** — each Pi tool result ends
+  with the tool-call budget used and, in a CURATE wave, a prompt to
+  write, commit and finish as the budget runs down. A repeated identical
+  read (wiki page, search, listing, skill section) returns a pointer to
+  the earlier result until something writes. Results other than page
+  and source reads are capped at 12,000 characters. Curator nodes on Pi
+  also get a short wave plan: one target page, write it, commit, then
+  `ce_wave_finish`.
+- **Pi tool calls stay inside the workspace** — inputs that name a file
+  outside the workspace or inside a `.git` directory (a page body file
+  in `/tmp`, `wiki/.git/config`, a `ce_run` argument) are refused
+  before the tool runs, with a message that says not to retry.
+
 ## 2026-12-13 — v0.26.0
 
 **Migration:** none. A user who already switched Pi on keeps it on.

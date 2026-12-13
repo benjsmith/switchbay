@@ -446,6 +446,7 @@ ALLOWED_TOOLS = [
     "ce_wiki_commit",
     "ce_evolve_guard",
     "ce_wave_prime",
+    "ce_wave_finish",
     "ce_dispatch_worker",
     "list_duckdb_starters",
     "add_duckdb_starters",

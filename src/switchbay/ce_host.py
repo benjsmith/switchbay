@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from . import cebridge
+from . import ce_wave, cebridge
 from .ce_protocol import CURATE_MODE_ALIASES, CURATE_WORKER_ROLES
 
 _UNSAFE_MSG = re.compile(r"[;&|`$<>\n\r]|\$\(")
@@ -65,13 +65,16 @@ def wiki_commit(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     added = _wiki_git(workspace, "add", "-A")
     if not added.get("ok"):
         return added
-    committed = _wiki_git(workspace, "commit", "-m", msg)
+    ident = ce_wave.identity_args(Path(workspace) / "wiki")
+    committed = _wiki_git(workspace, *ident, "commit", "-m", msg)
     if not committed.get("ok"):
         err = str(committed.get("error") or "")
-        if "nothing to commit" in err.lower() or "no changes added" in err.lower():
+        out = str(committed.get("stdout") or "")
+        if any(s in (err + out).lower() for s in ("nothing to commit", "no changes added")):
             return {"ok": True, "committed": False, "note": "nothing to commit"}
         return committed
-    return {"ok": True, "committed": True, "stdout": committed.get("stdout")}
+    sha = ce_wave.head(Path(workspace) / "wiki")
+    return {"ok": True, "committed": True, "sha": sha, "stdout": committed.get("stdout")}
 
 
 def _file_sha256(path: Path) -> str:
@@ -284,6 +287,7 @@ def wave_prime(workspace: Path, payload: dict[str, Any] | None = None) -> dict[s
     # Unknown tokens are briefs ("for 10 mins"), not pick-mode names.
     override = CURATE_MODE_ALIASES.get(wanted, "")
     steps: dict[str, Any] = {}
+    ce_wave.record_start(Path(workspace))
     steps["guard"] = evolve_guard(workspace, {"verb": "snapshot"})
     try:
         steps["scan"] = ce_tools._ce_scan(workspace, {"verb": "all"})

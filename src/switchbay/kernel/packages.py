@@ -289,8 +289,8 @@ CURATOR_TOOLS: tuple[str, ...] = (
     "ce_run", "ce_sweep", "ce_ingest", "ce_graph_rebuild",
     "ce_lint", "ce_planner", "ce_score_diff", "ce_scrub_check",
     "ce_tables", "ce_figures", "ce_epoch_summary", "ce_scan",
-    "ce_naming", "ce_wiki_commit", "ce_query", "ce_graph_retrieve",
-    "load_skill",
+    "ce_naming", "ce_wiki_commit", "ce_wave_finish", "ce_query",
+    "ce_graph_retrieve", "load_skill",
     "propose_wiki_page", "propose_page_edit",
 )
 
