@@ -3,6 +3,25 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-13 — v0.25.1
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Fixed
+
+- **Test only: the long curate-scheduler test no longer fails on slow
+  disks** — `test_thousand_productive_waves_unique_ids_resume` made
+  about six durable writes per wave, and on a slow disk their `fsync`
+  time pushed the run past its 60 s limit. The run was then cancelled and
+  reported as a process stop. The test now skips `fsync` for its own
+  writes; the writes and their atomic replace stay real. If the limit is
+  still reached, the failure now says which wave it reached. No product
+  code changed.
+
 ## 2026-12-13 — v0.25.0
 
 **Migration:** none.

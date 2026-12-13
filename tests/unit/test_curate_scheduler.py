@@ -60,6 +60,13 @@ class ProductiveFake:
 @pytest.mark.asyncio
 async def test_thousand_productive_waves_unique_ids_resume(tmp_path: Path, monkeypatch):
     """Fake scheduler: 1005+ execute() completions, unique IDs, bounded live DAG."""
+    # Over 1000 waves, each wave makes about six durable writes that fsync.
+    # On a slow disk (the Windows CI runner) that fsync time alone pushed the
+    # run past the 60 s wait_for, which cancels it; execute() reports that
+    # cancel as "interrupted (process stop)" and the test failed. This test
+    # checks node IDs, the bounded DAG and resume from the on-disk files,
+    # not durability, so skip the fsync here. Writes and os.replace stay real.
+    monkeypatch.setattr("switchbay.atomicio.os.fsync", lambda fd: None)
     monkeypatch.setattr(
         "switchbay.modestore.resolve_for_difficulty", lambda *a, **k: (None, None),
     )
@@ -146,9 +153,18 @@ async def test_thousand_productive_waves_unique_ids_resume(tmp_path: Path, monke
         parent_run_id=oid, default_provider=ProductiveFake(), default_model="fake",
     ))
     stopper = asyncio.create_task(stop_after(520, task))
-    result1 = await asyncio.wait_for(task, timeout=60)
+    try:
+        result1 = await asyncio.wait_for(task, timeout=60)
+    except asyncio.TimeoutError:
+        raise AssertionError(
+            f"timed out at wave {len(executed)} before the first stop"
+        ) from None
     await asyncio.wait_for(stopper, timeout=2)
     assert stopper.done() and not stopper.cancelled()
+    if not result1.cancelled and result1.error == "interrupted (process stop)":
+        raise AssertionError(
+            f"timed out at wave {len(executed)} before the first stop"
+        )
     assert result1.cancelled, result1.telemetry
     assert app["runs"][oid].get("user_cancel") is True
     mid = list(executed)
@@ -168,9 +184,18 @@ async def test_thousand_productive_waves_unique_ids_resume(tmp_path: Path, monke
         resume=True,
     ))
     stopper2 = asyncio.create_task(stop_after(1005, task2))
-    result2 = await asyncio.wait_for(task2, timeout=60)
+    try:
+        result2 = await asyncio.wait_for(task2, timeout=60)
+    except asyncio.TimeoutError:
+        raise AssertionError(
+            f"timed out at wave {len(executed)} after resume"
+        ) from None
     await asyncio.wait_for(stopper2, timeout=2)
     assert stopper2.done() and not stopper2.cancelled()
+    if not result2.cancelled and result2.error == "interrupted (process stop)":
+        raise AssertionError(
+            f"timed out at wave {len(executed)} after resume"
+        )
     assert result2.cancelled, result2.telemetry
     assert app["runs"][oid].get("user_cancel") is True
 
