@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import ce_host, cebridge, ingest_prep
+from . import ce_host, ce_wave, cebridge, ingest_prep
 from .tools import Tool, register
 
 # Scripts CE's SKILL.md names on the bash allowlist, plus the rest of
@@ -1134,6 +1134,17 @@ register(Tool(
 ))
 
 register(Tool(
+    name="ce_wave_finish",
+    description=(
+        "End of a CURATE wave: checks that the wiki has a new commit since "
+        "ce_wave_prime and no uncommitted changes. Call last; report only "
+        "what it returns."
+    ),
+    input_schema={"type": "object", "properties": {}},
+    handler=ce_wave.finish_tool,
+))
+
+register(Tool(
     name="ce_dispatch_worker",
     description=(
         "Load a CE worker template from .curator/prompts.md and fill "
@@ -1238,5 +1249,6 @@ CE_TOOL_NAMES = (
     "ce_wiki_commit",
     "ce_evolve_guard",
     "ce_wave_prime",
+    "ce_wave_finish",
     "ce_dispatch_worker",
 )

@@ -5,12 +5,17 @@
  * per Pi session (see tool_server.ts), not a new Python process per call.
  * The kernel spawns Pi with --no-builtin-tools --no-skills.
  *
+ * Every call goes through a WaveLedger (wave_ledger.ts): repeat reads get
+ * a pointer, long results are capped, and each result ends with the
+ * tool-call budget and, in a CURATE wave, a nudge to write and commit.
+ *
  * Parameters MUST be named TypeBox fields. An empty object with
  * additionalProperties allowed makes the model spend the turn on
  * schema archaeology (XML tags, quoted blobs, `args` lists) instead
  * of calling the tool.
  */
 import { ToolServer, defaultSpawner, renderResult } from "./tool_server.ts";
+import { WaveLedger } from "./wave_ledger.ts";
 import { Type } from "typebox";
 
 type Pi = {
@@ -91,6 +96,12 @@ const TOOLS: ToolSpec[] = [
     parameters: Type.Object({
       message: S("Commit message, e.g. curate: numeric-review"),
     }),
+  },
+  {
+    name: "ce_wave_finish",
+    description:
+      "Last call of a CURATE wave. Passes only when the wiki has a new commit since ce_wave_prime and no uncommitted changes. Report only what it returns.",
+    parameters: Empty,
   },
   {
     name: "ce_dispatch_worker",
@@ -399,6 +410,16 @@ function allowedToolNames(): Set<string> | null {
   return new Set(raw.split(",").map((s) => s.trim()).filter(Boolean));
 }
 
+function maxToolCalls(): number {
+  const n = Number((process.env.SWITCHBAY_PI_MAX_TOOL_CALLS || "").trim());
+  // Same default as RunBudget in harness_pi.py.
+  return Number.isInteger(n) && n > 0 ? n : 120;
+}
+
+function reply(text: string, isError: boolean) {
+  return { content: [{ type: "text", text }], details: {}, isError };
+}
+
 export default function (pi: Pi) {
   registerLocalProviders(pi);
   const server = new ToolServer({
@@ -409,6 +430,7 @@ export default function (pi: Pi) {
   });
   pi.on?.("session_shutdown", () => server.shutdown());
   process.once("exit", () => server.shutdown());
+  const ledger = new WaveLedger({ maxToolCalls: maxToolCalls(), maxResultChars: 12000 });
   const allow = allowedToolNames();
   for (const spec of TOOLS) {
     if (allow && !allow.has(spec.name)) {
@@ -421,12 +443,14 @@ export default function (pi: Pi) {
       parameters: spec.parameters,
       async execute(_id: unknown, params: unknown, signal: unknown) {
         const abort = signal instanceof AbortSignal ? signal : undefined;
-        const { text, isError } = renderResult(await server.call(spec.name, params, abort));
-        return {
-          content: [{ type: "text", text: text || "(no output)" }],
-          details: {},
-          isError,
-        };
+        const admission = ledger.admit(spec.name, params);
+        if (admission.kind === "repeat") {
+          return reply(ledger.repeatText(admission) + "\n" + ledger.footer(), false);
+        }
+        const result = await server.call(spec.name, params, abort);
+        ledger.record(spec.name, params, admission.call, result);
+        const { text, isError } = renderResult(result);
+        return reply(ledger.shape(spec.name, text || "(no output)") + "\n" + ledger.footer(), isError);
       },
     });
   }

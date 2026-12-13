@@ -12,7 +12,9 @@ session and answers tool calls over JSON lines on stdin/stdout:
 
 Calls run one at a time, in arrival order, so two wiki writes never
 interleave. Stdin EOF ends the server. The tool allowlist comes from
-SWITCHBAY_PACKAGE_TOOLS, the same variable ce_cli honours.
+SWITCHBAY_PACKAGE_TOOLS, the same variable ce_cli honours. Inputs that
+name files outside the workspace or inside a .git directory are
+refused before the tool runs (pi_scope).
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from pathlib import Path
 from typing import IO, Any, Literal
 
 from .ce_cli import parse_allowlist
+from .pi_scope import out_of_scope
 
 Outcome = Literal["ok", "tool_error", "refused", "bad_request", "crashed"]
 
@@ -89,6 +92,9 @@ def run_call(req: Request, workspace: Path, allowed: set[str] | None) -> Respons
             id=req.id, outcome="refused",
             error=f"tool {req.tool!r} is not on this package allowlist",
         )
+    outside = out_of_scope(req.tool, req.input, workspace)
+    if outside:
+        return Response(id=req.id, outcome="refused", error=outside)
     try:
         out = tools.execute(req.tool, workspace, req.input)
     except Exception as exc:  # noqa: BLE001 - a tool bug is reported to the model, not fatal to the session

@@ -86,6 +86,29 @@ When the wave lands: ce_evolve_guard check, ce_graph_rebuild if
 structure changed, orchestration_report phase=done.
 """
 
+# Added to the CURATE prompt on the Pi harness only. Pi has no worker
+# bridge and no shell, and on L1 it spent most of its budget exploring
+# (6 list_wiki_pages calls in a row, 21 page reads, worker prompts it
+# could not launch) before writing anything.
+CURATE_PI_PLAN = """\
+Pi wave plan. You have no workers and no shell here: you are the
+worker, so skip ce_dispatch_worker and orchestration_report. Every tool
+result ends with your tool-call budget.
+1. ce_wave_prime once. Its mode and reason are enough to start; if you
+   need the protocol, load_skill one section for that mode only.
+2. Pick one page to create or improve within about 10 reads. Read each
+   page once: repeating an identical call returns a pointer to the
+   earlier result, not the text.
+3. Write it: ce_score_diff with page and the full new_text (new_page
+   true for a new page). If the gate rejects it, fix what it names and
+   try once more.
+4. ce_scrub_check, then ce_wiki_commit. ce_wiki_commit sets the commit
+   identity itself; never edit wiki/.git or write outside the workspace.
+5. ce_wave_finish. Report only what it returns. If it says the wave is
+   not committed, fix that first; never report a commit it did not
+   confirm.
+"""
+
 CURATE_WORKER_ROLES: dict[str, str] = {
     "figure_extractor": "FigureExtractor",
     "scientific_table_extractor": "TableExtractor",

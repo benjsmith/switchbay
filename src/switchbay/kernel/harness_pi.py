@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from .harness import CLI_HARNESSES, NodeRequest, NodeResult
-from .packages import get_package, package_tool_names
+from ..ce_protocol import CURATE_PI_PLAN
+from .packages import CURATOR_ID, get_package, package_tool_names
 
 PACK_ROOT = Path(__file__).resolve().parent / "pi_packages"
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -148,6 +149,9 @@ def spawn_env(req: NodeRequest) -> dict[str, str]:
     tools = package_tool_names(req.package_id, req.tools)
     env["SWITCHBAY_PACKAGE_ID"] = req.package_id
     env["SWITCHBAY_PACKAGE_TOOLS"] = ",".join(tools)
+    # The pack shows the model how much of the budget is left.
+    budget = RunBudget.from_extra(req.extra or {})
+    env["SWITCHBAY_PI_MAX_TOOL_CALLS"] = str(budget.max_tool_calls)
     extra: list[str] = []
     binary = pi_binary()
     if binary:
@@ -343,6 +347,41 @@ def assistant_usage(msg: dict[str, Any]) -> Usage:
     return Usage(int(prompt), int(num(raw.get("output"))), total)
 
 
+WAVE_START_TOOL = "ce_wave_prime"
+WAVE_FINISH_TOOL = "ce_wave_finish"
+UNVERIFIED_WAVE = (
+    "curate wave ended without a verified wiki commit "
+    "(ce_wave_finish did not pass)"
+)
+
+
+def prompt_message(req: NodeRequest) -> str:
+    """System prompt, the Pi wave plan for curator nodes, then the task."""
+    plan = CURATE_PI_PLAN.strip() if req.package_id == CURATOR_ID else ""
+    return "\n\n".join(p for p in (req.system.strip(), plan, req.user.strip()) if p)
+
+
+@dataclass
+class WaveCheck:
+    """Tracks whether a run that started a CURATE wave proved it committed.
+
+    The model's final text is not evidence: on L1 it claimed a commit
+    while the wiki had none. Only a passing ce_wave_finish counts."""
+    started: bool = False
+    verified: bool = False
+
+    def on_start(self, tool: str) -> None:
+        if tool == WAVE_START_TOOL:
+            self.started = True
+
+    def on_end(self, ev: dict[str, Any]) -> None:
+        if str(ev.get("toolName") or "") == WAVE_FINISH_TOOL:
+            self.verified = ev.get("isError") is False
+
+    def failure(self) -> str | None:
+        return UNVERIFIED_WAVE if self.started and not self.verified else None
+
+
 class PiHarness:
     name = "pi"
 
@@ -376,7 +415,7 @@ class PiHarness:
         except FileNotFoundError:
             return NodeResult(text="", error="pi binary not on PATH", harness=self.name)
 
-        message = "\n\n".join(p for p in (req.system.strip(), req.user.strip()) if p)
+        message = prompt_message(req)
         # Pi's own auto-retry would run after agent_end, so agent_end would
         # not be final. Retries belong to the kernel; turn Pi's off so
         # agent_end is the one end-of-run event.
@@ -407,6 +446,7 @@ class PiHarness:
         settled = False
         turns = 0
         budget = RunBudget.from_extra(req.extra or {})
+        wave = WaveCheck()
         result: NodeResult | None = None
         try:
             assert proc.stdout is not None
@@ -462,12 +502,15 @@ class PiHarness:
                         name = str(inner.get("toolName") or "")
                     if name:
                         tools.append(name)
+                        wave.on_start(name)
                     over = budget.exceeded(turns, len(tools))
                     if over:
                         # Not settled: the finally block kills the group,
                         # so the looping turn stops spending now.
                         err = over
                         break
+                elif kind == "tool_execution_end":
+                    wave.on_end(ev)
                 elif kind == "turn_start":
                     turns += 1
                     over = budget.exceeded(turns, len(tools))
@@ -485,6 +528,8 @@ class PiHarness:
             raise
         finally:
             stderr_tail = await _reap_pi(proc, kill=not settled)
+            if err is None:
+                err = wave.failure()
             if not settled and err is None and not text_parts and not tools:
                 err = "pi rpc ended before agent_end (empty turn)"
             if err and stderr_tail:

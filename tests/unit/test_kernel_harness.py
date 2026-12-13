@@ -784,3 +784,92 @@ def test_run_budget_ignores_bad_overrides():
     assert RunBudget.from_extra({"max_turns": "9", "max_tool_calls": 0}) == base
     assert RunBudget.from_extra({"max_turns": True}) == base
     assert RunBudget.from_extra({"max_tool_calls": 5}).max_tool_calls == 5
+
+
+
+def _scripted_pi(tmp_path: Path, events: list[dict]) -> Path:
+    """A fake Pi that emits events, then agent_end, then waits for EOF."""
+    script = tmp_path / "scripted_pi.py"
+    script.write_text(
+        "import json, sys\n"
+        "sys.stdin.readline(); sys.stdin.readline()\n"
+        f"for ev in {events!r} + [{{'type': 'agent_end', 'messages': []}}]:\n"
+        "    sys.stdout.write(json.dumps(ev) + '\\n')\n"
+        "sys.stdout.flush()\n"
+        "sys.stdin.read()\n",
+        encoding="utf-8",
+    )
+    return script
+
+
+_SAYS_COMMITTED = {"type": "message_update",
+                   "assistantMessageEvent": {"type": "text_delta", "delta": "Committed the wave."}}
+
+
+@pytest.mark.parametrize("events,error", [
+    # Run 2 on L1: primed, wrote, claimed a commit, never verified.
+    ([{"type": "tool_execution_start", "toolName": "ce_wave_prime"},
+      {"type": "tool_execution_end", "toolName": "ce_wave_prime", "isError": False},
+      _SAYS_COMMITTED], "without a verified wiki commit"),
+    ([{"type": "tool_execution_start", "toolName": "ce_wave_prime"},
+      {"type": "tool_execution_start", "toolName": "ce_wave_finish"},
+      {"type": "tool_execution_end", "toolName": "ce_wave_finish", "isError": True},
+      _SAYS_COMMITTED], "without a verified wiki commit"),
+    ([{"type": "tool_execution_start", "toolName": "ce_wave_prime"},
+      {"type": "tool_execution_start", "toolName": "ce_wave_finish"},
+      {"type": "tool_execution_end", "toolName": "ce_wave_finish", "isError": False},
+      _SAYS_COMMITTED], None),
+    # Not a CURATE wave: nothing to verify.
+    ([{"type": "tool_execution_start", "toolName": "search_wiki"}, _SAYS_COMMITTED], None),
+])
+async def test_pi_curate_wave_must_pass_finish(tmp_path: Path, monkeypatch, events, error):
+    script = _scripted_pi(tmp_path, events)
+    monkeypatch.setattr("switchbay.kernel.harness_pi.pi_binary", lambda: sys.executable)
+    monkeypatch.setattr(
+        "switchbay.kernel.harness_pi.pi_argv",
+        lambda req, *, binary, ext: [sys.executable, str(script)],
+    )
+    from switchbay.kernel.harness_pi import PiHarness
+    result = await PiHarness().run(NodeRequest(
+        package_id=CURATOR_ID, system="", user="x", tools=[],
+        provider_id="xai", model="grok-4.7", workspace=tmp_path,
+        extra={"timeout_sec": 30},
+    ))
+    assert result.text == "Committed the wave."
+    if error is None:
+        assert result.error is None
+    else:
+        assert result.error is not None and error in result.error
+
+
+def test_pi_prompt_adds_wave_plan_for_curator_only(tmp_path: Path):
+    from switchbay.ce_protocol import CURATE_PI_PLAN
+    from switchbay.kernel.harness_pi import prompt_message
+    from switchbay.kernel.packages import RESEARCH_ID
+    curator = prompt_message(NodeRequest(
+        package_id=CURATOR_ID, system="SYS", user="TASK", tools=[], provider_id="xai", model="grok-4.7", workspace=tmp_path))
+    assert curator == "SYS\n\n" + CURATE_PI_PLAN.strip() + "\n\nTASK"
+    research = prompt_message(NodeRequest(
+        package_id=RESEARCH_ID, system="SYS", user="TASK", tools=[], provider_id="xai", model="grok-4.7", workspace=tmp_path))
+    assert research == "SYS\n\nTASK"
+
+
+def test_spawn_env_passes_tool_call_budget(tmp_path: Path):
+    from switchbay.kernel.harness_pi import spawn_env
+    req = NodeRequest(package_id=CURATOR_ID, system="", user="", tools=[], provider_id="xai", model="grok-4.7", workspace=tmp_path)
+    assert spawn_env(req)["SWITCHBAY_PI_MAX_TOOL_CALLS"] == "120"
+    req = NodeRequest(package_id=CURATOR_ID, system="", user="", tools=[], provider_id="xai", model="grok-4.7", workspace=tmp_path,
+                      extra={"max_tool_calls": 40})
+    assert spawn_env(req)["SWITCHBAY_PI_MAX_TOOL_CALLS"] == "40"
+
+
+def test_curator_package_offers_wave_finish():
+    from switchbay.agents.orchestration import CURATE_SYNTH_TOOLS
+    from switchbay.ce_tools import CE_TOOL_NAMES
+    from switchbay.kernel.packages import CURATOR_TOOLS
+    assert "ce_wave_finish" in CURATOR_TOOLS
+    assert "ce_wave_finish" in CURATE_SYNTH_TOOLS
+    assert "ce_wave_finish" in CE_TOOL_NAMES
+    pack = (PACK_ROOT / "curator" / "index.ts").read_text(encoding="utf-8")
+    assert 'name: "ce_wave_finish"' in pack
+
