@@ -3,6 +3,28 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-13 — v0.25.2
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Changed
+
+- **Install docs show the user and enterprise paths side by side** — the
+  README's Install section now compares the two paths and gives each its
+  own steps. A user install is a checkout built with `make install`; it
+  runs the open profile, with Grok Build, Claude Code and the other
+  providers available, and updates through Settings → Update or a newer
+  tag plus `make install`. An enterprise install is a baked release
+  archive. The docs now say that the archive's `admin.baked.json` locks the
+  profile, so `SWITCHBAY_PROFILE=open` has no effect on it, and that
+  `serve` takes its host and port from the policy's `network`
+  section. The enterprise and configuration pages say the same. No code
+  changed.
+
 ## 2026-12-13 — v0.25.1
 
 **Migration:** none.

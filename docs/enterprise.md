@@ -6,12 +6,24 @@ Controls, access, network, storage, and configuration:
 
 Switch Bay ships one codebase with two profiles:
 
-- **`open`** (default on git checkout / consumer install) — today's
-  product: every provider, Hugging Face downloads on.
-- **`enterprise`** (`SWITCHBAY_PROFILE=enterprise` or an admin file
-  with `"profile": "enterprise"`) — GitHub Copilot + local models;
-  EDR-noisy hooks off. **Admins can turn individual flags back on**
-  in the admin file, including **`hf_model_download`**.
+- **`open`** (default on a git checkout, the user install) — every
+  provider, Hugging Face downloads on. See
+  [Install](../README.md#install).
+- **`enterprise`** (a baked release archive, `SWITCHBAY_PROFILE=enterprise`,
+  or an admin file with `"profile": "enterprise"`) — GitHub Copilot + local
+  models; EDR-noisy hooks off. **Admins can turn individual flags back
+  on** in the admin file, including **`hf_model_download`**.
+
+The release archives (`switchbay-enterprise-*`) are enterprise payloads. Each
+carries an `admin.baked.json` and a `SWITCHBAY_PROFILE` file containing
+`enterprise`. The baked file does not allow a profile override
+(`allow_profile_override` false or absent), so
+`SWITCHBAY_PROFILE=open` and an overlay's `profile` are ignored on a
+payload. In the enterprise profile `switchbay serve` takes its bind host and
+port from the policy's `network` section (`bind_host`, `bind_port`; the
+template uses 127.0.0.1:8765) instead of `--host` and `--port`, and it
+refuses a non-loopback host. To run the open profile, install from a
+checkout (see [Install](../README.md#install)).
 
 The daemon **never writes** the policy file. MDM / a company portal
 drops it.
@@ -84,7 +96,8 @@ Set `copilot.host` to github.com or your GitHub Enterprise URL at bake.
   cannot curate or author a Deck. A wiki question without `/curate`
   does not seat a desk.
 - **`features`** — see table below. Missing keys inherit the profile.
-- **`SWITCHBAY_PROFILE=open`** restores mainline behaviour without a file.
+- **`SWITCHBAY_PROFILE=open`** selects the open profile on a checkout with no baked
+  file. It has no effect once a baked file has locked the profile.
 
 Provider ids: `github_copilot`, `llamacpp`, `mlx`, `ollama`,
 `claude-code`, `grok-build`, `muse-code`, `openai-codex`, `anthropic`,

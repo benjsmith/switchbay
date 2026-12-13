@@ -52,17 +52,36 @@ Copilot + local models and turns EDR-noisy hooks off — admins can still
 enable Hugging Face downloads. Packaging:
 **[`docs/enterprise.md`](docs/enterprise.md)**. Controls, access,
 network, and configuration:
-**[`docs/enterprise/index.md`](docs/enterprise/index.md)**.
+**[`docs/enterprise/index.md`](docs/enterprise/index.md)**. [Install](#install)
+shows both paths side by side.
 
 A workspace is any folder with a **curiosity-engine**-shaped layout
 (`vault/` raw sources + `wiki/` docs & graph); Switch Bay degrades
 gracefully on folders that don't have one yet.
 
-## Install (one command)
+## Install
+
+Switch Bay has two install paths. They run the same code. The profile
+decides what is on by default and who can change it.
+
+| | User install | Enterprise install |
+|---|---|---|
+| Profile | `open` (the default) | `enterprise` |
+| Source | A git checkout, built with `make install` | A release archive (`switchbay-enterprise-*`) that IT bakes and deploys |
+| Providers | Every provider: Grok Build, Claude Code and the other subscription CLIs, hosted APIs, local models | GitHub Copilot and local models, plus whatever the baked file turns on |
+| Policy | Optional `admin.json`. `SWITCHBAY_PROFILE` selects the profile | `admin.baked.json` is the floor. The profile cannot be overridden, and an overlay can only restrict |
+| Port | `--port`, default 8765 | Set by the policy's `network` section |
+| Updates | Settings → Update, or check out a newer tag and re-run `make install` | Replace the package |
+
+The release archives are enterprise payloads. For a user install, use a
+checkout.
+
+### User install (open profile)
 
 On a fresh clone, this checks prerequisites (auto-installs `uv`; tells
 you how to get Node + pnpm if missing), installs deps, builds the
-frontend, and registers the always-on service:
+frontend, and registers the always-on service. It supports macOS
+(launchd) and Linux (`systemd --user`):
 
 ```sh
 make install                 # lean install — recall runs FTS-only
@@ -72,11 +91,27 @@ make install SEMANTIC=1      # + local semantic embeddings (fastembed/ONNX, ~150
 Then open `http://127.0.0.1:8765` and install it as an app. You can add
 local semantic embeddings later with `make sync-semantic`.
 
+A checkout runs the open profile unless an `admin.json` in the checkout,
+or `SWITCHBAY_PROFILE`, says otherwise; `make install` writes neither. To
+confirm, `GET /api/health` reports the profile under `policy`.
+
+Grok Build and Claude Code use the `grok` and `claude` commands you are
+signed in to, so no API key is needed. Grok setup is in
+[`docs/grok.md`](docs/grok.md).
+
+To move to a newer release, either use Settings → Update, or from the
+checkout:
+
+```sh
+git fetch --tags
+git checkout v<version>      # a release tag; see CHANGELOG.md
+make install                 # syncs deps, rebuilds the frontend, restarts the service
+```
+
 The installer also sets up a local browser for the rail assistant:
 Playwright 1.65.1's `playwright cli`, the `playwright-cli` skill, and
 the same browser builds the UI tests use. Skip the browser with
-`make install NO_BROWSER=1`. Enterprise installs skip it unless an
-admin turns `browser_use` on. Details: [`docs/browser.md`](docs/browser.md).
+`make install NO_BROWSER=1`. Details: [`docs/browser.md`](docs/browser.md).
 
 The locked Python install includes kuzu, which the first graph rebuild
 uses when the workspace does not yet have its own `.venv`.
@@ -88,6 +123,25 @@ uses when the workspace does not yet have its own `.venv`.
 > fail-soft — without it, `recall_rail` degrades to full-text search
 > only. For byte-exact interop with a curiosity-engine vault index you
 > can instead use the PyTorch backend: `make sync-semantic-torch`.
+
+### Enterprise install
+
+Enterprise machines run a release archive that has been baked and
+deployed by IT, not a checkout. The baked `admin.baked.json` sets the
+enterprise profile and does not allow a profile override, so
+`SWITCHBAY_PROFILE=open` and an overlay's `profile` are ignored.
+Under the enterprise profile `serve` takes its bind host and port from the
+policy's `network` section instead of `--host` and `--port`, and refuses a
+non-loopback host. Enterprise installs skip the local browser unless an
+admin turns `browser_use` on.
+
+Packaging and deployment steps are in
+[`enterprise/packaging/README.md`](enterprise/packaging/README.md); the
+policy file and its flags are in [`docs/enterprise.md`](docs/enterprise.md).
+
+To try the enterprise profile from a checkout without machine admin
+rights, run `make install ENTERPRISE_USER=1`. This writes a gitignored
+`admin.json` that still allows a profile override. `make open-local` removes it.
 
 ### macOS permission prompts (expected)
 
@@ -148,12 +202,12 @@ workspace).
 
 ## Install as an app
 
-For everyday use, run it as an installable PWA over an always-on local
-daemon:
+`make install` already does this. To re-register only the service on an
+existing install, run it by hand. It is an installable PWA over an
+always-on local daemon:
 
 ```sh
-make install-service   # builds the frontend + registers a launchd agent
-# testers: make install-service ENTERPRISE_USER=1  (repo admin.json, no sudo)
+make install-service   # builds the frontend + registers the service
 ```
 
 The daemon then serves the built app at `http://127.0.0.1:8765`; open it

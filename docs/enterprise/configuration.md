@@ -12,6 +12,10 @@ Template: [`config/admin.enterprise.json`](../../config/admin.enterprise.json). 
 
 `SWITCHBAY_PROFILE=open` or `enterprise` selects the profile when no baked file has locked it. A baked `admin.baked.json` makes a later overlay tighten-only for feature flags and providers. The tester file from `--enterprise-user` has no baked file, so it is not tighten-only.
 
+A baked file locks the profile unless it sets `allow_profile_override` true. Without that, the baked `profile` wins over `SWITCHBAY_PROFILE` and over an overlay's `profile`. The bake script and the release archives leave it false. The tester file from `--enterprise-user` sets it true.
+
+When the profile is `enterprise`, `switchbay serve` reads `network.bind_host` and `network.bind_port` from the policy and uses them in place of `--host` and `--port`. A host other than loopback is refused. The profile `open` ignores both keys.
+
 The loader copies `profile`, `features`, `providers`, `copilot`, `network`, `mcp`, `skills`, `paths`, `updates`, `comms`, `orchestration`, and, when the file contains them, `graph_mounts`, `sources`, `public_writes`, `classification_review`, and `exports`. A missing federation section leaves the profile default in place. Baked and overlay dictionaries are merged, overlay last.
 
 ## Profile defaults that matter here
