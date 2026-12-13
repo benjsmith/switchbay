@@ -2,24 +2,37 @@
 // Run: node --experimental-strip-types --test src/switchbay/kernel/pi_packages/curator/wave_ledger.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { WaveLedger, canonical } from "./wave_ledger.ts";
+import { readFileSync } from "node:fs";
+import { WaveLedger, canonical, ledgerConfig, READ_CAP } from "./wave_ledger.ts";
 import type { CallResult } from "./tool_server.ts";
 
-const ok = (result: unknown): CallResult => ({ kind: "answered", outcome: "ok", result, error: "" });
+const ok = (result: unknown = {}): CallResult => ({ kind: "answered", outcome: "ok", result, error: "" });
 const failed = (result: unknown): CallResult => ({ kind: "answered", outcome: "tool_error", result, error: "" });
+const accepted = ok({ accept: true, applied: true });
+const rejected = ok({ accept: false, reason: "no citations" });
+const committed = ok({ ok: true, committed: true });
 
-function ledger(maxToolCalls = 100, maxResultChars = 50) {
-  return new WaveLedger({ maxToolCalls, maxResultChars });
+function ledger(maxToolCalls = 120) {
+  return new WaveLedger(ledgerConfig(maxToolCalls, 50));
 }
 
-// Runs one call through the ledger the way index.ts does and returns
-// the text the model would see, or "REPEAT" for a pointer answer.
-function call(l: WaveLedger, tool: string, input: unknown, r: CallResult): string {
+// Runs one call through the ledger the way index.ts does and returns the
+// footer the model would see, tagged with how the call was admitted.
+function call(l: WaveLedger, tool: string, input: unknown, r: CallResult = ok()): string {
   const a = l.admit(tool, input);
   if (a.kind === "repeat") return "REPEAT #" + a.first + " " + l.footer();
+  if (a.kind === "refused") return "REFUSED " + a.text + " " + l.footer();
   l.record(tool, input, a.call, r);
   return l.footer();
 }
+
+function primed(maxToolCalls = 120) {
+  const l = ledger(maxToolCalls);
+  call(l, "ce_wave_prime", {});
+  return l;
+}
+
+const read = (l: WaveLedger, i: number | string) => call(l, "read_wiki_page", { page: "p" + i });
 
 test("canonical ignores key order and undefined fields", () => {
   assert.equal(canonical({ b: 1, a: [1, { d: 2, c: undefined }] }), canonical({ a: [1, { d: 2 }], b: 1 }));
@@ -28,23 +41,23 @@ test("canonical ignores key order and undefined fields", () => {
 
 test("an identical read is answered with a pointer until something writes", () => {
   const l = ledger();
-  call(l, "read_wiki_page", { page: "a" }, ok({ content: "x" }));
-  assert.match(call(l, "read_wiki_page", { page: "a" }, ok({})), /^REPEAT #1 /);
-  assert.doesNotMatch(call(l, "read_wiki_page", { page: "b" }, ok({})), /REPEAT/);
-  call(l, "ce_score_diff", { page: "a", new_text: "y" }, ok({ ok: true }));
-  assert.doesNotMatch(call(l, "read_wiki_page", { page: "a" }, ok({})), /REPEAT/);
+  call(l, "read_wiki_page", { page: "a" });
+  assert.match(call(l, "read_wiki_page", { page: "a" }), /^REPEAT #1 /);
+  assert.doesNotMatch(read(l, "b"), /REPEAT/);
+  call(l, "ce_score_diff", { page: "a", new_text: "y" }, accepted);
+  assert.doesNotMatch(call(l, "read_wiki_page", { page: "a" }), /REPEAT/);
 });
 
 test("failed reads are not cached and non-read tools never repeat", () => {
   const l = ledger();
   call(l, "search_wiki", { query: "q" }, failed({ ok: false }));
-  assert.doesNotMatch(call(l, "search_wiki", { query: "q" }, ok({})), /REPEAT/);
-  call(l, "ce_run", { script: "s.py" }, ok({}));
-  assert.doesNotMatch(call(l, "ce_run", { script: "s.py" }, ok({})), /REPEAT/);
+  assert.doesNotMatch(call(l, "search_wiki", { query: "q" }), /REPEAT/);
+  call(l, "ce_run", { script: "s.py" });
+  assert.doesNotMatch(call(l, "ce_run", { script: "s.py" }), /REPEAT/);
 });
 
 test("long results are capped except page and source reads", () => {
-  const l = ledger(100, 10);
+  const l = new WaveLedger(ledgerConfig(100, 10));
   const long = "x".repeat(40);
   assert.match(l.shape("ce_lint", long), /^x{10}\n\[truncated 30 chars/);
   assert.equal(l.shape("read_wiki_page", long), long);
@@ -53,59 +66,118 @@ test("long results are capped except page and source reads", () => {
 
 test("budget line counts every call, repeats included", () => {
   const l = ledger(10);
-  call(l, "list_wiki_pages", {}, ok({}));
-  assert.equal(call(l, "list_wiki_pages", {}, ok({})), "REPEAT #1 [budget: tool call 2 of 10]");
+  call(l, "list_wiki_pages", {});
+  assert.equal(call(l, "list_wiki_pages", {}), "REPEAT #1 [budget: tool call 2 of 10]");
 });
 
-test("no nudges outside a CURATE wave", () => {
-  const l = ledger(10);
-  for (let i = 0; i < 9; i++) call(l, "search_wiki", { query: String(i) }, ok({}));
-  assert.equal(l.footer(), "[budget: tool call 9 of 10]");
+test("outside a CURATE wave there are no nudges and no read cap", () => {
+  const l = ledger();
+  for (let i = 0; i < 40; i++) assert.doesNotMatch(read(l, i), /REFUSED|nothing written|No page/);
+  assert.equal(l.footer(), "[budget: tool call 40 of 120]");
 });
 
-test("a wave is nudged to write, then commit, then finish", () => {
-  const l = ledger(10);
-  call(l, "ce_wave_prime", {}, ok({ ok: true, mode: "create" }));
-  assert.doesNotMatch(call(l, "read_wiki_page", { page: "1" }, ok({})), /written/);
-  assert.match(call(l, "read_wiki_page", { page: "2" }, ok({})), /\[budget: tool call 3 of 10\]$/);
-  assert.match(call(l, "read_wiki_page", { page: "3" }, ok({})), /No page written yet/);
-  assert.match(call(l, "ce_score_diff", { page: "p" }, ok({ ok: false })), /No page written yet/);
-  assert.doesNotMatch(call(l, "ce_score_diff", { page: "p", t: 1 }, ok({ ok: true })), /No page/);
-  assert.match(call(l, "ce_scrub_check", {}, ok({})), /ce_wiki_commit, then ce_wave_finish/);
-  assert.match(call(l, "ce_wiki_commit", { message: "m" }, ok({ ok: true, committed: false })), /ce_scrub_check, ce_wiki_commit/);
-  assert.match(call(l, "ce_wiki_commit", { message: "m" }, ok({ ok: true, committed: true })), /Committed\. Call ce_wave_finish/);
-  assert.equal(call(l, "ce_wave_finish", {}, ok({ ok: true, committed: true })), "[budget: tool call 10 of 10]");
+test("thresholds follow the budget but never exceed 15, 25 and 10", () => {
+  assert.deepEqual(ledgerConfig(120, 1), { maxToolCalls: 120, maxResultChars: 1, maxReadsBeforeWrite: READ_CAP, firstNudgeAt: 15, bluntNudgeAt: 25 });
+  const small = ledgerConfig(20, 1);
+  assert.equal(small.firstNudgeAt, 8);
+  assert.equal(small.bluntNudgeAt, 12);
 });
 
-test("late in the budget with nothing written the nudge gets blunt", () => {
-  const l = ledger(10);
-  call(l, "ce_wave_prime", {}, ok({ ok: true }));
-  for (let i = 0; i < 7; i++) call(l, "read_wiki_page", { page: String(i) }, ok({}));
-  assert.match(l.footer(), /Budget nearly spent and nothing written/);
+test("nudges land at call 15 and call 25 while nothing is written", () => {
+  const l = primed();
+  const footers: string[] = [];
+  for (let i = 2; i <= 26; i++) footers.push(call(l, "list_wiki_pages", { type: "t" + i }));
+  assert.doesNotMatch(footers[12], /nothing|No page/);          // call 14
+  assert.match(footers[13], /call 15 of 120\] No page written yet \(reads left before the cap: 10\)/);
+  assert.match(footers[22], /call 24 of 120\] No page written yet/);
+  assert.match(footers[23], /call 25 of 120\] Call 25 and nothing written/);
 });
 
-// Replay of the tool-name sequence from L1 run 2 (Pi on grok-4.7,
-// 13 Dec 2026, first 60 calls), with the inputs it most likely used.
-// Under the 120-call default budget the ledger starts nudging at call
-// 48, and the repeated listings and page reads come back as pointers.
-test("L1 run 2 replay: repeats become pointers and the write nudge arrives", () => {
-  const l = ledger(120, 12000);
-  const seq: Array<[string, unknown]> = [
-    ["ce_wave_prime", {}], ["load_skill", { name: "curiosity-engine" }],
-    ["load_skill", { name: "curiosity-engine", section: "CURATE" }],
-    ["load_skill", { name: "curiosity-engine" }],
-    ["ce_sweep", { verb: "concept-candidates" }], ["ce_epoch_summary", {}],
-  ];
-  for (const t of ["concept", "analysis", "entity", "fact", "evidence", "concept"]) {
-    seq.push(["list_wiki_pages", { type: t }]);
+test("the eleventh evidence read is refused with a message that says what to do", () => {
+  const l = primed();
+  for (let i = 1; i <= 10; i++) assert.doesNotMatch(read(l, i), /REFUSED/);
+  const out = read(l, 11);
+  assert.match(out, /^REFUSED read cap reached: 10 evidence reads and no page written/);
+  assert.match(out, /ce_score_diff \(new_page true for a new page\)/);
+  assert.match(out, /Reads open again once a page is written/);
+  assert.match(out, /call 12 of 120\]/);
+  assert.match(call(l, "ce_query", { verb: "introspect" }), /REFUSED/);
+});
+
+test("setup calls, repeats and naming.py do not use up the read cap", () => {
+  const l = primed();
+  for (const t of ["load_skill", "ce_sweep", "list_wiki_pages", "ce_epoch_summary", "ce_lint", "ce_planner"]) {
+    call(l, t, { n: t });
   }
-  for (let i = 0; i < 21; i++) seq.push(["read_wiki_page", { page: "wiki/p" + (i % 14) + ".md" }]);
-  let repeats = 0;
-  for (const [tool, input] of seq) {
-    if (call(l, tool, input, ok({ ok: true })).startsWith("REPEAT")) repeats += 1;
-  }
-  // 1 load_skill + 1 listing + 7 page re-reads (no write in between).
-  assert.equal(repeats, 9);
-  while (!/No page written yet/.test(l.footer())) call(l, "ce_run", { script: "x.py" }, ok({}));
-  assert.match(l.footer(), /tool call 48 of 120/);
+  for (let i = 1; i <= 9; i++) read(l, i);
+  assert.match(read(l, 1), /^REPEAT/);
+  call(l, "ce_run", { script: "naming.py", args: "recommend-analysis wiki" });
+  call(l, "ce_run", { script: "naming.py", args: "x" });
+  assert.doesNotMatch(read(l, 10), /REFUSED/);
+  assert.match(read(l, 11), /REFUSED/);
+});
+
+test("the cap opens once a page is written, not when the gate rejects one", () => {
+  const l = primed();
+  for (let i = 1; i <= 10; i++) read(l, i);
+  call(l, "ce_score_diff", { page: "wiki/a.md" }, rejected);
+  assert.match(read(l, 11), /REFUSED/);
+  call(l, "ce_score_diff", { page: "wiki/a.md" }, accepted);
+  assert.doesNotMatch(read(l, 12), /REFUSED/);
+});
+
+test("one page at a time: write, then commit, then the next", () => {
+  const l = primed();
+  assert.match(call(l, "ce_score_diff", { page: "wiki/a.md" }, accepted), /Page written\. Next: ce_scrub_check, then ce_wiki_commit, then ce_wave_finish\. Write another page only after this one is committed/);
+  assert.match(call(l, "ce_score_diff", { page: "wiki/b.md" }, accepted), /2 pages are written but not committed\. Run ce_scrub_check on each, then ce_wiki_commit, before you write another page/);
+  assert.match(call(l, "ce_wiki_commit", { message: "m" }, ok({ ok: true, committed: false })), /2 pages are written/);
+  assert.match(call(l, "ce_wiki_commit", { message: "m" }, committed), /Committed\. Call ce_wave_finish, then report/);
+  assert.match(call(l, "ce_score_diff", { page: "wiki/c.md" }, accepted), /^\[budget: tool call 6 of 120\] Page written/);
+  call(l, "ce_wiki_commit", { message: "m2" }, committed);
+  assert.equal(call(l, "ce_wave_finish", {}, ok({ ok: true, committed: true })), "[budget: tool call 8 of 120]");
+});
+
+test("rewriting the same page twice counts as one uncommitted page", () => {
+  const l = primed();
+  call(l, "ce_score_diff", { page: "wiki/a.md" }, accepted);
+  assert.match(call(l, "ce_score_diff", { page: "wiki/a.md" }, accepted), /Page written\. Next/);
+});
+
+// Replay of the real call sequences from the two v0.27.0 L1 runs
+// (switchbay-cases 825c774, calls.jsonl; inputs shortened). Pi on grok-4.7
+// explored for 48 calls and wrote at call 49 in both. Replayed through the
+// ledger, the model would have seen the first nudge on call 15 and been
+// refused its eleventh evidence read on call 21. A refused call is counted
+// and the sequence is replayed as recorded, so calls after 21 show what the
+// cap would have turned away rather than what the model would then have done.
+type Replay = { firstNudge: number; bluntNudge: number; firstRefused: number; refusedBeforeWrite: number; firstWrite: number };
+
+function replay(run: string): Replay {
+  const calls: Array<[string, Record<string, unknown>]> = JSON.parse(
+    readFileSync(new URL("./l1_v027_calls.json", import.meta.url), "utf8"),
+  )[run];
+  const l = ledger();
+  const seen: Replay = { firstNudge: 0, bluntNudge: 0, firstRefused: 0, refusedBeforeWrite: 0, firstWrite: 0 };
+  calls.forEach(([tool, input], i) => {
+    const n = i + 1;
+    const result = tool === "ce_score_diff" ? accepted : tool === "ce_wiki_commit" ? committed
+      : tool === "ce_wave_finish" ? committed : ok();
+    const out = call(l, tool, input, result);
+    if (!seen.firstNudge && /No page written yet/.test(out)) seen.firstNudge = n;
+    if (!seen.bluntNudge && /and nothing written/.test(out)) seen.bluntNudge = n;
+    if (out.startsWith("REFUSED")) {
+      seen.firstRefused ||= n;
+      if (!seen.firstWrite) seen.refusedBeforeWrite += 1;
+    }
+    if (!seen.firstWrite && tool === "ce_score_diff") seen.firstWrite = n;
+  });
+  return seen;
+}
+
+test("replay of L1 run 1 (committed in the real run)", () => {
+  assert.deepEqual(replay("L1-r1"), { firstNudge: 15, bluntNudge: 25, firstRefused: 21, refusedBeforeWrite: 22, firstWrite: 49 });
+});
+
+test("replay of L1 run 2 (cut off at the cap in the real run)", () => {
+  assert.deepEqual(replay("L1-r2"), { firstNudge: 15, bluntNudge: 25, firstRefused: 21, refusedBeforeWrite: 26, firstWrite: 49 });
 });

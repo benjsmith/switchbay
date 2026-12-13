@@ -220,7 +220,7 @@ jobs:
             src/switchbay/kernel/pi_packages/curator/tool_server.test.ts \
             src/switchbay/kernel/pi_packages/curator/wave_ledger.test.ts > "${RUNNER_TEMP}/pi-pack.tap"
           cat "${RUNNER_TEMP}/pi-pack.tap"
-          grep -q "^# pass 15" "${RUNNER_TEMP}/pi-pack.tap"
+          grep -q "^# pass 21" "${RUNNER_TEMP}/pi-pack.tap"
           grep -q "^# fail 0" "${RUNNER_TEMP}/pi-pack.tap"
           if grep -Eq "^# (skipped|todo) [1-9]" "${RUNNER_TEMP}/pi-pack.tap"; then
             echo "Pi pack tests must not skip"

@@ -52,11 +52,31 @@ def _listed_scripts() -> list[str]:
     return names or list(_KNOWN_SCRIPTS)
 
 
+def _json_array_args(raw: str) -> list[str] | None:
+    """A JSON array in a string keeps multi-word values whole.
+
+    Plain strings are split on spaces, so a query like "kv cache" arrives
+    as two arguments and the script exits with a usage error. The Pi pack
+    documents the JSON array form, and the model used it, but it was
+    split on spaces too."""
+    text = raw.strip()
+    if not (text.startswith("[") and text.endswith("]")):
+        return None
+    try:
+        items = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(items, list) or not all(isinstance(i, (str, int, float)) for i in items):
+        return None
+    return [str(i) for i in items]
+
+
 def _safe_args(raw: Any) -> tuple[list[str], str | None]:
     if raw is None:
         return [], None
     if isinstance(raw, str):
-        parts = raw.split()
+        from_array = _json_array_args(raw)
+        parts = raw.split() if from_array is None else from_array
     elif isinstance(raw, list):
         parts = [str(a) for a in raw]
     else:
