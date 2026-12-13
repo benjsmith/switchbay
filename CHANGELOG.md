@@ -3,6 +3,42 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-13 — v0.27.1
+
+**Migration:** none. Pi stays opt-in and the rail stays the default.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Fixed
+
+- **Pi CURATE waves stop exploring and write** — two measured runs of a
+  Pi wave each made 48 tool calls before the first write, and one was
+  cut off by its spend cap with three pages written and not committed.
+  In a wave, Pi now gets a nudge to write on call 15 and a blunter one on
+  call 25 (earlier on a small call budget). After 10 evidence reads
+  (`read_wiki_page`, `search_wiki`, `read_source`, `ce_query`,
+  `ce_graph_retrieve`, `ce_run`) with no page written, further reads are
+  refused with a message to write one page with `ce_score_diff`; they
+  open again once a page is written. Wave setup calls and
+  `naming.py` do not count.
+- **Pi writes one page, commits it, then starts another** — after a
+  write, each result tells Pi to run `ce_scrub_check` and
+  `ce_wiki_commit` before it writes a second page, and says how many
+  pages are waiting for a commit. The wave plan in the Pi prompt says
+  the same.
+- **`ce_run` keeps multi-word arguments together** — an `args` string
+  holding a JSON array, such as `["kv cache", "--limit", "8"]`, is now
+  read as that array. It was split on spaces, so `vault_search.py` and
+  `naming.py` failed with a usage error, which the Pi pack's own tool
+  description had told the model to avoid. Plain strings still split on
+  spaces.
+- **The Pi wave plan documents the scripts Pi probed** — usage for
+  `vault_search.py`, `vault_index.py` and `naming.py`, taken from the scripts,
+  and a direction not to pass `--help`. In the measured runs about ten
+  calls per wave went on those probes, in a vault with nothing indexed.
+
 ## 2026-12-13 — v0.27.0
 
 **Migration:** none. Pi stays opt-in and the rail stays the default.

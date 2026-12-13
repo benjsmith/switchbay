@@ -6,8 +6,9 @@
  * The kernel spawns Pi with --no-builtin-tools --no-skills.
  *
  * Every call goes through a WaveLedger (wave_ledger.ts): repeat reads get
- * a pointer, long results are capped, and each result ends with the
- * tool-call budget and, in a CURATE wave, a nudge to write and commit.
+ * a pointer, evidence reads stop at a cap until a page is written, long
+ * results are capped, and each result ends with the tool-call budget and,
+ * in a CURATE wave, a nudge to write, commit and finish.
  *
  * Parameters MUST be named TypeBox fields. An empty object with
  * additionalProperties allowed makes the model spend the turn on
@@ -15,7 +16,7 @@
  * of calling the tool.
  */
 import { ToolServer, defaultSpawner, renderResult } from "./tool_server.ts";
-import { WaveLedger } from "./wave_ledger.ts";
+import { WaveLedger, ledgerConfig } from "./wave_ledger.ts";
 import { Type } from "typebox";
 
 type Pi = {
@@ -430,7 +431,7 @@ export default function (pi: Pi) {
   });
   pi.on?.("session_shutdown", () => server.shutdown());
   process.once("exit", () => server.shutdown());
-  const ledger = new WaveLedger({ maxToolCalls: maxToolCalls(), maxResultChars: 12000 });
+  const ledger = new WaveLedger(ledgerConfig(maxToolCalls(), 12000));
   const allow = allowedToolNames();
   for (const spec of TOOLS) {
     if (allow && !allow.has(spec.name)) {
@@ -446,6 +447,9 @@ export default function (pi: Pi) {
         const admission = ledger.admit(spec.name, params);
         if (admission.kind === "repeat") {
           return reply(ledger.repeatText(admission) + "\n" + ledger.footer(), false);
+        }
+        if (admission.kind === "refused") {
+          return reply(admission.text + "\n" + ledger.footer(), true);
         }
         const result = await server.call(spec.name, params, abort);
         ledger.record(spec.name, params, admission.call, result);

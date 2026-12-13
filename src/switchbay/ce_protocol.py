@@ -87,26 +87,42 @@ structure changed, orchestration_report phase=done.
 """
 
 # Added to the CURATE prompt on the Pi harness only. Pi has no worker
-# bridge and no shell, and on L1 it spent most of its budget exploring
-# (6 list_wiki_pages calls in a row, 21 page reads, worker prompts it
-# could not launch) before writing anything.
+# bridge and no shell. On two L1 runs (Pi on grok-4.7, v0.27.0) it made 48
+# calls before writing: about 10 of them ce_run probes of vault_search.py,
+# naming.py and vault_index.py with --help or space-split arguments, in a
+# vault with nothing indexed. The script lines below are from the scripts'
+# own usage text.
 CURATE_PI_PLAN = """\
 Pi wave plan. You have no workers and no shell here: you are the
 worker, so skip ce_dispatch_worker and orchestration_report. Every tool
 result ends with your tool-call budget.
 1. ce_wave_prime once. Its mode and reason are enough to start; if you
    need the protocol, load_skill one section for that mode only.
-2. Pick one page to create or improve within about 10 reads. Read each
-   page once: repeating an identical call returns a pointer to the
-   earlier result, not the text.
+2. Gather evidence for ONE page: at most 10 reads (read_wiki_page,
+   search_wiki, ce_query, ce_graph_retrieve, ce_run). Past 10, reads are
+   refused until a page is written. Read each page once.
 3. Write it: ce_score_diff with page and the full new_text (new_page
    true for a new page). If the gate rejects it, fix what it names and
    try once more.
-4. ce_scrub_check, then ce_wiki_commit. ce_wiki_commit sets the commit
-   identity itself; never edit wiki/.git or write outside the workspace.
-5. ce_wave_finish. Report only what it returns. If it says the wave is
-   not committed, fix that first; never report a commit it did not
-   confirm.
+4. Commit that page before starting another: ce_scrub_check, then
+   ce_wiki_commit. ce_wiki_commit sets the commit identity itself;
+   never edit wiki/.git or write outside the workspace.
+5. One page is enough. Start a second only after the first is
+   committed. Then ce_wave_finish, and report only what it returns. If
+   it says the wave is not committed, fix that first; never report a
+   commit it did not confirm.
+ce_run scripts (do not pass --help; pass args as a JSON array string,
+one element per argument, so a multi-word value stays whole; no ; & | $
+< > or backticks in any argument):
+  vault_search.py ["QUERY","--limit","8"], optional "--text" for full
+    bodies. Prints [] when no sources are indexed: run ["--count"] once;
+    if it is 0, use search_wiki instead.
+  vault_index.py ["--count"] or ["--hash","FILE"]. You do not need it to
+    write a page.
+  naming.py ["recommend-analysis","wiki","--title","TITLE","--head","TEXT"]
+    answers update, link, new or skip_retrieve for a new analysis page;
+    it does not count toward the read cap.
+For sweep.py and query_router.py use ce_sweep and ce_query.
 """
 
 CURATE_WORKER_ROLES: dict[str, str] = {
