@@ -88,9 +88,16 @@ def test_deny_argv_skips_unknown_prefixes():
     assert argv == ["--deny", "Bash(mdfind*)", "--deny", "Write(*)"]
 
 
-def test_static_suggestions_include_46():
-    assert "grok-4.6" in grok_build.PROVIDER["model_suggestions"]
-    assert grok_build.DEFAULT_MODEL == "grok-4.6"
+def test_static_suggestions_default_to_47():
+    seeds = grok_build.PROVIDER["model_suggestions"]
+    assert seeds[:2] == ["grok-4.7", "grok-4.7-build-fast"]
+    assert "grok-4.6" in seeds
+    assert grok_build.DEFAULT_MODEL == "grok-4.7"
+
+
+def test_reasoning_xhigh_on_47():
+    ids = [o["id"] for o in grok_build.reasoning_options("grok-4.7")]
+    assert "xhigh" in ids
 
 
 def test_reasoning_xhigh_on_46_not_45():

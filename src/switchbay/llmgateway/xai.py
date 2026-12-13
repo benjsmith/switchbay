@@ -40,6 +40,7 @@ PROVIDER = {
     # provider also fetches the live list via list_models(), so this
     # only seeds the picker before the first fetch.
     "model_suggestions": [
+        "grok-4.7",
         "grok-4.6",
         "grok-4.5",
         "grok-4.3",

@@ -35,6 +35,8 @@ class NodeResult:
     error: str | None = None
     harness: str = "rail"
     tool_trace: list[str] = field(default_factory=list)
+    # Provider-reported spend for this node, when the harness knows it.
+    cost_usd: float = 0.0
 
 
 class NodeHarness(Protocol):

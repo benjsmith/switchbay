@@ -13,6 +13,25 @@ Works with curiosity-engine v1.11.0
 (04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
 (b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
 
+### Fixed
+
+- **Pi nodes no longer sit idle until their timeout** — Pi's RPC mode
+  ends a run with `agent_end` and then waits for the next command. The
+  Pi harness waited for a later event that Pi never sends, so every Pi
+  node finished its work and then idled until the node timeout (600 s by
+  default) and reported a time-out. The harness now ends the node on
+  `agent_end` and turns off Pi's own auto-retry so that event is final.
+- **Pi nodes report tokens and cost** — Pi has no per-run totals, so the
+  harness now adds up the usage on each assistant message, counting
+  cached prompt tokens as input.
+- **The rail harness refuses tools it cannot run** — `kernel.run_node` on
+  the rail with an HTTP provider (xAI, Anthropic, OpenAI, local) and a
+  tool list used to return a tool-less answer as if it had worked. HTTP
+  providers hand tool calls back to the daemon's agent loop, which this
+  harness does not have, so it now returns an error instead. Desk and
+  workflow nodes were not affected: they run through the daemon's node
+  runner. The harness now also records the tools a CLI provider calls.
+
 ### Changed
 
 - **Hired nodes use the rail by default; Pi is opt-in** — the optional
@@ -30,6 +49,10 @@ Works with curiosity-engine v1.11.0
   echo of the request. Stopping a Pi turn now ends the tool process and
   anything it started; a call cut short says whether it had started.
   A tool server that keeps crashing is given up after three tries.
+- **Grok Build defaults to grok-4.7** — the picker seeds `grok-4.7`
+  and `grok-4.7-build-fast` ahead of grok-4.6 and grok-4.5, matching
+  grok CLI 1.0.78. The live `grok models` list still wins once it loads.
+  The xAI API list adds `grok-4.7`.
 - **Pi can use the local llama.cpp server** — with `llamacpp` as the
   provider, Pi talks to Switch Bay's managed `llama-server` with the
   installed model's context size.

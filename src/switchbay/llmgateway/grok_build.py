@@ -19,7 +19,7 @@ Validated against a live `grok` 0.2.93 install (2026-07-10):
   · `--rules` APPENDS to grok's own system prompt (Claude Code's
     --append-system-prompt); `--system-prompt-override` would replace
     it, which we don't want. `-p/--single` prints and exits.
-  · CLI default model is `grok-4.6` as of grok 1.0.3 (grok-build-0.1 is
+  · CLI default model is `grok-4.7` as of grok 1.0.78 (grok-build-0.1 is
     API-only, not a CLI model). We do NOT pass `--always-approve`.
 
 MCP tool bridge (done, validated live): `_ensure_mcp` registers
@@ -109,7 +109,7 @@ log = logging.getLogger("switchbay.llm.grok_build")
 ID = "grok-build"
 LABEL = "Grok Build"
 BINARY = "grok"
-DEFAULT_MODEL = "grok-4.6"
+DEFAULT_MODEL = "grok-4.7"
 
 # CLI `--deny` aborts the process on an unknown prefix (config-file
 # load only warns). Grok 1.0.4 recognized names — docs
@@ -204,6 +204,8 @@ PROVIDER = {
     # Seed only — list_models() reads `grok models` / ~/.grok/models_cache.json
     # so the picker tracks the installed CLI. grok-build-0.1 is API-only.
     "model_suggestions": [
+        "grok-4.7",
+        "grok-4.7-build-fast",
         "grok-4.6",
         "grok-4.5",
         "grok-composer-2.5-fast",
