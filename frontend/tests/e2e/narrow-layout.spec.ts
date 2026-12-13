@@ -6,10 +6,13 @@
  *   in and comes back, Tab stays inside, reduced motion is honoured). The
  *   button does not exist on a wide window, where the column stays put.
  * - Zen mode: below 760 px the graph sits above the surface, the pane
- *   divider is gone, nothing leaves the window, and the chat box starts
- *   as its pill and opens to a full-width box.
+ *   divider is gone, nothing leaves the window, the Browser columns stack,
+ *   surfaces end above the chat pill, and the chat box starts as its pill
+ *   and opens to a full-width box. At 320 px the graph chips sit in a row
+ *   and the Power rail composer leaves the thread room.
  * - The Intro deck (docs/intro_and_bench.html) fits every slide at phone
- *   widths with no sideways overflow on the page.
+ *   widths with no sideways overflow on the page, content scrolls clear of
+ *   the deck controls, and the Power interface screenshot fits and zooms on tap.
  */
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -316,17 +319,63 @@ test.describe("narrow windows: nothing leaves the window", () => {
     await expect(page.locator(".sy-zen-pill")).toHaveCount(0);
   });
 
-  test("zen Browser surface scrolls its columns sideways inside the pane", async ({ page }) => {
-    await openApp(page, "zen", 390, 844);
-    await page.locator(".sy-zen-surf-pickbtn").click();
-    await page.locator(".sy-zen-surf-item", { hasText: "Browser" }).click();
-    const browse = page.locator(".sy-zen-browse");
-    await expect(browse).toBeVisible();
-    const m = await browse.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, cols: el.querySelectorAll(".sy-zen-browse-col").length }));
-    expect(m.cols).toBeGreaterThanOrEqual(2);
-    expect(m.sw).toBeGreaterThan(m.cw);
-    expect(m.cw).toBeLessThanOrEqual(390);
-    expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
+  test("zen Browser surface stacks its columns and scrolls down, not sideways", async ({ page }) => {
+    for (const [w, h] of [[390, 844], [320, 700]] as const) {
+      await openApp(page, "zen", w, h);
+      await page.locator(".sy-zen-surf-pickbtn").click();
+      await page.locator(".sy-zen-surf-item", { hasText: "Browser" }).click();
+      const browse = page.locator(".sy-zen-browse");
+      await expect(browse).toBeVisible();
+      const m = await browse.evaluate((el) => {
+        const cols = Array.from(el.querySelectorAll<HTMLElement>(".sy-zen-browse-col")).map((c) => c.getBoundingClientRect());
+        return { sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight, cols: cols.map((r) => ({ x: r.x, y: r.y, w: r.width, h: r.height })) };
+      });
+      expect(m.cols.length).toBeGreaterThanOrEqual(2);
+      expect(m.sw).toBeLessThanOrEqual(m.cw);
+      for (let k = 1; k < m.cols.length; k++) {
+        expect(m.cols[k].y).toBeGreaterThanOrEqual(m.cols[k - 1].y + m.cols[k - 1].h - 0.5);
+        expect(Math.abs(m.cols[k].x - m.cols[0].x)).toBeLessThan(1);
+      }
+      for (const c of m.cols) expect(c.w).toBeGreaterThanOrEqual(m.cw - 1);
+      expect(m.sh).toBeGreaterThan(m.ch);
+      expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
+    }
+  });
+
+  for (const [w, h] of [[390, 844], [320, 700]] as const) {
+    test(`zen surfaces end above the chat pill at ${w}x${h}`, async ({ page }) => {
+      await openApp(page, "zen", w, h);
+      const pill = await page.locator(".sy-zen-pill").boundingBox();
+      const content = await page.locator(".sy-zen-surf-body").evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return el.getBoundingClientRect().bottom - parseFloat(cs.paddingBottom);
+      });
+      expect(content).toBeLessThanOrEqual(pill!.y + 0.5);
+    });
+  }
+
+  test("zen graph pane at 320px keeps its chips in a row below the search box", async ({ page }) => {
+    await openApp(page, "zen", 320, 700);
+    const left = await page.locator(".sy-zen-left").boundingBox();
+    expect(left!.height).toBeGreaterThanOrEqual(700 * 0.38);
+    const ctr = await page.locator(".sy-zen .graph-controls").boundingBox();
+    const search = await page.locator(".sy-zen .graph-search").boundingBox();
+    expect(ctr!.height).toBeLessThanOrEqual(40);
+    expect(ctr!.y).toBeGreaterThanOrEqual(search!.y + search!.height);
+    expect(ctr!.x + ctr!.width).toBeLessThanOrEqual(left!.x + left!.width + 0.5);
+    await expect(page.locator(".sy-zen .sy-graph-count")).toBeHidden();
+    const chrome = await page.locator(".sy-zen-chrome--bottom").boundingBox();
+    expect(chrome!.y).toBeGreaterThanOrEqual(left!.y + left!.height - 0.5);
+  });
+
+  test("power rail at 320px leaves the thread room above the composer", async ({ page }) => {
+    await openApp(page, "power", 320, 700);
+    const stream = await page.locator(".sy-rail-stream").boundingBox();
+    const input = await page.locator(".sy-rail-input-wrap").boundingBox();
+    const rail = await page.locator(".sy-rail").boundingBox();
+    expect(stream!.height).toBeGreaterThanOrEqual(60);
+    expect(input!.height).toBeLessThanOrEqual(rail!.height * 0.6);
+    expect(input!.y + input!.height).toBeLessThanOrEqual(700 + 0.5);
   });
 });
 
@@ -375,6 +424,54 @@ test.describe("Intro deck on a phone", () => {
         if (info.tall && !info.scrolls) problems.push(`#${k} ${info.name}: taller than the window and not scrollable`);
       }
       expect(problems, problems.join("\n")).toEqual([]);
+    });
+  }
+
+  for (const [w, h] of [[390, 844], [320, 700]] as const) {
+    test(`the Power interface screenshot fits ${w}px and a tap zooms it`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto("file://" + deckPath);
+      await page.waitForFunction(() => typeof (window as unknown as { show?: unknown }).show === "function");
+      const idx = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>(".slide")).findIndex((s) => s.dataset.name === "Power interface"));
+      expect(idx).toBeGreaterThan(0);
+      await page.evaluate((n) => (window as unknown as { show: (n: number) => void }).show(n), idx);
+      const body = page.locator(".slide.active .slide-body");
+      const img = body.locator("img");
+      const fit = await body.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, iw: el.querySelector("img")!.getBoundingClientRect().width }));
+      expect(fit.sw).toBeLessThanOrEqual(fit.cw);
+      expect(fit.iw).toBeLessThanOrEqual(fit.cw + 0.5);
+      expect(fit.iw).toBeGreaterThan(w * 0.8);
+      await expect(img).toHaveAttribute("role", "button");
+      await img.click();
+      await expect(body).toHaveClass(/zoomed/);
+      await expect(img).toHaveAttribute("aria-pressed", "true");
+      const z = await body.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, ox: getComputedStyle(el).overflowX }));
+      expect(z.sw).toBeGreaterThan(z.cw);
+      expect(z.ox).toBe("auto");
+      expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
+      await img.press("Enter");
+      await expect(body).not.toHaveClass(/zoomed/);
+    });
+
+    test(`slide content scrolls clear of the deck controls at ${w}x${h}`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto("file://" + deckPath);
+      await page.waitForFunction(() => typeof (window as unknown as { show?: unknown }).show === "function");
+      const count = await page.evaluate(() => document.querySelectorAll(".slide").length);
+      const bad: string[] = [];
+      for (let k = 0; k < count; k++) {
+        await page.evaluate((n) => (window as unknown as { show: (n: number) => void }).show(n), k);
+        const r = await page.evaluate(() => {
+          const s = document.querySelector<HTMLElement>(".slide.active")!;
+          s.scrollTop = s.scrollHeight;
+          const top = Math.min(document.querySelector(".ctrls")!.getBoundingClientRect().top, document.querySelector(".theme-btn")!.getBoundingClientRect().top);
+          let bottom = 0;
+          for (const e of Array.from(s.querySelectorAll<HTMLElement>(".slide-body, .slide-head"))) bottom = Math.max(bottom, e.getBoundingClientRect().bottom);
+          return { name: s.dataset.name || "", bottom, top };
+        });
+        if (r.bottom > r.top + 0.5) bad.push(`#${k} ${r.name}: content ends at ${r.bottom}, controls start at ${r.top}`);
+      }
+      expect(bad, bad.join("\n")).toEqual([]);
     });
   }
 

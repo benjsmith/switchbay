@@ -3,6 +3,31 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-13 — v0.24.1
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Fixed
+
+- **Zen Browser on narrow windows** — the files, wiki and sources columns
+  now stack and scroll down instead of sliding sideways.
+- **Zen chat pill** — every Zen surface ends above the chat pill on narrow
+  windows, so the end of a page or list can scroll clear of it.
+- **Zen graph at phone width** — at 420 px and below the graph pane is a
+  little taller, its view chips sit in one row below the search box, and
+  the node count is hidden so nothing covers the graph.
+- **Power rail at phone width** — at 420 px and below the composer is more
+  compact, so the thread above it keeps room to read.
+- **Intro deck: Power interface slide** — the screenshot now fits the
+  width on narrow screens. Tap it (or press Enter) to zoom in and pan;
+  tap again to zoom out.
+- **Intro deck controls** — slides leave room at the bottom, so the end
+  of every slide scrolls clear of the theme and navigation buttons.
+
 ## 2026-12-12 — v0.24.0
 
 **Migration:** none.

@@ -390,7 +390,7 @@ ul.tight li b{color:var(--ink)}
 @media (max-width:760px){
   .slide{
     display:block;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
-    padding:56px clamp(16px,5vw,28px) 64px;
+    padding:56px clamp(16px,5vw,28px) calc(92px + env(safe-area-inset-bottom,0px));
   }
   .slide-head{margin-bottom:0}
   .slide-body{
@@ -457,9 +457,13 @@ ul.tight li b{color:var(--ink)}
   .barval,.tbl.compact .barval{min-width:0;font-size:11.5px}
   .col > table.tbl,.slide-body > table.tbl{display:block;overflow-x:auto}
 
-  /* the full-window screenshot is unreadable at phone width: let it scroll sideways inside its own box */
-  .slide[data-name="Power interface"] .slide-body{display:block;overflow-x:auto;border-radius:10px;-webkit-overflow-scrolling:touch}
-  .slide[data-name="Power interface"] .slide-body > img{display:block;flex:none;max-width:none !important;width:900px !important;max-height:none !important}
+  /* the full-window screenshot fits the width; tapping it zooms in, and the zoomed view pans inside its own box */
+  .slide[data-name="Power interface"] .slide-body{display:block;border-radius:10px}
+  .slide[data-name="Power interface"] .slide-body > img{display:block;flex:none;width:100% !important;max-width:100% !important;height:auto;max-height:none !important;cursor:zoom-in}
+  .slide[data-name="Power interface"] .slide-body::after{content:"Tap the screenshot to zoom";display:block;margin-top:8px;font-family:var(--mono);font-size:11px;color:var(--faint);text-align:center}
+  .slide[data-name="Power interface"] .slide-body.zoomed{overflow:auto;max-height:calc(100dvh - 210px);-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+  .slide[data-name="Power interface"] .slide-body.zoomed > img{width:900px !important;max-width:none !important;cursor:zoom-out}
+  .slide[data-name="Power interface"] .slide-body.zoomed::after{content:none}
 
   /* small type: keep it legible */
   .label,.ui .ttl,.node .t,.loopstep .k,.loopstep .who,.pipestage .k,.proto .ph span,
@@ -1873,6 +1877,15 @@ function show(n){
   if(n===2) drawMini();
 }
 const next=()=>show(i+1), prev=()=>show(i-1);
+/* narrow screens: tap the Power interface screenshot to zoom in or out */
+(()=>{const img=document.querySelector('.slide[data-name="Power interface"] .slide-body > img');if(!img)return;
+const box=img.parentElement, narrow=matchMedia('(max-width:760px)');
+const sync=()=>{if(narrow.matches){img.tabIndex=0;img.setAttribute('role','button');img.setAttribute('aria-pressed',String(box.classList.contains('zoomed')));}
+ else{box.classList.remove('zoomed');img.removeAttribute('tabindex');img.removeAttribute('role');img.removeAttribute('aria-pressed');}};
+const toggle=()=>{if(!narrow.matches)return;box.classList.toggle('zoomed');sync();};
+img.addEventListener('click',toggle);
+img.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();toggle();}});
+narrow.addEventListener('change',sync);sync();})();
 document.getElementById('nx').onclick=next;
 document.getElementById('pv').onclick=prev;
 document.getElementById('zr').onclick=next;
