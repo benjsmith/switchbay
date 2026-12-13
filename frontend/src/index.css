@@ -9656,7 +9656,7 @@ body.sy-embed-hosting {
 
 /* Zen on a narrow window: the graph sits above the surface instead of
  * beside it (a half-width pane at phone size is unusable), the pane
- * divider is dropped, the Browser surface scrolls its three columns sideways, the chat
+ * divider is dropped, the Browser surface stacks its three columns, the chat
  * box starts as its pill and, once open, spans the width with the reply above
  * the composer, and the corner chrome moves clear of it. */
 @media (max-width: 760px) {
@@ -9668,8 +9668,12 @@ body.sy-embed-hosting {
   .sy-zen-chrome--bottom { top: calc(36% + 6px); bottom: auto; left: auto; right: 6px; }
   .sy-zen .graph-controls { bottom: 10px; gap: 4px; }
   .sy-zen .sy-graph-count { bottom: 10px; left: auto; right: 10px; }
-  .sy-zen-browse { overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
-  .sy-zen-browse-col { flex: 0 0 min(88%, 320px); scroll-snap-align: start; }
+  .sy-zen-browse { flex-direction: column; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; }
+  .sy-zen-browse-col { flex: 0 0 72%; min-height: 160px; }
+  .sy-zen-browse-col + .sy-zen-browse-col { border-left: none; border-top: 1px solid var(--line); }
+  /* Leave room under every surface for the chat pill, so the end of a
+   * page or list can scroll clear of it. */
+  .sy-zen-surf-body { padding-bottom: calc(52px + env(safe-area-inset-bottom, 0px)); }
   .sy-zen .atlas-minimap,
   .sy-zen .classic-minimap { display: none; }
 
@@ -9691,6 +9695,20 @@ body.sy-embed-hosting {
     max-height: min(12vh, 90px);
     border-radius: 16px 16px 0 0;
   }
+}
+
+/* Phone widths (420px and below): give the Zen graph a little more of
+ * the height and lay its view chips out in a row so they don't cover
+ * the graph; in Power, cap the rail composer so the thread keeps room. */
+@media (max-width: 420px) {
+  .sy-zen-left { flex-basis: 40% !important; }
+  .sy-zen-chrome--bottom { top: calc(40% + 6px); }
+  .sy-zen .graph-controls { flex-direction: row; flex-wrap: wrap; right: 10px; }
+  .sy-zen .sy-graph-count { display: none; }
+  .sy-shell { grid-template-rows: var(--topbar-h) minmax(0, 1fr) minmax(0, 52vh); }
+  .sy-rail-input-wrap { padding: 8px 10px 10px; }
+  .sy-rail-input { max-height: 64px; }
+  .sy-rail-composer-meta { gap: 6px; margin-top: 6px; }
 }
 
 /* ── Empty states (layout/EmptyState.tsx) ─────────────────────────── */

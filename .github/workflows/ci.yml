@@ -565,7 +565,7 @@ jobs:
           pnpm exec playwright test tests/e2e/narrow-layout.spec.ts \
             --reporter=list --forbid-only --workers=1 \
             | tee "${RUNNER_TEMP}/pw-narrow-layout.txt"
-          python3 - "${RUNNER_TEMP}/pw-narrow-layout.txt" 20 narrow-layout <<'PY'
+          python3 - "${RUNNER_TEMP}/pw-narrow-layout.txt" 28 narrow-layout <<'PY'
           from pathlib import Path
           import re, sys
           plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", Path(sys.argv[1]).read_text(errors="replace"))
