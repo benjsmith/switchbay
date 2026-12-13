@@ -31,7 +31,10 @@ Works with curiosity-engine v1.11.0
   and the wiki. Grok Build then searched the user's installed skill under
   `~/.agents/skills` with its own grep, outside the workspace, and each
   search raised a permission request. Curator nodes now always keep
-  `load_skill`, `search_wiki`, `read_wiki_page` and `list_wiki_pages`.
+  `load_skill`, `search_wiki`, `read_wiki_page` and `list_wiki_pages`, and
+  Grok Build package nodes start with deny rules for reads and searches
+  of the user skill directories. Ordinary chats still read installed
+  skills.
 - **Pi nodes report tokens and cost** — Pi has no per-run totals, so the
   harness now adds up the usage on each assistant message, counting
   cached prompt tokens as input.
