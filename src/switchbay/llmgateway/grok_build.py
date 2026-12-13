@@ -702,28 +702,24 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
     workspace = _verify_workspace(req.workspace)
     # Register switchbay's MCP tools for this workspace (idempotent) so
     # grok can call create_report / propose_* / the wiki tools.
-    mcp_name = await _ensure_mcp(workspace, allowed_tools=req.allowed_tools)
+    mcp_name = (None if req.no_tools
+                else await _ensure_mcp(workspace, allowed_tools=req.allowed_tools))
     prompt = (_content_to_text(req.messages[-1].get("content", ""))
               if req.session_id and req.messages else _flatten_messages(req.messages))
     prompt = prompt_for_cli(prompt)
 
     argv = [binary, "-p", prompt, "--output-format", "streaming-json",
-            "--cwd", str(workspace),
-            # Project-scoped MCP (`.grok/config.toml`) is gated on folder
-            # trust. Without --trust, Grok leaves switchbay's MCP server
-            # unloaded ("folder untrusted") and the model sees zero
-            # Switch Bay tools — then falls back to Edit/Write, which we
-            # deny. Workspaces are already path-checked by
-            # `_verify_workspace` (absolute, under home).
-            "--trust",
-            # Let grok run switchbay's (non-destructive) MCP tools
-            # without an interactive approval it can't answer in -p mode.
-            # Grok rule form is MCPTool(server__tool) — NOT Claude's
-            # mcp__server__tool (those never match; tools then appear
-            # "unavailable" and the model falls back to Edit/Write which
-            # we deliberately deny).
-            "--allow", f"MCPTool({mcp_name}__*)",
-            ]
+            "--cwd", str(workspace)]
+    if mcp_name:
+        # Project-scoped MCP (`.grok/config.toml`) is gated on folder
+        # trust. Without --trust, Grok leaves switchbay's MCP server
+        # unloaded ("folder untrusted") and the model sees zero
+        # Switch Bay tools. Workspaces are already path-checked by
+        # `_verify_workspace` (absolute, under home). The --allow lets
+        # grok run switchbay's (non-destructive) MCP tools without an
+        # interactive approval it can't answer in -p mode. Grok rule
+        # form is MCPTool(server__tool), not Claude's mcp__server__tool.
+        argv.extend(["--trust", "--allow", f"MCPTool({mcp_name}__*)"])
 
     effort = base.coerce_effort(req.reasoning_effort, reasoning_options(req.model))
     if effort:
@@ -752,7 +748,7 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
     # bypassPermissions and NO hook, grok would auto-approve everything
     # (minus hard denies). If the hook can't be written we fall back to
     # the old propose-only surface instead — safe, if less capable.
-    hooked = _ensure_hooks_ok(workspace, _daemon_port())
+    hooked = False if req.no_tools else _ensure_hooks_ok(workspace, _daemon_port())
     if hooked:
         argv.extend(["--permission-mode", "bypassPermissions"])
         # Belt-and-suspenders: bypassPermissions makes the hook the gate,
@@ -765,9 +761,10 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
         for rule in ce_toolscope.all_rules(workspace):
             argv.extend(["--allow", rule])
     else:
-        log.warning(
-            "grok permission hook unavailable — falling back to "
-            "propose-only tools for %s", workspace)
+        if not req.no_tools:
+            log.warning(
+                "grok permission hook unavailable — falling back to "
+                "propose-only tools for %s", workspace)
         # Two layers, two naming schemes:
         #  · --disallowed-tools uses *internal* tool IDs and removes
         #    the tools entirely (docs: run_terminal_cmd, not Bash).

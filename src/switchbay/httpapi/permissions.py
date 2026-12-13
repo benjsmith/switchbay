@@ -152,14 +152,18 @@ async def handle_permission_request(request: web.Request) -> web.Response:
     # "pending" card that does nothing when clicked). Idempotent with the
     # click-path broadcast.
     await _daemon_ns._broadcast(request.app, protocol.permission_resolved(rec.req_id, decision))
-    return web.json_response({
+    out = {
         "decision": decision,
         "remember": rec.remember,
         "pattern": rec.pattern,
-    })
+    }
+    why = permissions.deny_reason_for_agent(rec, decision)
+    if why:
+        out["reason"] = why
+    return web.json_response(out)
 
 async def handle_permission_decide(request: web.Request) -> web.Response:
-    """Frontend posts `{req_id, decision, remember}` — resolves the
+    """Frontend posts `{req_id, decision, remember, reason?}` — resolves the
     awaiting hook so the agent can proceed."""
     try:
         body = await request.json()
@@ -170,11 +174,12 @@ async def handle_permission_decide(request: web.Request) -> web.Response:
     remember = bool(body.get("remember"))
     session = bool(body.get("session"))
     pattern = str(body.get("pattern") or "").strip() or None
+    reason = str(body.get("reason") or "") if decision == "deny" else ""
     if not req_id or decision not in ("approve", "deny"):
         return web.json_response({"error": "req_id + decision required"}, status=400)
     rec = permissions.resolve(
         req_id, decision=decision, remember=remember,
-        pattern=pattern, session=session,
+        pattern=pattern, session=session, reason=reason,
     )
     if rec is None:
         return web.json_response({"ok": False, "note": "request already settled"})

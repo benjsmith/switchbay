@@ -254,5 +254,11 @@ class ChatRequest:
     When none or review, native Edit/Write/Bash are denied and Codex
     uses a read-only sandbox."""
 
+    no_tools: bool = False
+    """A one-shot judgement call that must not act (the progress
+    reviewer). CLI adapters spawn without switchbay's MCP tools and with
+    their own shell, edit and write tools removed. HTTP providers already
+    send no tools when `tools` is None."""
+
     def blocks_native_writes(self) -> bool:
         return (self.package_writes or "") in ("none", "review")

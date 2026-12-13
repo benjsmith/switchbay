@@ -139,3 +139,53 @@ async def test_spawn_uses_subscription_and_surfaces_tool_calls(tmp_path, monkeyp
     done = [e for e in events if isinstance(e, base.DoneChunk)]
     assert done[0].session_id == "sess-9"
     assert done[0].stop_reason == "EndTurn"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("no_tools", [True, False])
+async def test_no_tools_spawn_has_no_mcp_hook_or_write_tools(tmp_path, monkeypatch, no_tools):
+    monkeypatch.setattr(grok_build, "grok_binary", lambda: "/usr/bin/grok")
+    monkeypatch.setattr(grok_build, "_verify_workspace", lambda raw: tmp_path)
+    calls = {"mcp": 0, "hooks": 0}
+
+    async def _mcp(workspace, *, allowed_tools=None):
+        calls["mcp"] += 1
+        return "switchbay"
+
+    def _hooks(workspace, port):
+        calls["hooks"] += 1
+        return True
+
+    monkeypatch.setattr(grok_build, "_ensure_mcp", _mcp)
+    monkeypatch.setattr(grok_build, "_ensure_hooks_ok", _hooks)
+    monkeypatch.setattr(grok_build.ce_toolscope, "all_rules", lambda workspace: [])
+    seen: dict = {}
+
+    async def fake_exec(*argv, **kwargs):
+        seen["argv"] = list(argv)
+        return _Proc([
+            json.dumps({"type": "text", "data": "{}"}).encode() + b"\n",
+            json.dumps({"type": "end", "stopReason": "EndTurn"}).encode() + b"\n",
+        ])
+
+    monkeypatch.setattr(grok_build.asyncio, "create_subprocess_exec", fake_exec)
+    req = base.ChatRequest(
+        messages=[{"role": "user", "content": "judge this run"}],
+        workspace=str(tmp_path), system="reply with JSON", no_tools=no_tools,
+    )
+    [e async for e in grok_build.chat_stream(req)]
+    argv = seen["argv"]
+    if no_tools:
+        assert calls == {"mcp": 0, "hooks": 0}
+        assert "--trust" not in argv
+        assert not any(a.startswith("MCPTool(") for a in argv)
+        assert "bypassPermissions" not in argv
+        assert argv[argv.index("--disallowed-tools") + 1] == grok_build.HOOKLESS_DISALLOWED_TOOLS
+        for rule in ("Bash(*)", "Edit(*)", "Write(*)"):
+            assert rule in argv
+    else:
+        assert calls == {"mcp": 1, "hooks": 1}
+        assert "--trust" in argv
+        assert "MCPTool(switchbay__*)" in argv
+        assert "bypassPermissions" in argv
+    assert argv[argv.index("--rules") + 1] == "reply with JSON"

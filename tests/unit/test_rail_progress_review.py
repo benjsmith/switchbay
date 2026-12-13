@@ -331,3 +331,22 @@ def test_interface_skill_lists_every_slash_command(tmp_path: Path) -> None:
     for v in {v.name for v in verbs.REGISTRY.values()}:
         assert f"- /{v}" in sk.body
     assert "save_report_to_library" in sk.body and "Reviews (kind report)" in sk.body
+
+
+@pytest.mark.asyncio
+async def test_review_call_asks_the_provider_for_no_tools(tmp_path):
+    from switchbay import llmgateway
+
+    seen = []
+
+    class _Provider:
+        async def chat_stream(self, req):
+            seen.append(req)
+            yield llmgateway.TextChunk(text='{"decision": "continue", "reason": "ok", "next": ""}')
+
+    log = progress_review.RunLog(goal="summarise the wiki", contract=None)
+    log.add("read_wiki_page", {"path": "a.md"}, "text")
+    d = await progress_review.review(_Provider(), None, log, tmp_path)
+    assert d["decision"] == "continue"
+    assert seen[0].no_tools is True
+    assert seen[0].tools is None

@@ -413,7 +413,7 @@ elif decision == "skip":
         emit("deny", "switchbay: web egress denied")
     emit("passthrough", "switchbay: mediation muted")
 else:
-    emit("deny")
+    emit("deny", str(body.get("reason") or ""))
 '''
 
 
