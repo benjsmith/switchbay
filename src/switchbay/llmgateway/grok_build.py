@@ -145,6 +145,27 @@ HOOKLESS_DISALLOWED_TOOLS = (
 )  # one argv value (internal tool ids)
 
 
+def user_skill_deny_rules(roots: list[Path]) -> tuple[str, ...]:
+    """Read/Grep/Glob deny rules for the user's global skill installs.
+
+    A hired package node gets its skills from Switchbay (load_skill) and
+    works only in its workspace. Grok Build still advertises every skill
+    under ~/.agents/skills and the sibling CLI dirs, so a curator prompt
+    that mentions the curiosity-engine skill sends the model there with
+    its built-in grep. Deny rules block those calls inside the CLI, so
+    no read happens and no permission request reaches the rail. Grok
+    1.0.78 has no switch that hides user skills from a project or an
+    environment variable ([skills] disabled is user-scope only).
+    """
+    rules: list[str] = []
+    for root in roots:
+        tree = str(root)
+        for prefix in ("Read", "Grep", "Glob"):
+            rules.append(f"{prefix}({tree})")
+            rules.append(f"{prefix}({tree}/**)")
+    return tuple(rules)
+
+
 def deny_argv(rules: tuple[str, ...] | list[str] = HARD_DENY_RULES) -> list[str]:
     """`--deny` flag pairs, skipping prefixes this grok CLI rejects."""
     out: list[str] = []
@@ -783,6 +804,9 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
     # means grok never attempts the call that trips a macOS TCC
     # dialog ("… would like to access data from other apps").
     argv.extend(deny_argv())
+    if req.package_writes is not None:
+        from .. import skillkit
+        argv.extend(deny_argv(user_skill_deny_rules(skillkit.global_skill_roots())))
     if req.blocks_native_writes():
         argv.extend(deny_argv(("Bash(*)", "Edit(*)", "Write(*)")))
     if req.system:

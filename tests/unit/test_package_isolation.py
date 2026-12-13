@@ -23,6 +23,18 @@ def test_explore_and_review_block_native_writes():
     assert review.writes == WRITES_REVIEW
 
 
+def test_curator_keeps_core_tools_when_node_list_omits_them():
+    """The CURATE prompt points at load_skill and the wiki. A node list
+    without them sent Grok Build grepping the user's installed skill."""
+    from switchbay.kernel.packages import CURATOR_CORE_TOOLS, CURATOR_ID
+    names = package_tool_names(CURATOR_ID, ["ce_query", "ce_graph_retrieve", "run_command"])
+    assert names[:2] == ["ce_query", "ce_graph_retrieve"]
+    assert "run_command" not in names
+    for tool in CURATOR_CORE_TOOLS:
+        assert names.count(tool) == 1
+    assert package_tool_names(CURATOR_ID, ["load_skill"]).count("load_skill") == 1
+
+
 def test_package_tool_names_intersect():
     names = package_tool_names(CODE_EXPLORE_ID, ["search_wiki", "run_command", "nope"])
     assert "search_wiki" in names

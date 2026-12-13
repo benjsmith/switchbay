@@ -87,6 +87,11 @@ def _global_skill_roots() -> list[Path]:
     ]
 
 
+def global_skill_roots() -> list[Path]:
+    """Public view of the user-global skill directories."""
+    return _global_skill_roots()
+
+
 def _workspace_skills_root(workspace: Path) -> Path:
     return workspace / ".workbench" / "skills"
 

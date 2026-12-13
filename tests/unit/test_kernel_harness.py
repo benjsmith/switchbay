@@ -188,7 +188,9 @@ def test_spawn_env_injects_anthropic_key(tmp_path: Path, monkeypatch):
     )
     env = spawn_env(req)
     assert env["ANTHROPIC_API_KEY"] == "sk-ant-test"
-    assert env["SWITCHBAY_PACKAGE_TOOLS"] == "ce_query"
+    # The curator's core tools ride along with the node's own list.
+    from switchbay.kernel.packages import CURATOR_CORE_TOOLS
+    assert env["SWITCHBAY_PACKAGE_TOOLS"] == ",".join(["ce_query", *CURATOR_CORE_TOOLS])
 
 
 def test_pi_binary_env(monkeypatch, tmp_path: Path):
@@ -730,3 +732,55 @@ async def test_pi_run_ends_on_agent_end_with_stdin_open(tmp_path: Path, monkeypa
     commands = [json.loads(line) for line in seen.read_text().splitlines()]
     assert [c["type"] for c in commands] == ["set_auto_retry", "prompt"]
     assert commands[0]["enabled"] is False
+
+
+def _looping_pi(tmp_path: Path, events: list[dict]) -> Path:
+    """A fake Pi that emits events and never sends agent_end."""
+    script = tmp_path / "looping_pi.py"
+    script.write_text(
+        "import json, sys, time\n"
+        "sys.stdin.readline(); sys.stdin.readline()\n"
+        f"for ev in {events!r}:\n"
+        "    sys.stdout.write(json.dumps(ev) + '\\n')\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(3600)\n",
+        encoding="utf-8",
+    )
+    return script
+
+
+@pytest.mark.parametrize("extra,events,reason", [
+    ({"max_tool_calls": 3},
+     [{"type": "tool_execution_start", "toolName": "ce_query"}] * 10,
+     "tool-call budget of 3"),
+    ({"max_turns": 2},
+     [{"type": "turn_start"}] * 10,
+     "turn budget of 2"),
+])
+async def test_pi_run_stops_at_budget(tmp_path: Path, monkeypatch, extra, events, reason):
+    """A looping Pi run is killed at its budget instead of running on
+    until the node timeout (one such run spent past an API cap)."""
+    import time
+    script = _looping_pi(tmp_path, events)
+    monkeypatch.setattr("switchbay.kernel.harness_pi.pi_binary", lambda: sys.executable)
+    monkeypatch.setattr(
+        "switchbay.kernel.harness_pi.pi_argv",
+        lambda req, *, binary, ext: [sys.executable, str(script)],
+    )
+    from switchbay.kernel.harness_pi import PiHarness
+    started = time.monotonic()
+    result = await PiHarness().run(NodeRequest(
+        package_id=CURATOR_ID, system="", user="x", tools=[],
+        provider_id="xai", model="grok-4.7", workspace=tmp_path,
+        extra={"timeout_sec": 60, **extra},
+    ))
+    assert result.error is not None and reason in result.error
+    assert time.monotonic() - started < 30
+
+
+def test_run_budget_ignores_bad_overrides():
+    from switchbay.kernel.harness_pi import RunBudget
+    base = RunBudget()
+    assert RunBudget.from_extra({"max_turns": "9", "max_tool_calls": 0}) == base
+    assert RunBudget.from_extra({"max_turns": True}) == base
+    assert RunBudget.from_extra({"max_tool_calls": 5}).max_tool_calls == 5

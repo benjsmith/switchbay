@@ -189,3 +189,44 @@ async def test_no_tools_spawn_has_no_mcp_hook_or_write_tools(tmp_path, monkeypat
         assert "MCPTool(switchbay__*)" in argv
         assert "bypassPermissions" in argv
     assert argv[argv.index("--rules") + 1] == "reply with JSON"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("package_writes", [None, "product"])
+async def test_package_nodes_cannot_read_user_skills(tmp_path, monkeypatch, package_writes):
+    """A hired package node gets skills from load_skill. Grok's own
+    grep/read of ~/.agents/skills is denied in the CLI for those nodes;
+    ordinary chats keep reading installed skills."""
+    from switchbay import skillkit
+    root = tmp_path / "home" / ".agents" / "skills"
+    monkeypatch.setattr(skillkit, "global_skill_roots", lambda: [root])
+    monkeypatch.setattr(grok_build, "grok_binary", lambda: "/usr/bin/grok")
+    monkeypatch.setattr(grok_build, "_verify_workspace", lambda raw: tmp_path)
+
+    async def _mcp(workspace, *, allowed_tools=None):
+        return "switchbay"
+
+    monkeypatch.setattr(grok_build, "_ensure_mcp", _mcp)
+    monkeypatch.setattr(grok_build, "_ensure_hooks_ok", lambda workspace, port: True)
+    monkeypatch.setattr(grok_build.ce_toolscope, "all_rules", lambda workspace: [])
+    seen: dict = {}
+
+    async def fake_exec(*argv, **kwargs):
+        seen["argv"] = list(argv)
+        return _Proc([
+            json.dumps({"type": "end", "stopReason": "EndTurn"}).encode() + b"\n",
+        ])
+
+    monkeypatch.setattr(grok_build.asyncio, "create_subprocess_exec", fake_exec)
+    req = base.ChatRequest(
+        messages=[{"role": "user", "content": "curate"}],
+        workspace=str(tmp_path), package_writes=package_writes,
+    )
+    [e async for e in grok_build.chat_stream(req)]
+    argv = seen["argv"]
+    denied = [argv[i + 1] for i, a in enumerate(argv) if a == "--deny"]
+    wanted = {f"{p}({root}{tail})" for p in ("Read", "Grep", "Glob") for tail in ("", "/**")}
+    if package_writes is None:
+        assert not wanted & set(denied)
+    else:
+        assert wanted <= set(denied)

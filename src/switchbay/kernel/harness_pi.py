@@ -285,6 +285,39 @@ async def _reap_pi(proc: asyncio.subprocess.Process, *, kill: bool) -> str:
 
 
 @dataclass(frozen=True)
+class RunBudget:
+    """Upper bounds on one Pi run. Pi has no turn or tool-call limit of
+    its own, and a looping model on a paid API keeps spending until the
+    node times out. Measured on the curator tasks: a full CURATE wave
+    used 16-60 tool calls; a runaway answer used 262."""
+    max_turns: int = 60
+    max_tool_calls: int = 120
+
+    @classmethod
+    def from_extra(cls, extra: dict[str, Any]) -> "RunBudget":
+        """Node overrides from req.extra; anything that is not a
+        positive int keeps the default."""
+        def pick(key: str, default: int) -> int:
+            value = extra.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return value
+            return default
+        base = cls()
+        return cls(
+            max_turns=pick("max_turns", base.max_turns),
+            max_tool_calls=pick("max_tool_calls", base.max_tool_calls),
+        )
+
+    def exceeded(self, turns: int, tool_calls: int) -> str | None:
+        """Why the run must stop, or None while it is within budget."""
+        if turns > self.max_turns:
+            return f"pi run stopped: turn budget of {self.max_turns} reached"
+        if tool_calls > self.max_tool_calls:
+            return f"pi run stopped: tool-call budget of {self.max_tool_calls} reached"
+        return None
+
+
+@dataclass(frozen=True)
 class Usage:
     input_tokens: int
     output_tokens: int
@@ -372,6 +405,8 @@ class PiHarness:
         out_tok = 0
         cost = 0.0
         settled = False
+        turns = 0
+        budget = RunBudget.from_extra(req.extra or {})
         result: NodeResult | None = None
         try:
             assert proc.stdout is not None
@@ -427,6 +462,18 @@ class PiHarness:
                         name = str(inner.get("toolName") or "")
                     if name:
                         tools.append(name)
+                    over = budget.exceeded(turns, len(tools))
+                    if over:
+                        # Not settled: the finally block kills the group,
+                        # so the looping turn stops spending now.
+                        err = over
+                        break
+                elif kind == "turn_start":
+                    turns += 1
+                    over = budget.exceeded(turns, len(tools))
+                    if over:
+                        err = over
+                        break
                 elif kind == "response" and ev.get("success") is False:
                     err = str(ev.get("error") or ev.get("message") or "pi rpc failed")[:400]
                 elif kind == "extension_error":

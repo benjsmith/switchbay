@@ -21,6 +21,17 @@ Works with curiosity-engine v1.11.0
   node finished its work and then idled until the node timeout (600 s by
   default) and reported a time-out. The harness now ends the node on
   `agent_end` and turns off Pi's own auto-retry so that event is final.
+- **Pi runs stop at a turn and tool-call budget** — Pi has no limit of
+  its own, so a model stuck in a loop on a paid API kept calling tools
+  until the node timeout. A Pi run now stops after 60 turns or 120 tool
+  calls; a node can set `max_turns` and `max_tool_calls` to change them.
+- **Grok Build curator nodes stay inside the workspace** — a curator node
+  whose tool list left out `load_skill` and the wiki read tools still got
+  the CURATE prompt, which sends the model to the curiosity-engine skill
+  and the wiki. Grok Build then searched the user's installed skill under
+  `~/.agents/skills` with its own grep, outside the workspace, and each
+  search raised a permission request. Curator nodes now always keep
+  `load_skill`, `search_wiki`, `read_wiki_page` and `list_wiki_pages`.
 - **Pi nodes report tokens and cost** — Pi has no per-run totals, so the
   harness now adds up the usage on each assistant message, counting
   cached prompt tokens as input.
