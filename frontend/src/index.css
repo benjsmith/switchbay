@@ -9711,6 +9711,21 @@ body.sy-embed-hosting {
   .sy-rail-composer-meta { gap: 6px; margin-top: 6px; }
 }
 
+/* Permission card: optional reason sent to the agent with a deny. */
+.sy-rail-permission-reason {
+  width: 100%;
+  margin: 6px 0 2px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  outline: none;
+}
+.sy-rail-permission-reason:focus { border-color: var(--accent); }
+
 /* ── Empty states (layout/EmptyState.tsx) ─────────────────────────── */
 .sy-empty {
   display: flex;

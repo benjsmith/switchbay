@@ -120,3 +120,66 @@ def test_hook_falls_back_to_a_generic_reason(tmp_path):
     finally:
         srv.shutdown()
     assert json.loads(out.stdout) == {"decision": "deny", "reason": "denied by switchbay rail"}
+
+
+
+def test_registry_path_returns_the_daemon_reason(tmp_path, monkeypatch):
+    srv = _serve({"decision": "deny", "reason": "denied by the user: not this site"})
+    monkeypatch.setenv("CSWY_DAEMON_PORT", str(srv.server_address[1]))
+    try:
+        got = permissions.request_protected_sync_with_reason(
+            tmp_path, "web_fetch", {"url": "https://example.org"}, timeout=10,
+        )
+    finally:
+        srv.shutdown()
+    assert got == ("deny", "denied by the user: not this site")
+    assert permissions.request_protected_sync is not None
+
+
+def test_registry_path_approve_has_no_reason(tmp_path, monkeypatch):
+    srv = _serve({"decision": "approve"})
+    monkeypatch.setenv("CSWY_DAEMON_PORT", str(srv.server_address[1]))
+    try:
+        got = permissions.request_protected_sync_with_reason(tmp_path, "web_fetch", {}, timeout=10)
+        plain = permissions.request_protected_sync(tmp_path, "web_fetch", {}, timeout=10)
+    finally:
+        srv.shutdown()
+    assert got == ("approve", "")
+    assert plain == "approve"
+
+
+def test_registry_path_unreachable_daemon_says_so(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSWY_DAEMON_PORT", "9")
+    decision, why = permissions.request_protected_sync_with_reason(tmp_path, "web_fetch", {}, timeout=2)
+    assert decision == "deny"
+    assert "unreachable" in why
+
+
+def test_claude_code_no_tools_disallows_native_tools():
+    from switchbay.llmgateway import base, claude_code
+    off = claude_code.disallowed_tools_for(base.ChatRequest(messages=[], no_tools=True)).split(",")
+    on = claude_code.disallowed_tools_for(base.ChatRequest(messages=[])).split(",")
+    for n in ("Edit", "Write", "Bash", "WebFetch", "WebSearch"):
+        assert n in off
+    assert "Bash" not in on
+
+
+@pytest.mark.asyncio
+async def test_claude_code_no_tools_spawn_has_no_mcp_config(tmp_path, monkeypatch):
+    from switchbay.llmgateway import base, claude_code
+    seen = {}
+    monkeypatch.setattr(claude_code, "has_key", lambda: True)
+    monkeypatch.setattr(claude_code, "_verify_workspace", lambda raw: tmp_path)
+
+    async def fake_exec(*argv, **kw):
+        seen["argv"] = list(argv)
+        raise RuntimeError("stop after spawn")
+
+    monkeypatch.setattr(claude_code.asyncio, "create_subprocess_exec", fake_exec)
+    req = base.ChatRequest(messages=[{"role": "user", "content": "x"}],
+                           workspace=str(tmp_path), no_tools=True)
+    with pytest.raises(Exception):
+        [e async for e in claude_code.chat_stream(req)]
+    argv = seen["argv"]
+    assert "--mcp-config" not in argv
+    assert "--strict-mcp-config" in argv

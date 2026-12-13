@@ -211,6 +211,19 @@ def request_protected_sync(
     timeout: float | None = None,
 ) -> str:
     """Long-poll the daemon permission card. Fail closed. Never skip."""
+    return request_protected_sync_with_reason(
+        workspace, tool, tool_input, timeout=timeout,
+    )[0]
+
+
+def request_protected_sync_with_reason(
+    workspace: Path,
+    tool: str,
+    tool_input: dict[str, Any] | None = None,
+    *,
+    timeout: float | None = None,
+) -> tuple[str, str]:
+    """As request_protected_sync, plus the reason for a deny."""
     import urllib.error
     import urllib.request
 
@@ -233,13 +246,13 @@ def request_protected_sync(
         with urllib.request.urlopen(req, timeout=wait) as resp:
             payload = json.loads(resp.read().decode("utf-8") or "{}")
     except (urllib.error.URLError, OSError, json.JSONDecodeError, TimeoutError, ValueError):
-        return "deny"
+        return "deny", "approval unavailable (Switch Bay daemon unreachable)"
     if not isinstance(payload, dict):
-        return "deny"
+        return "deny", "approval unavailable (unreadable reply)"
     decision = str(payload.get("decision") or "deny")
-    if decision == "skip":
-        return "deny"
-    return "approve" if decision == "approve" else "deny"
+    if decision == "approve":
+        return "approve", ""
+    return "deny", str(payload.get("reason") or "denied in the Switch Bay rail")
 
 
 # Generous: a single-user local app shouldn't auto-deny while the user

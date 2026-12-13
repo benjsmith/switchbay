@@ -17,15 +17,17 @@ Works with curiosity-engine v1.11.0
   now gets the reason instead of a bare refusal: the workspace policy
   that blocked it, the reason typed with the denial, or a note that the
   request went unanswered. A denial with no typed reason says it was
-  denied in the Switch Bay rail. The approval endpoint accepts an
-  optional `reason` with a deny.
+  denied in the Switch Bay rail. The approval card in the rail has an
+  optional reason field (press Enter or Deny to send it), and the
+  approval endpoint accepts `reason` with a deny. Switch Bay's own
+  tools (web access, exclusion rules) also pass the reason back.
 
 ### Fixed
 
 - **The progress reviewer no longer runs as a full agent on Grok Build** —
-  its check is a single judgement, so the Grok Build spawn for it now
-  has no Switch Bay tools, no permission hook and no shell, edit or
-  write tools. It answers in a few seconds and cannot change the
+  its check is a single judgement, so the Grok Build and Claude Code
+  spawns for it now have no Switch Bay tools, no permission hook and no
+  shell, edit or write tools. It answers in a few seconds and cannot change the
   workspace.
 
 ## 2026-12-13 — v0.24.1

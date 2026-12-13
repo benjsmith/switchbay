@@ -91,11 +91,17 @@ DISALLOWED_TOOL_NAMES = (
 DISALLOWED_TOOLS = ",".join(DISALLOWED_TOOL_NAMES)
 
 _NATIVE_WRITE_TOOLS = ("Edit", "Write", "Bash")
+# Also removed for a no-tools judgement call (ChatRequest.no_tools).
+_NO_TOOLS_EXTRA = ("NotebookEdit", "WebFetch", "WebSearch", "Task")
 
 
 def disallowed_tools_for(req: base.ChatRequest) -> str:
     """Static denylist plus package write-authority (explore/review)."""
     names = list(DISALLOWED_TOOL_NAMES)
+    if req.no_tools:
+        for n in (*_NATIVE_WRITE_TOOLS, *_NO_TOOLS_EXTRA):
+            if n not in names:
+                names.append(n)
     if req.blocks_native_writes():
         for n in _NATIVE_WRITE_TOOLS:
             if n not in names:
@@ -252,7 +258,7 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
     settings_file = await asyncio.to_thread(
         claude_code_settings.write, workspace,
     )
-    mcp_config_file = await asyncio.to_thread(
+    mcp_config_file = None if req.no_tools else await asyncio.to_thread(
         claude_code_settings.write_mcp_config, workspace,
         allowed_tools=req.allowed_tools,
     )
@@ -263,10 +269,15 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
         "--output-format", "stream-json",
         "--verbose",
         "--settings", str(settings_file),
-        "--mcp-config", str(mcp_config_file),
         "--add-dir", str(workspace),
         "--disallowed-tools", disallowed_tools_for(req),
     ]
+    if mcp_config_file is not None:
+        argv.extend(["--mcp-config", str(mcp_config_file)])
+    else:
+        # No Switch Bay tools, and no MCP servers from the user's own
+        # Claude config either.
+        argv.append("--strict-mcp-config")
     if req.system:
         # Claude Code already has its own coding-assistant prompt;
         # we *append* ours so switchbay's rules (don't dump markdown,
