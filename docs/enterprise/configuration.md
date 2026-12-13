@@ -72,6 +72,10 @@ Missing provider ids are on in the open profile. In enterprise they are on only 
 | `browser_use` | on | off |
 | `web_egress` | on | off |
 
+`pi_harness` on permits the Pi harness; it does not turn it on. Each user switches Pi on in Settings → Optional harness · Pi, and hired nodes use the rail until then.
+
+`pi_harness` on permits the Pi harness; it does not turn it on. Each user switches Pi on in Settings → Optional harness · Pi, and hired nodes use the rail until then.
+
 `network.bind_host` defaults to `127.0.0.1`. `network.bind_port` unset means `8765`. `network.egress_allowlist` defaults to empty and is consulted only in the enterprise profile.
 
 `mcp.allowlist` and `skills.allowlist` default to `*`.

@@ -3,6 +3,37 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-13 — v0.26.0
+
+**Migration:** none. A user who already switched Pi on keeps it on.
+Anyone who never touched the toggle moves from Pi to the rail for
+hired nodes.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Changed
+
+- **Hired nodes use the rail by default; Pi is opt-in** — the optional
+  Pi harness used to switch on by itself whenever a `pi` binary was
+  found. It now stays off until you switch it on in Settings → Optional
+  harness · Pi. Pi sends Grok models through the xAI HTTP API, so the
+  old default could bill an API key when Grok Build on a subscription
+  was the intent. The admin flag `pi_harness` still permits the toggle
+  in the open profile and denies it in enterprise. Grok Build, Claude
+  Code and the other CLI providers keep their own harness, as before.
+- **Pi tool calls reuse one Python process** — the Pi pack used to start
+  `python -m switchbay.ce_cli` for every tool call. It now starts one
+  `python -m switchbay.pi_tool_server` per Pi session and sends calls
+  to it over stdin. Results carry only the tool's output instead of an
+  echo of the request. Stopping a Pi turn now ends the tool process and
+  anything it started; a call cut short says whether it had started.
+  A tool server that keeps crashing is given up after three tries.
+- **Pi can use the local llama.cpp server** — with `llamacpp` as the
+  provider, Pi talks to Switch Bay's managed `llama-server` with the
+  installed model's context size.
+
 ## 2026-12-13 — v0.25.2
 
 **Migration:** none.

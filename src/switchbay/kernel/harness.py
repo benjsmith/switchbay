@@ -47,7 +47,7 @@ class NodeHarness(Protocol):
 CLI_HARNESSES = frozenset({"grok-build", "claude-code", "openai-codex", "muse-code"})
 # HTTP model providers Pi can drive (xAI API, not Grok Build).
 PI_MODEL_PROVIDERS = frozenset({
-    "xai", "anthropic", "openai", "google", "gemini", "mlx",
+    "xai", "anthropic", "openai", "google", "gemini", "mlx", "llamacpp",
 })
 
 

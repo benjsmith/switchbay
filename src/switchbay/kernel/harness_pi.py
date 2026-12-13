@@ -40,6 +40,7 @@ _PI_PROVIDER = {
     "google": "google",
     "gemini": "google",
     "mlx": "mlx",
+    "llamacpp": "llamacpp",
 }
 
 
@@ -156,7 +157,32 @@ def spawn_env(req: NodeRequest) -> dict[str, str]:
         if url and model:
             env["SWITCHBAY_MLX_URL"] = url
             env["SWITCHBAY_MLX_MODEL"] = model
+    if req.provider_id == "llamacpp":
+        url, model, ctx = llamacpp_endpoint(req)
+        env["SWITCHBAY_LLAMACPP_URL"] = url
+        env["SWITCHBAY_LLAMACPP_MODEL"] = model
+        if ctx:
+            env["SWITCHBAY_LLAMACPP_CTX"] = str(ctx)
     return env
+
+
+def llamacpp_endpoint(req: NodeRequest) -> tuple[str, str, int]:
+    """OpenAI-compat URL, model id and context size for the managed llama-server.
+
+    llama-server answers to its `--alias`, so the alias is the model id
+    unless the node names another model.
+    """
+    from .. import localllm
+    cfg = localllm.load_config() or {}
+    url = localllm.server_url_for(cfg).rstrip("/") + "/v1"
+    asked = str(req.model or "").strip()
+    alias = str(cfg.get("alias") or "").strip()
+    model = asked if asked and asked != "local" else (alias or "local")
+    try:
+        ctx = int(cfg.get("ctx") or 0)
+    except (TypeError, ValueError):
+        ctx = 0
+    return url, model, ctx
 
 
 def mlx_endpoint(req: NodeRequest) -> tuple[str, str]:
@@ -209,6 +235,8 @@ def pi_argv(req: NodeRequest, *, binary: str, ext: Path) -> list[str]:
         _url, mlx_model = mlx_endpoint(req)
         if mlx_model:
             model = mlx_model
+    if req.provider_id == "llamacpp":
+        _url, model, _ctx = llamacpp_endpoint(req)
     if model:
         argv.extend(["--model", model])
     return argv

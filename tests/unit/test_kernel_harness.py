@@ -123,7 +123,9 @@ def test_curator_pi_pack_is_on_disk():
     assert path is not None
     text = path.read_text(encoding="utf-8")
     assert "ce_wave_prime" in text
-    assert "switchbay.ce_cli" in text
+    assert "ToolServer" in text
+    client = (path.parent / "tool_server.ts").read_text(encoding="utf-8")
+    assert "switchbay.pi_tool_server" in client
     assert "no bash" in text.lower() or "no-builtin" in text or "ce_cli" in text
     assert PACK_ROOT.name == "pi_packages"
 
@@ -243,6 +245,62 @@ def test_pick_harness_mlx_is_pi():
 
 def test_pick_harness_known_package_does_not_force_pi():
     assert pick_harness(CURATOR_ID, "github_copilot", pi_available=True) == "rail"
+
+
+def _fake_pi(tmp_path: Path, monkeypatch) -> Path:
+    fake = tmp_path / "pi"
+    fake.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("SWITCHBAY_PI", str(fake))
+    return fake
+
+
+def test_pi_harness_default_off_picks_rail(tmp_path: Path, monkeypatch):
+    from switchbay import admin_policy, llm_config
+    from switchbay.kernel.harness import pi_available, pi_harness_permitted
+    from switchbay.kernel.harness_pi import pi_binary
+    _fake_pi(tmp_path, monkeypatch)
+    admin_policy.reset_cache()
+    assert admin_policy.feature_enabled("pi_harness")
+    assert pi_binary() is not None
+    assert "pi_harness" not in llm_config.load()
+    assert llm_config.get_pi_harness() is False
+    assert pi_harness_permitted() is False
+    assert pi_available() is False
+    for provider in ("xai", "anthropic", "openai", "mlx"):
+        assert pick_harness(CURATOR_ID, provider) == "rail"
+    assert pick_harness(CURATOR_ID, "grok-build") == "grok-build"
+
+
+def test_pi_harness_opt_in_with_binary_picks_pi(tmp_path: Path, monkeypatch):
+    from switchbay import admin_policy, llm_config
+    from switchbay.kernel.harness import pi_available
+    _fake_pi(tmp_path, monkeypatch)
+    admin_policy.reset_cache()
+    llm_config.set_pi_harness(True)
+    assert pi_available() is True
+    assert pick_harness(CURATOR_ID, "xai") == "pi"
+    assert pick_harness(CURATOR_ID, "mlx") == "pi"
+    assert pick_harness(CURATOR_ID, "grok-build") == "grok-build"
+    assert pick_harness(CURATOR_ID, "github_copilot") == "rail"
+
+
+def test_pi_harness_opt_in_without_binary_picks_rail(tmp_path: Path, monkeypatch):
+    from switchbay import admin_policy, llm_config
+    monkeypatch.setattr("switchbay.kernel.harness_pi.pi_binary", lambda: None)
+    admin_policy.reset_cache()
+    llm_config.set_pi_harness(True)
+    assert pick_harness(CURATOR_ID, "xai") == "rail"
+
+
+def test_pi_harness_enterprise_denies_opt_in(tmp_path: Path, monkeypatch):
+    from switchbay import admin_policy, llm_config
+    _fake_pi(tmp_path, monkeypatch)
+    monkeypatch.setenv("SWITCHBAY_PROFILE", "enterprise")
+    admin_policy.reset_cache()
+    llm_config.set_pi_harness(True)
+    assert pick_harness(CURATOR_ID, "xai") == "rail"
+    admin_policy.reset_cache()
 
 
 def test_pi_user_opt_out_blocks_availability(tmp_path: Path, monkeypatch):
@@ -526,3 +584,22 @@ def test_research_package_on_same_pack():
     assert pkg is not None
     assert pkg.pi_extension == "curator/index.ts"
     assert "research_search" in pkg.tools
+
+
+def test_pi_llamacpp_env_points_at_managed_server(tmp_path: Path, monkeypatch):
+    from switchbay import localllm
+    from switchbay.kernel.harness_pi import pi_argv, spawn_env
+    monkeypatch.setattr(localllm, "load_config", lambda: {"alias": "qwen-local", "port": 8899, "ctx": 16384})
+    req = NodeRequest(
+        package_id=CURATOR_ID, system="", user="x", tools=[],
+        provider_id="llamacpp", model="local", workspace=tmp_path,
+    )
+    env = spawn_env(req)
+    assert env["SWITCHBAY_LLAMACPP_URL"] == "http://127.0.0.1:8899/v1"
+    assert env["SWITCHBAY_LLAMACPP_MODEL"] == "qwen-local"
+    assert env["SWITCHBAY_LLAMACPP_CTX"] == "16384"
+    argv = pi_argv(req, binary="pi", ext=tmp_path / "index.ts")
+    assert argv[argv.index("--provider") + 1] == "llamacpp"
+    assert argv[argv.index("--model") + 1] == "qwen-local"
+    assert pick_harness(CURATOR_ID, "llamacpp", pi_available=True) == "pi"
+    assert pick_harness(CURATOR_ID, "llamacpp", pi_available=False) == "rail"
