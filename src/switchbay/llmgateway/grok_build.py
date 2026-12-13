@@ -19,7 +19,7 @@ Validated against a live `grok` 0.2.93 install (2026-07-10):
   · `--rules` APPENDS to grok's own system prompt (Claude Code's
     --append-system-prompt); `--system-prompt-override` would replace
     it, which we don't want. `-p/--single` prints and exits.
-  · CLI default model is `grok-4.6` as of grok 1.0.3 (grok-build-0.1 is
+  · CLI default model is `grok-4.7` as of grok 1.0.78 (grok-build-0.1 is
     API-only, not a CLI model). We do NOT pass `--always-approve`.
 
 MCP tool bridge (done, validated live): `_ensure_mcp` registers
@@ -109,7 +109,7 @@ log = logging.getLogger("switchbay.llm.grok_build")
 ID = "grok-build"
 LABEL = "Grok Build"
 BINARY = "grok"
-DEFAULT_MODEL = "grok-4.6"
+DEFAULT_MODEL = "grok-4.7"
 
 # CLI `--deny` aborts the process on an unknown prefix (config-file
 # load only warns). Grok 1.0.4 recognized names — docs
@@ -143,6 +143,27 @@ HARD_DENY_RULES = (
 HOOKLESS_DISALLOWED_TOOLS = (
     "run_terminal_cmd,search_replace,web_search,web_fetch"
 )  # one argv value (internal tool ids)
+
+
+def user_skill_deny_rules(roots: list[Path]) -> tuple[str, ...]:
+    """Read/Grep/Glob deny rules for the user's global skill installs.
+
+    A hired package node gets its skills from Switchbay (load_skill) and
+    works only in its workspace. Grok Build still advertises every skill
+    under ~/.agents/skills and the sibling CLI dirs, so a curator prompt
+    that mentions the curiosity-engine skill sends the model there with
+    its built-in grep. Deny rules block those calls inside the CLI, so
+    no read happens and no permission request reaches the rail. Grok
+    1.0.78 has no switch that hides user skills from a project or an
+    environment variable ([skills] disabled is user-scope only).
+    """
+    rules: list[str] = []
+    for root in roots:
+        tree = str(root)
+        for prefix in ("Read", "Grep", "Glob"):
+            rules.append(f"{prefix}({tree})")
+            rules.append(f"{prefix}({tree}/**)")
+    return tuple(rules)
 
 
 def deny_argv(rules: tuple[str, ...] | list[str] = HARD_DENY_RULES) -> list[str]:
@@ -204,6 +225,8 @@ PROVIDER = {
     # Seed only — list_models() reads `grok models` / ~/.grok/models_cache.json
     # so the picker tracks the installed CLI. grok-build-0.1 is API-only.
     "model_suggestions": [
+        "grok-4.7",
+        "grok-4.7-build-fast",
         "grok-4.6",
         "grok-4.5",
         "grok-composer-2.5-fast",
@@ -781,6 +804,9 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
     # means grok never attempts the call that trips a macOS TCC
     # dialog ("… would like to access data from other apps").
     argv.extend(deny_argv())
+    if req.package_writes is not None:
+        from .. import skillkit
+        argv.extend(deny_argv(user_skill_deny_rules(skillkit.global_skill_roots())))
     if req.blocks_native_writes():
         argv.extend(deny_argv(("Bash(*)", "Edit(*)", "Write(*)")))
     if req.system:

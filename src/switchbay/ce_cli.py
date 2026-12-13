@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 
-def _allowlist(raw: str | None) -> set[str] | None:
+def parse_allowlist(raw: str | None) -> set[str] | None:
     text = (raw or "").strip()
     if not text:
         return None
@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     if name not in CE_TOOL_NAMES and name not in tools.REGISTRY:
         print(json.dumps({"ok": False, "error": f"unknown tool: {name}"}))
         return 2
-    allowed = _allowlist(args.allow_tools) or _allowlist(
+    allowed = parse_allowlist(args.allow_tools) or parse_allowlist(
         os.environ.get("SWITCHBAY_PACKAGE_TOOLS"),
     )
     if allowed is not None and name not in allowed:

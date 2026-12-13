@@ -1583,7 +1583,7 @@ function PiHarnessPanel({
   if (!open || !info) return null;
   const pi = info.harness?.pi;
   const adminOn = pi ? pi.admin_allowed : feat(info, "pi_harness");
-  const userOn = pi?.user_enabled ?? true;
+  const userOn = pi?.user_enabled ?? false;
   const installed = pi?.installed ?? false;
   const used = pi?.used ?? false;
 
@@ -1616,7 +1616,8 @@ function PiHarnessPanel({
         instead. The rail stays the chat and HTTP tool loop; Pi only runs
         the hired package, then hands the result back. Install{" "}
         <code>pi</code> yourself or set <code>SWITCHBAY_PI</code>. Not a
-        lockfile pin.
+        lockfile pin. Off by default: hired nodes use the rail until you
+        switch Pi on here.
       </p>
       <div className="sy-settings-perm-row">
         <span>
@@ -1626,7 +1627,7 @@ function PiHarnessPanel({
             : used
               ? `in use${pi?.binary ? ` (${pi.binary})` : ""}`
               : installed
-                ? (userOn ? "installed, waiting for a hire" : "installed, opted out")
+                ? (userOn ? "installed, waiting for a hire" : "installed, off")
                 : "not installed"}
         </span>
         <span className="sy-spacer" />

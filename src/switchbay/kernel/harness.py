@@ -35,6 +35,8 @@ class NodeResult:
     error: str | None = None
     harness: str = "rail"
     tool_trace: list[str] = field(default_factory=list)
+    # Provider-reported spend for this node, when the harness knows it.
+    cost_usd: float = 0.0
 
 
 class NodeHarness(Protocol):
@@ -47,7 +49,7 @@ class NodeHarness(Protocol):
 CLI_HARNESSES = frozenset({"grok-build", "claude-code", "openai-codex", "muse-code"})
 # HTTP model providers Pi can drive (xAI API, not Grok Build).
 PI_MODEL_PROVIDERS = frozenset({
-    "xai", "anthropic", "openai", "google", "gemini", "mlx",
+    "xai", "anthropic", "openai", "google", "gemini", "mlx", "llamacpp",
 })
 
 

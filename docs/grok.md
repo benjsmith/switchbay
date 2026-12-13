@@ -37,7 +37,7 @@ that has the Grok subscription.
 3. Click **Make default**.
 
 The rail picker then uses that provider. The suggested model is
-`grok-4.6` until `grok models` returns the list for this install.
+`grok-4.7` until `grok models` returns the list for this install.
 
 ## Pasted screenshots
 

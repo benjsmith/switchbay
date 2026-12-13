@@ -3,6 +3,74 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-13 — v0.26.0
+
+**Migration:** none. A user who already switched Pi on keeps it on.
+Anyone who never touched the toggle moves from Pi to the rail for
+hired nodes.
+
+Works with curiosity-engine v1.11.0
+(04e61893012dbf35f69b13d1c0f8d7fb4f8a75b5), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Fixed
+
+- **Pi nodes no longer sit idle until their timeout** — Pi's RPC mode
+  ends a run with `agent_end` and then waits for the next command. The
+  Pi harness waited for a later event that Pi never sends, so every Pi
+  node finished its work and then idled until the node timeout (600 s by
+  default) and reported a time-out. The harness now ends the node on
+  `agent_end` and turns off Pi's own auto-retry so that event is final.
+- **Pi runs stop at a turn and tool-call budget** — Pi has no limit of
+  its own, so a model stuck in a loop on a paid API kept calling tools
+  until the node timeout. A Pi run now stops after 60 turns or 120 tool
+  calls; a node can set `max_turns` and `max_tool_calls` to change them.
+- **Grok Build curator nodes stay inside the workspace** — a curator node
+  whose tool list left out `load_skill` and the wiki read tools still got
+  the CURATE prompt, which sends the model to the curiosity-engine skill
+  and the wiki. Grok Build then searched the user's installed skill under
+  `~/.agents/skills` with its own grep, outside the workspace, and each
+  search raised a permission request. Curator nodes now always keep
+  `load_skill`, `search_wiki`, `read_wiki_page` and `list_wiki_pages`, and
+  Grok Build package nodes start with deny rules for reads and searches
+  of the user skill directories. Ordinary chats still read installed
+  skills.
+- **Pi nodes report tokens and cost** — Pi has no per-run totals, so the
+  harness now adds up the usage on each assistant message, counting
+  cached prompt tokens as input.
+- **The rail harness refuses tools it cannot run** — `kernel.run_node` on
+  the rail with an HTTP provider (xAI, Anthropic, OpenAI, local) and a
+  tool list used to return a tool-less answer as if it had worked. HTTP
+  providers hand tool calls back to the daemon's agent loop, which this
+  harness does not have, so it now returns an error instead. Desk and
+  workflow nodes were not affected: they run through the daemon's node
+  runner. The harness now also records the tools a CLI provider calls.
+
+### Changed
+
+- **Hired nodes use the rail by default; Pi is opt-in** — the optional
+  Pi harness used to switch on by itself whenever a `pi` binary was
+  found. It now stays off until you switch it on in Settings → Optional
+  harness · Pi. Pi sends Grok models through the xAI HTTP API, so the
+  old default could bill an API key when Grok Build on a subscription
+  was the intent. The admin flag `pi_harness` still permits the toggle
+  in the open profile and denies it in enterprise. Grok Build, Claude
+  Code and the other CLI providers keep their own harness, as before.
+- **Pi tool calls reuse one Python process** — the Pi pack used to start
+  `python -m switchbay.ce_cli` for every tool call. It now starts one
+  `python -m switchbay.pi_tool_server` per Pi session and sends calls
+  to it over stdin. Results carry only the tool's output instead of an
+  echo of the request. Stopping a Pi turn now ends the tool process and
+  anything it started; a call cut short says whether it had started.
+  A tool server that keeps crashing is given up after three tries.
+- **Grok Build defaults to grok-4.7** — the picker seeds `grok-4.7`
+  and `grok-4.7-build-fast` ahead of grok-4.6 and grok-4.5, matching
+  grok CLI 1.0.78. The live `grok models` list still wins once it loads.
+  The xAI API list adds `grok-4.7`.
+- **Pi can use the local llama.cpp server** — with `llamacpp` as the
+  provider, Pi talks to Switch Bay's managed `llama-server` with the
+  installed model's context size.
+
 ## 2026-12-13 — v0.25.2
 
 **Migration:** none.

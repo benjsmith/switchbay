@@ -1,7 +1,8 @@
 /**
  * Switch Bay Pi pack. Typed CE + research tools, no bash, no MCP inside Pi.
  *
- * Each tool is `python -m switchbay.ce_cli --tool <name> --workspace <cwd>`.
+ * Tool calls go to one long-lived `python -m switchbay.pi_tool_server`
+ * per Pi session (see tool_server.ts), not a new Python process per call.
  * The kernel spawns Pi with --no-builtin-tools --no-skills.
  *
  * Parameters MUST be named TypeBox fields. An empty object with
@@ -9,7 +10,7 @@
  * schema archaeology (XML tags, quoted blobs, `args` lists) instead
  * of calling the tool.
  */
-import { spawn } from "node:child_process";
+import { ToolServer, defaultSpawner, renderResult } from "./tool_server.ts";
 import { Type } from "typebox";
 
 type Pi = {
@@ -21,6 +22,7 @@ type Pi = {
     execute: (...args: unknown[]) => Promise<unknown>;
   }) => void;
   registerProvider?: (id: string, cfg: Record<string, unknown>) => void;
+  on?: (event: string, handler: (...args: unknown[]) => unknown) => void;
 };
 
 const S = (description: string) => Type.String({ description });
@@ -351,62 +353,42 @@ function pythonBin(): string {
   return process.env.SWITCHBAY_PYTHON || process.env.PYTHON || "python3";
 }
 
-function runCli(tool: string, workspace: string, input: unknown): Promise<{ code: number; stdout: string; stderr: string }> {
-  const payload = (input && typeof input === "object") ? input : {};
-  const args = [
-    "-m",
-    "switchbay.ce_cli",
-    "--workspace",
-    workspace,
-    "--tool",
-    tool,
-    "--input",
-    JSON.stringify(payload),
-  ];
-  const env = { ...process.env };
-  if (process.env.SWITCHBAY_SRC) {
-    env.PYTHONPATH = process.env.SWITCHBAY_SRC;
-  }
-  return new Promise((resolve, reject) => {
-    const child = spawn(pythonBin(), args, { cwd: workspace, env });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (c) => {
-      stdout += String(c);
-    });
-    child.stderr.on("data", (c) => {
-      stderr += String(c);
-    });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      resolve({ code: code ?? 1, stdout, stderr });
-    });
-  });
-}
+// Local OpenAI-compatible servers Switch Bay manages. The kernel sets the
+// URL and model only for the provider the node uses.
+const LOCAL_PROVIDERS = [
+  { id: "mlx", name: "MLX", prefix: "SWITCHBAY_MLX" },
+  { id: "llamacpp", name: "llama.cpp", prefix: "SWITCHBAY_LLAMACPP" },
+] as const;
 
-function registerMlx(pi: Pi) {
-  const baseUrl = (process.env.SWITCHBAY_MLX_URL || "").trim();
-  const model = (process.env.SWITCHBAY_MLX_MODEL || "").trim();
-  if (!baseUrl || !model || typeof pi.registerProvider !== "function") {
+function registerLocalProviders(pi: Pi) {
+  if (typeof pi.registerProvider !== "function") {
     return;
   }
-  pi.registerProvider("mlx", {
-    name: "MLX",
-    baseUrl,
-    apiKey: "local",
-    api: "openai-completions",
-    models: [
-      {
-        id: model,
-        name: model,
-        reasoning: false,
-        input: ["text"],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 32768,
-        maxTokens: 2048,
-      },
-    ],
-  });
+  for (const local of LOCAL_PROVIDERS) {
+    const baseUrl = (process.env[local.prefix + "_URL"] || "").trim();
+    const model = (process.env[local.prefix + "_MODEL"] || "").trim();
+    if (!baseUrl || !model) {
+      continue;
+    }
+    const contextWindow = Number(process.env[local.prefix + "_CTX"] || "") || 32768;
+    pi.registerProvider(local.id, {
+      name: local.name,
+      baseUrl,
+      apiKey: "local",
+      api: "openai-completions",
+      models: [
+        {
+          id: model,
+          name: model,
+          reasoning: false,
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow,
+          maxTokens: Math.min(8192, Math.floor(contextWindow / 4)),
+        },
+      ],
+    });
+  }
 }
 
 function allowedToolNames(): Set<string> | null {
@@ -418,7 +400,15 @@ function allowedToolNames(): Set<string> | null {
 }
 
 export default function (pi: Pi) {
-  registerMlx(pi);
+  registerLocalProviders(pi);
+  const server = new ToolServer({
+    workspace: process.cwd(),
+    restartLimit: 3,
+    killGraceMs: 2000,
+    spawner: defaultSpawner(pythonBin()),
+  });
+  pi.on?.("session_shutdown", () => server.shutdown());
+  process.once("exit", () => server.shutdown());
   const allow = allowedToolNames();
   for (const spec of TOOLS) {
     if (allow && !allow.has(spec.name)) {
@@ -429,15 +419,13 @@ export default function (pi: Pi) {
       label: spec.name,
       description: spec.description,
       parameters: spec.parameters,
-      async execute(_id: unknown, params: unknown) {
-        const result = await runCli(spec.name, process.cwd(), params);
-        const text = [result.stdout.trim(), result.stderr.trim(), `exit=${result.code}`]
-          .filter(Boolean)
-          .join("\n\n");
+      async execute(_id: unknown, params: unknown, signal: unknown) {
+        const abort = signal instanceof AbortSignal ? signal : undefined;
+        const { text, isError } = renderResult(await server.call(spec.name, params, abort));
         return {
           content: [{ type: "text", text: text || "(no output)" }],
-          details: { exitCode: result.code },
-          isError: result.code !== 0,
+          details: {},
+          isError,
         };
       },
     });

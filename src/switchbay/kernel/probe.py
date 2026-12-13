@@ -106,7 +106,7 @@ JOBS: dict[str, dict[str, str]] = {
 }
 
 ARMS: dict[str, dict[str, str | None]] = {
-    "grok-build": {"harness": "grok-build", "provider": "grok-build", "model": "grok-4.6"},
+    "grok-build": {"harness": "grok-build", "provider": "grok-build", "model": "grok-4.7"},
     "pi-xai": {"harness": "pi", "provider": "xai", "model": "grok-4.5"},
     "pi-mlx": {"harness": "pi", "provider": "mlx", "model": "default_model"},
 }

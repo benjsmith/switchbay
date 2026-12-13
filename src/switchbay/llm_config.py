@@ -59,10 +59,14 @@ def set_default_provider(provider: str) -> None:
 
 
 def get_pi_harness() -> bool:
-    """User opt-in for the optional Pi harness. Default on (admin may still deny)."""
+    """User opt-in for the optional Pi harness. Default off.
+
+    Hired nodes run on the rail until the user switches Pi on in
+    Settings. Admin policy can still deny it.
+    """
     val = load().get("pi_harness")
     if val is None:
-        return True
+        return False
     return bool(val)
 
 

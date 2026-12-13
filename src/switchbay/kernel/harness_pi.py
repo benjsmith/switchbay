@@ -10,12 +10,14 @@ the xAI request as well as telemetry.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 import json
 import os
 import shutil
 import signal
 import sys
 from pathlib import Path
+from typing import Any
 
 from .harness import CLI_HARNESSES, NodeRequest, NodeResult
 from .packages import get_package, package_tool_names
@@ -40,6 +42,7 @@ _PI_PROVIDER = {
     "google": "google",
     "gemini": "google",
     "mlx": "mlx",
+    "llamacpp": "llamacpp",
 }
 
 
@@ -156,7 +159,32 @@ def spawn_env(req: NodeRequest) -> dict[str, str]:
         if url and model:
             env["SWITCHBAY_MLX_URL"] = url
             env["SWITCHBAY_MLX_MODEL"] = model
+    if req.provider_id == "llamacpp":
+        url, model, ctx = llamacpp_endpoint(req)
+        env["SWITCHBAY_LLAMACPP_URL"] = url
+        env["SWITCHBAY_LLAMACPP_MODEL"] = model
+        if ctx:
+            env["SWITCHBAY_LLAMACPP_CTX"] = str(ctx)
     return env
+
+
+def llamacpp_endpoint(req: NodeRequest) -> tuple[str, str, int]:
+    """OpenAI-compat URL, model id and context size for the managed llama-server.
+
+    llama-server answers to its `--alias`, so the alias is the model id
+    unless the node names another model.
+    """
+    from .. import localllm
+    cfg = localllm.load_config() or {}
+    url = localllm.server_url_for(cfg).rstrip("/") + "/v1"
+    asked = str(req.model or "").strip()
+    alias = str(cfg.get("alias") or "").strip()
+    model = asked if asked and asked != "local" else (alias or "local")
+    try:
+        ctx = int(cfg.get("ctx") or 0)
+    except (TypeError, ValueError):
+        ctx = 0
+    return url, model, ctx
 
 
 def mlx_endpoint(req: NodeRequest) -> tuple[str, str]:
@@ -209,6 +237,8 @@ def pi_argv(req: NodeRequest, *, binary: str, ext: Path) -> list[str]:
         _url, mlx_model = mlx_endpoint(req)
         if mlx_model:
             model = mlx_model
+    if req.provider_id == "llamacpp":
+        _url, model, _ctx = llamacpp_endpoint(req)
     if model:
         argv.extend(["--model", model])
     return argv
@@ -254,6 +284,65 @@ async def _reap_pi(proc: asyncio.subprocess.Process, *, kill: bool) -> str:
     return stderr_tail
 
 
+@dataclass(frozen=True)
+class RunBudget:
+    """Upper bounds on one Pi run. Pi has no turn or tool-call limit of
+    its own, and a looping model on a paid API keeps spending until the
+    node times out. Measured on the curator tasks: a full CURATE wave
+    used 16-60 tool calls; a runaway answer used 262."""
+    max_turns: int = 60
+    max_tool_calls: int = 120
+
+    @classmethod
+    def from_extra(cls, extra: dict[str, Any]) -> "RunBudget":
+        """Node overrides from req.extra; anything that is not a
+        positive int keeps the default."""
+        def pick(key: str, default: int) -> int:
+            value = extra.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return value
+            return default
+        base = cls()
+        return cls(
+            max_turns=pick("max_turns", base.max_turns),
+            max_tool_calls=pick("max_tool_calls", base.max_tool_calls),
+        )
+
+    def exceeded(self, turns: int, tool_calls: int) -> str | None:
+        """Why the run must stop, or None while it is within budget."""
+        if turns > self.max_turns:
+            return f"pi run stopped: turn budget of {self.max_turns} reached"
+        if tool_calls > self.max_tool_calls:
+            return f"pi run stopped: tool-call budget of {self.max_tool_calls} reached"
+        return None
+
+
+@dataclass(frozen=True)
+class Usage:
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+
+
+def assistant_usage(msg: dict[str, Any]) -> Usage:
+    """Token and cost totals Pi reports on one assistant message.
+
+    Pi has no per-run usage on agent_end; each assistant
+    message_end carries its own. Cached prompt tokens count as input.
+    """
+    raw = msg.get("usage")
+    if not isinstance(raw, dict):
+        return Usage(0, 0, 0.0)
+
+    def num(value: Any) -> float:
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+    cost = raw.get("cost")
+    total = num(cost.get("total")) if isinstance(cost, dict) else 0.0
+    prompt = num(raw.get("input")) + num(raw.get("cacheRead")) + num(raw.get("cacheWrite"))
+    return Usage(int(prompt), int(num(raw.get("output"))), total)
+
+
 class PiHarness:
     name = "pi"
 
@@ -288,7 +377,14 @@ class PiHarness:
             return NodeResult(text="", error="pi binary not on PATH", harness=self.name)
 
         message = "\n\n".join(p for p in (req.system.strip(), req.user.strip()) if p)
+        # Pi's own auto-retry would run after agent_end, so agent_end would
+        # not be final. Retries belong to the kernel; turn Pi's off so
+        # agent_end is the one end-of-run event.
         payload = json.dumps({
+            "id": "retry-off",
+            "type": "set_auto_retry",
+            "enabled": False,
+        }) + "\n" + json.dumps({
             "id": "job-1",
             "type": "prompt",
             "message": message,
@@ -299,7 +395,7 @@ class PiHarness:
             await proc.stdin.drain()
         except Exception:  # noqa: BLE001
             pass
-        # Keep stdin open until agent_settled. EOF is a shutdown signal
+        # Keep stdin open until agent_end. EOF is a shutdown signal
         # and aborts the in-flight xAI turn.
 
         text_parts: list[str] = []
@@ -307,7 +403,10 @@ class PiHarness:
         err: str | None = None
         in_tok = 0
         out_tok = 0
+        cost = 0.0
         settled = False
+        turns = 0
+        budget = RunBudget.from_extra(req.extra or {})
         result: NodeResult | None = None
         try:
             assert proc.stdout is not None
@@ -336,6 +435,10 @@ class PiHarness:
                 elif kind == "message_end":
                     msg = ev.get("message") or {}
                     if msg.get("role") == "assistant":
+                        used = assistant_usage(msg)
+                        in_tok += used.input_tokens
+                        out_tok += used.output_tokens
+                        cost += used.cost_usd
                         if msg.get("stopReason") == "error" or msg.get("errorMessage"):
                             err = str(msg.get("errorMessage") or "pi model error")[:400]
                         for block in msg.get("content") or []:
@@ -344,9 +447,14 @@ class PiHarness:
                                 if t and t not in "".join(text_parts):
                                     text_parts.append(t)
                 elif kind == "agent_end":
+                    # Pi RPC ends a run with agent_end (there is no later
+                    # "settled" event). Waiting past it left every Pi node
+                    # idle until the timeout.
                     for msg in ev.get("messages") or []:
                         if isinstance(msg, dict) and msg.get("errorMessage"):
                             err = str(msg.get("errorMessage"))[:400]
+                    settled = True
+                    break
                 elif kind == "tool_execution_start":
                     name = str(ev.get("toolName") or ev.get("name") or "")
                     if not name:
@@ -354,16 +462,18 @@ class PiHarness:
                         name = str(inner.get("toolName") or "")
                     if name:
                         tools.append(name)
-                elif kind == "agent_settled":
-                    settled = True
-                    usage = ev.get("usage") or ev.get("tokenUsage") or {}
-                    if isinstance(usage, dict):
-                        try:
-                            in_tok = int(usage.get("input") or usage.get("input_tokens") or in_tok or 0)
-                            out_tok = int(usage.get("output") or usage.get("output_tokens") or out_tok or 0)
-                        except (TypeError, ValueError):
-                            pass
-                    break
+                    over = budget.exceeded(turns, len(tools))
+                    if over:
+                        # Not settled: the finally block kills the group,
+                        # so the looping turn stops spending now.
+                        err = over
+                        break
+                elif kind == "turn_start":
+                    turns += 1
+                    over = budget.exceeded(turns, len(tools))
+                    if over:
+                        err = over
+                        break
                 elif kind == "response" and ev.get("success") is False:
                     err = str(ev.get("error") or ev.get("message") or "pi rpc failed")[:400]
                 elif kind == "extension_error":
@@ -376,7 +486,7 @@ class PiHarness:
         finally:
             stderr_tail = await _reap_pi(proc, kill=not settled)
             if not settled and err is None and not text_parts and not tools:
-                err = "pi rpc ended before agent_settled (empty turn)"
+                err = "pi rpc ended before agent_end (empty turn)"
             if err and stderr_tail:
                 err = f"{err}\n{stderr_tail}"[:800]
             elif not text_parts and not tools and not err and stderr_tail:
@@ -388,6 +498,7 @@ class PiHarness:
                 tool_trace=tools,
                 input_tokens=in_tok,
                 output_tokens=out_tok,
+                cost_usd=cost,
             )
         return result or NodeResult(
             text="".join(text_parts),
@@ -396,4 +507,5 @@ class PiHarness:
             tool_trace=tools,
             input_tokens=in_tok,
             output_tokens=out_tok,
+            cost_usd=cost,
         )

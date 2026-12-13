@@ -272,9 +272,19 @@ org-systems). Do not hire a 'PM' or 'controller' persona — the user's
 role is a lens on the brief.
 """
 
+# Read-only tools every curator node keeps, whatever its node list asks
+# for. The CURATE prompt sends the model to load_skill for the
+# curiosity-engine phases and to the wiki for evidence; without these
+# the model goes looking for an installed skill or for wiki files with
+# its own built-in grep and read tools, outside the workspace.
+CURATOR_CORE_TOOLS: tuple[str, ...] = (
+    "load_skill", "search_wiki", "read_wiki_page", "list_wiki_pages",
+)
+
 # Tools the rail chief does not have by default — justification for a hire.
-# Keep in sync with agents.orchestration.CURATE_SYNTH_TOOLS.
+# CE tools: keep in sync with agents.orchestration.CURATE_SYNTH_TOOLS.
 CURATOR_TOOLS: tuple[str, ...] = (
+    "search_wiki", "read_wiki_page", "list_wiki_pages",
     "ce_wave_prime", "ce_evolve_guard", "ce_dispatch_worker",
     "ce_run", "ce_sweep", "ce_ingest", "ce_graph_rebuild",
     "ce_lint", "ce_planner", "ce_score_diff", "ce_scrub_check",
@@ -296,6 +306,9 @@ class Package:
     writes: str = WRITES_NONE
     needed_skills: tuple[str, ...] = ()
     desks: tuple[str, ...] = ()
+    # Kept on every node of this package even when the node's own tool
+    # list leaves them out: the package prompt depends on them.
+    core_tools: tuple[str, ...] = ()
 
 
 def _pkg(
@@ -312,6 +325,7 @@ _PACKAGES: dict[str, Package] = {
     CURATOR_ID: Package(
         id=CURATOR_ID,
         tools=CURATOR_TOOLS,
+        core_tools=CURATOR_CORE_TOOLS,
         system=CURATE_ORCHESTRATOR.strip(),
         family="knowledge",
         writes=WRITES_PRODUCT,
@@ -417,11 +431,13 @@ def package_tool_names(
     package_id: str,
     requested: list[str] | tuple[str, ...] | None = None,
 ) -> list[str]:
-    """Runtime tool list: requested ∩ package, or the package contract."""
+    """Runtime tool list: requested ∩ package plus the package's core
+    tools, or the package contract when nothing is requested."""
     pkg = get_package(package_id)
     if pkg is None:
         return [str(t) for t in (requested or []) if t]
-    if requested:
-        allowed = set(pkg.tools)
-        return [str(t) for t in requested if t and str(t) in allowed]
-    return list(pkg.tools)
+    if not requested:
+        return list(pkg.tools)
+    allowed = set(pkg.tools)
+    names = [str(t) for t in requested if t and str(t) in allowed]
+    return names + [t for t in pkg.core_tools if t not in names]

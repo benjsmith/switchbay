@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -74,7 +75,7 @@ async def test_pi_rpc_keeps_stdin_open_until_settled(tmp_path: Path, monkeypatch
         "    sys.exit(0)  # harness closed stdin too soon\n"
         "sys.stdout.write(json.dumps({'type':'message_update','assistantMessageEvent':{'type':'text_delta','delta':'pong'}})+'\\n')\n"
         "sys.stdout.flush()\n"
-        "sys.stdout.write(json.dumps({'type':'agent_settled'})+'\\n')\n"
+        "sys.stdout.write(json.dumps({'type':'agent_end','messages':[]})+'\\n')\n"
         "sys.stdout.flush()\n"
         "sys.stdin.read()\n",
         encoding="utf-8",
@@ -123,7 +124,9 @@ def test_curator_pi_pack_is_on_disk():
     assert path is not None
     text = path.read_text(encoding="utf-8")
     assert "ce_wave_prime" in text
-    assert "switchbay.ce_cli" in text
+    assert "ToolServer" in text
+    client = (path.parent / "tool_server.ts").read_text(encoding="utf-8")
+    assert "switchbay.pi_tool_server" in client
     assert "no bash" in text.lower() or "no-builtin" in text or "ce_cli" in text
     assert PACK_ROOT.name == "pi_packages"
 
@@ -185,7 +188,9 @@ def test_spawn_env_injects_anthropic_key(tmp_path: Path, monkeypatch):
     )
     env = spawn_env(req)
     assert env["ANTHROPIC_API_KEY"] == "sk-ant-test"
-    assert env["SWITCHBAY_PACKAGE_TOOLS"] == "ce_query"
+    # The curator's core tools ride along with the node's own list.
+    from switchbay.kernel.packages import CURATOR_CORE_TOOLS
+    assert env["SWITCHBAY_PACKAGE_TOOLS"] == ",".join(["ce_query", *CURATOR_CORE_TOOLS])
 
 
 def test_pi_binary_env(monkeypatch, tmp_path: Path):
@@ -243,6 +248,62 @@ def test_pick_harness_mlx_is_pi():
 
 def test_pick_harness_known_package_does_not_force_pi():
     assert pick_harness(CURATOR_ID, "github_copilot", pi_available=True) == "rail"
+
+
+def _fake_pi(tmp_path: Path, monkeypatch) -> Path:
+    fake = tmp_path / "pi"
+    fake.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("SWITCHBAY_PI", str(fake))
+    return fake
+
+
+def test_pi_harness_default_off_picks_rail(tmp_path: Path, monkeypatch):
+    from switchbay import admin_policy, llm_config
+    from switchbay.kernel.harness import pi_available, pi_harness_permitted
+    from switchbay.kernel.harness_pi import pi_binary
+    _fake_pi(tmp_path, monkeypatch)
+    admin_policy.reset_cache()
+    assert admin_policy.feature_enabled("pi_harness")
+    assert pi_binary() is not None
+    assert "pi_harness" not in llm_config.load()
+    assert llm_config.get_pi_harness() is False
+    assert pi_harness_permitted() is False
+    assert pi_available() is False
+    for provider in ("xai", "anthropic", "openai", "mlx"):
+        assert pick_harness(CURATOR_ID, provider) == "rail"
+    assert pick_harness(CURATOR_ID, "grok-build") == "grok-build"
+
+
+def test_pi_harness_opt_in_with_binary_picks_pi(tmp_path: Path, monkeypatch):
+    from switchbay import admin_policy, llm_config
+    from switchbay.kernel.harness import pi_available
+    _fake_pi(tmp_path, monkeypatch)
+    admin_policy.reset_cache()
+    llm_config.set_pi_harness(True)
+    assert pi_available() is True
+    assert pick_harness(CURATOR_ID, "xai") == "pi"
+    assert pick_harness(CURATOR_ID, "mlx") == "pi"
+    assert pick_harness(CURATOR_ID, "grok-build") == "grok-build"
+    assert pick_harness(CURATOR_ID, "github_copilot") == "rail"
+
+
+def test_pi_harness_opt_in_without_binary_picks_rail(tmp_path: Path, monkeypatch):
+    from switchbay import admin_policy, llm_config
+    monkeypatch.setattr("switchbay.kernel.harness_pi.pi_binary", lambda: None)
+    admin_policy.reset_cache()
+    llm_config.set_pi_harness(True)
+    assert pick_harness(CURATOR_ID, "xai") == "rail"
+
+
+def test_pi_harness_enterprise_denies_opt_in(tmp_path: Path, monkeypatch):
+    from switchbay import admin_policy, llm_config
+    _fake_pi(tmp_path, monkeypatch)
+    monkeypatch.setenv("SWITCHBAY_PROFILE", "enterprise")
+    admin_policy.reset_cache()
+    llm_config.set_pi_harness(True)
+    assert pick_harness(CURATOR_ID, "xai") == "rail"
+    admin_policy.reset_cache()
 
 
 def test_pi_user_opt_out_blocks_availability(tmp_path: Path, monkeypatch):
@@ -526,3 +587,200 @@ def test_research_package_on_same_pack():
     assert pkg is not None
     assert pkg.pi_extension == "curator/index.ts"
     assert "research_search" in pkg.tools
+
+
+def test_pi_llamacpp_env_points_at_managed_server(tmp_path: Path, monkeypatch):
+    from switchbay import localllm
+    from switchbay.kernel.harness_pi import pi_argv, spawn_env
+    monkeypatch.setattr(localllm, "load_config", lambda: {"alias": "qwen-local", "port": 8899, "ctx": 16384})
+    req = NodeRequest(
+        package_id=CURATOR_ID, system="", user="x", tools=[],
+        provider_id="llamacpp", model="local", workspace=tmp_path,
+    )
+    env = spawn_env(req)
+    assert env["SWITCHBAY_LLAMACPP_URL"] == "http://127.0.0.1:8899/v1"
+    assert env["SWITCHBAY_LLAMACPP_MODEL"] == "qwen-local"
+    assert env["SWITCHBAY_LLAMACPP_CTX"] == "16384"
+    argv = pi_argv(req, binary="pi", ext=tmp_path / "index.ts")
+    assert argv[argv.index("--provider") + 1] == "llamacpp"
+    assert argv[argv.index("--model") + 1] == "qwen-local"
+    assert pick_harness(CURATOR_ID, "llamacpp", pi_available=True) == "pi"
+    assert pick_harness(CURATOR_ID, "llamacpp", pi_available=False) == "rail"
+
+
+def test_assistant_usage_counts_cached_prompt_and_cost():
+    from switchbay.kernel.harness_pi import Usage, assistant_usage
+    msg = {"role": "assistant", "usage": {
+        "input": 100, "output": 20, "cacheRead": 900, "cacheWrite": 0,
+        "cost": {"total": 0.0042},
+    }}
+    assert assistant_usage(msg) == Usage(1000, 20, 0.0042)
+    assert assistant_usage({"role": "assistant"}) == Usage(0, 0, 0.0)
+    assert assistant_usage({"usage": {"input": True, "output": "x"}}) == Usage(0, 0, 0.0)
+
+
+@pytest.mark.asyncio
+async def test_pi_harness_sums_usage_across_turns(tmp_path: Path, monkeypatch):
+    script = tmp_path / "fake_pi.py"
+    turn = {"type": "message_end", "message": {
+        "role": "assistant", "content": [{"type": "text", "text": "hi"}],
+        "usage": {"input": 10, "output": 5, "cacheRead": 30, "cost": {"total": 0.01}},
+    }}
+    script.write_text(
+        "import json, sys\n"
+        "sys.stdin.readline()\n"
+        f"turn = {json.dumps(turn)!r}\n"
+        "for _ in range(2):\n"
+        "    sys.stdout.write(turn + '\\n')\n"
+        "sys.stdout.write(json.dumps({'type': 'agent_end', 'messages': []}) + '\\n')\n"
+        "sys.stdout.flush()\n"
+        "sys.stdin.read()\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("switchbay.kernel.harness_pi.pi_binary", lambda: sys.executable)
+    monkeypatch.setattr(
+        "switchbay.kernel.harness_pi.pi_argv",
+        lambda req, *, binary, ext: [sys.executable, str(script)],
+    )
+    from switchbay.kernel.harness_pi import PiHarness
+    result = await PiHarness().run(NodeRequest(
+        package_id=CURATOR_ID, system="", user="x", tools=[],
+        provider_id="xai", model="grok-4.6", workspace=tmp_path,
+    ))
+    assert result.error is None
+    assert result.input_tokens == 80
+    assert result.output_tokens == 10
+    assert result.cost_usd == pytest.approx(0.02)
+
+
+@pytest.mark.asyncio
+async def test_rail_harness_refuses_tools_for_http_providers(tmp_path: Path, monkeypatch):
+    from switchbay.kernel.harness_rail import RailHarness
+    called: list[str] = []
+    monkeypatch.setattr("switchbay.llmgateway.get", lambda pid: called.append(pid))
+    result = await RailHarness().run(NodeRequest(
+        package_id=CURATOR_ID, system="", user="x", tools=["search_wiki"],
+        provider_id="xai", model="grok-4.6", workspace=tmp_path,
+    ))
+    assert result.error is not None
+    assert "orchestration node runner" in result.error
+    assert called == []
+
+
+@pytest.mark.asyncio
+async def test_grok_harness_records_tool_trace(tmp_path: Path, monkeypatch):
+    class _ToolGrok(_FakeGrok):
+        async def chat_stream(self, req: base.ChatRequest):
+            yield base.ToolUseChunk(id="1", name="search_wiki", input={"query": "q"})
+            yield base.TextChunk(text="done")
+            yield base.DoneChunk(stop_reason="end_turn", input_tokens=1, output_tokens=1)
+
+    monkeypatch.setattr("switchbay.llmgateway.get", lambda pid: _ToolGrok())
+    result = await GrokBuildHarness().run(NodeRequest(
+        package_id=CURATOR_ID, system="", user="x", tools=["search_wiki"],
+        provider_id="grok-build", model="grok-4.6", workspace=tmp_path,
+    ))
+    assert result.error is None
+    assert result.tool_trace == ["search_wiki"]
+
+
+@pytest.mark.asyncio
+async def test_pi_run_ends_on_agent_end_with_stdin_open(tmp_path: Path, monkeypatch):
+    """Pi 0.73 RPC sends agent_end and then waits for the next command.
+
+    The harness used to wait for an "agent_settled" event Pi never sends,
+    so every real Pi node sat idle until its timeout.
+    """
+    import time
+    script = tmp_path / "fake_pi.py"
+    seen = tmp_path / "commands.jsonl"
+    script.write_text(
+        "import json, sys\n"
+        f"log = open({str(seen)!r}, 'w')\n"
+        "for _ in range(2):\n"
+        "    log.write(sys.stdin.readline())\n"
+        "log.flush()\n"
+        "out = [\n"
+        "    {'type': 'response', 'id': 'retry-off', 'command': 'set_auto_retry', 'success': True},\n"
+        "    {'type': 'response', 'id': 'job-1', 'command': 'prompt', 'success': True},\n"
+        "    {'type': 'agent_start'},\n"
+        "    {'type': 'message_update', 'assistantMessageEvent': {'type': 'text_delta', 'delta': 'answer'}},\n"
+        "    {'type': 'turn_end', 'message': {'role': 'assistant', 'stopReason': 'stop'}},\n"
+        "    {'type': 'agent_end', 'messages': []},\n"
+        "]\n"
+        "for ev in out:\n"
+        "    sys.stdout.write(json.dumps(ev) + '\\n')\n"
+        "sys.stdout.flush()\n"
+        "sys.stdin.read()\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("switchbay.kernel.harness_pi.pi_binary", lambda: sys.executable)
+    monkeypatch.setattr(
+        "switchbay.kernel.harness_pi.pi_argv",
+        lambda req, *, binary, ext: [sys.executable, str(script)],
+    )
+    from switchbay.kernel.harness_pi import PiHarness
+    started = time.monotonic()
+    result = await PiHarness().run(NodeRequest(
+        package_id=CURATOR_ID, system="", user="x", tools=[],
+        provider_id="xai", model="grok-4.7", workspace=tmp_path,
+        extra={"timeout_sec": 60},
+    ))
+    assert result.error is None
+    assert result.text == "answer"
+    assert time.monotonic() - started < 30
+    commands = [json.loads(line) for line in seen.read_text().splitlines()]
+    assert [c["type"] for c in commands] == ["set_auto_retry", "prompt"]
+    assert commands[0]["enabled"] is False
+
+
+def _looping_pi(tmp_path: Path, events: list[dict]) -> Path:
+    """A fake Pi that emits events and never sends agent_end."""
+    script = tmp_path / "looping_pi.py"
+    script.write_text(
+        "import json, sys, time\n"
+        "sys.stdin.readline(); sys.stdin.readline()\n"
+        f"for ev in {events!r}:\n"
+        "    sys.stdout.write(json.dumps(ev) + '\\n')\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(3600)\n",
+        encoding="utf-8",
+    )
+    return script
+
+
+@pytest.mark.parametrize("extra,events,reason", [
+    ({"max_tool_calls": 3},
+     [{"type": "tool_execution_start", "toolName": "ce_query"}] * 10,
+     "tool-call budget of 3"),
+    ({"max_turns": 2},
+     [{"type": "turn_start"}] * 10,
+     "turn budget of 2"),
+])
+async def test_pi_run_stops_at_budget(tmp_path: Path, monkeypatch, extra, events, reason):
+    """A looping Pi run is killed at its budget instead of running on
+    until the node timeout (one such run spent past an API cap)."""
+    import time
+    script = _looping_pi(tmp_path, events)
+    monkeypatch.setattr("switchbay.kernel.harness_pi.pi_binary", lambda: sys.executable)
+    monkeypatch.setattr(
+        "switchbay.kernel.harness_pi.pi_argv",
+        lambda req, *, binary, ext: [sys.executable, str(script)],
+    )
+    from switchbay.kernel.harness_pi import PiHarness
+    started = time.monotonic()
+    result = await PiHarness().run(NodeRequest(
+        package_id=CURATOR_ID, system="", user="x", tools=[],
+        provider_id="xai", model="grok-4.7", workspace=tmp_path,
+        extra={"timeout_sec": 60, **extra},
+    ))
+    assert result.error is not None and reason in result.error
+    assert time.monotonic() - started < 30
+
+
+def test_run_budget_ignores_bad_overrides():
+    from switchbay.kernel.harness_pi import RunBudget
+    base = RunBudget()
+    assert RunBudget.from_extra({"max_turns": "9", "max_tool_calls": 0}) == base
+    assert RunBudget.from_extra({"max_turns": True}) == base
+    assert RunBudget.from_extra({"max_tool_calls": 5}).max_tool_calls == 5
