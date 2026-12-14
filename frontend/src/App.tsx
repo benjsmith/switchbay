@@ -27,7 +27,7 @@ import { ZEN_SYNTHETIC, isZenSynthetic } from "./zen/surfaces";
 import type { TerminalWsApi } from "./rail/PtyThreadSurface";
 import type { ActiveRun } from "./center/activeRun";
 import { installKeyRegistry, registerChord, registerCombo } from "./keys";
-import { RailSocket, type Mode, type Selection, type ServerMessage, type TabSpec, type WikiHealthReview, type Workspaces } from "./ws";
+import { RailSocket, type Mode, type Selection, type ServerMessage, type TabSpec, type WikiHealthReview, type CurateCapReview, type Workspaces } from "./ws";
 import { applyWebPolicy, bindWebPolicy, loadWebPolicy } from "./lib/webPolicy";
 import { SelectionProvider } from "./selection/SelectionContext";
 import "./palette.css";    // theme vars + wiki-type palette + shared markdown view
@@ -1187,6 +1187,37 @@ export default function App() {
               : e,
           ),
         );
+      } else if (msg.type === "curate_cap.review") {
+        if (msg.workspace && !sameWorkspace(msg.workspace, focusedWsRef.current)) return;
+        setEntries((prev) =>
+          prev.some((e) => e.source === "curate_cap" && e.cc_id === msg.id)
+            ? prev
+            : [
+              ...prev,
+              {
+                id: ++idRef.current,
+                source: "curate_cap",
+                cc_id: msg.id,
+                args: msg.args,
+                cap: msg.cap,
+                used_today: msg.used_today,
+                usage: msg.usage,
+                state: "pending",
+              },
+            ],
+        );
+      } else if (msg.type === "curate_cap.review_resolved") {
+        setEntries((prev) =>
+          prev.map((e) =>
+            e.source === "curate_cap" && e.cc_id === msg.id
+              ? {
+                ...e,
+                state: msg.status === "started" ? "started"
+                  : msg.status === "stopped" ? "stopped" : "replaced",
+              }
+              : e,
+          ),
+        );
       } else if (msg.type === "wiki_health.status") {
         window.dispatchEvent(new CustomEvent("sy:wiki-health", { detail: msg }));
       } else if (msg.type === "decision.review_resolved") {
@@ -2227,6 +2258,30 @@ export default function App() {
             ]);
           })
           .catch(() => { /* older daemon — no wiki health card */ });
+        void fetch("/api/curate-cap/pending")
+          .then((r) => (r.ok ? r.json() : null))
+          .then((b: { pending: CurateCapReview[] } | null) => {
+            if (!b || seq !== hydrateSeqRef.current) return;
+            if (!Array.isArray(b.pending) || !b.pending.length) return;
+            setEntries((prev) => [
+              ...prev,
+              ...b.pending
+                .filter((d) => !prev.some(
+                  (e) => e.source === "curate_cap" && e.cc_id === d.id,
+                ))
+                .map((d) => ({
+                  id: ++idRef.current,
+                  source: "curate_cap" as const,
+                  cc_id: d.id,
+                  args: d.args,
+                  cap: d.cap,
+                  used_today: d.used_today,
+                  usage: d.usage,
+                  state: "pending" as const,
+                })),
+            ]);
+          })
+          .catch(() => { /* older daemon — no curate cap card */ });
       })
       .catch((e: Error) => {
         if (seq !== hydrateSeqRef.current) return;

@@ -147,6 +147,13 @@ async def handle_desks_start(request: web.Request) -> web.Response:
     if not prompt and spec.get("desk_id") == "auto":
         org = await asyncio.to_thread(orchestrator_fs.load_org, workspace)
         prompt = str((org or {}).get("objective") or "")
+    if spec.get("task_kind") == "curation":
+        from switchbay import curate_usage
+        held = await curate_usage.manual_gate(
+            request.app, Path(workspace), prompt=prompt, via="desk",
+        )
+        if held is not None:
+            return curate_usage.blocked_response(held)
     _daemon_ns._launch_desk(
         request.app, spec, prompt=prompt, workspace=workspace,
     )

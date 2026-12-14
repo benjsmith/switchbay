@@ -59,19 +59,56 @@ without creating empty pages, regenerates a missing figure image, and
 restores a missing table. It never deletes pages. You can run the same fix
 by hand with `/curate health`.
 
-Whether a fix starts on its own depends on the **curate usage cap**:
+Whether a fix starts on its own depends on the **curate usage cap**
+(see below):
 
 - **No cap** (the default): the fix starts in the background and the rail
   says what it is fixing.
-- **A cap of N**: a card on the rail lists the issues by kind with examples
-  and asks before starting. Approvals stop for the day once N runs have
-  started. A cap of 0 means a fix never starts.
+- **A cap**: a card on the rail lists the issues by kind with examples and
+  says how many curates have run today, for example "2 of 5 curates used
+  today". It asks before starting. Once today's cap is used up, no card is
+  offered.
 
 Each fix covers at most 40 findings. Nothing starts while any curate is
 running in the workspace or in the minute after one ends, fixes are at least
 30 minutes apart, and a finding that a fix was started for, or that you
 dismissed, is not tried again for 7 days. A workspace with no `vault/`
 folder is reported once and never fixed automatically.
+
+## Curate usage cap
+
+`curate_usage_cap` is the most curate runs Switch Bay starts in one day
+(local time), across every workspace. It counts every curate: `/curate`,
+the Desks panel, the curate button, scheduled curates and wiki health
+fixes. When it is not set, there is no limit.
+
+**Health fixes.** With a cap set, each fix waits for approval on the rail,
+as described above.
+
+**Curates you start.** When a cap is set and today's usage has reached 80%
+of it, a curate you start waits before it runs. A card on the rail shows
+the usage, for example "4 of 5 curates used today", and asks whether to
+raise the cap or keep it:
+
+- **Raise cap** shows a box for the new value. The cap is changed and the
+  curate starts. The new value must be higher than today's usage.
+- **Keep cap** starts the curate if there is room left today. If the cap is
+  used up, the curate does not start, and the card says so.
+
+Below 80%, a curate you start runs without a prompt. With no cap, there is
+never a prompt.
+
+**Scheduled curates** cannot ask, so a scheduled curate is skipped with a
+notice when today's cap is used up.
+
+From the API, `POST /api/ce-action/run` and `POST /api/desks/curate/start`
+answer 409 when a curate waits for this choice. The body has `started:
+false`, an `error` message, and `curate_cap_prompt` with `id`, `usage`,
+`used_today`, `cap`, `remaining`, `over_cap` and `keep_proceeds`. Answer
+with `POST /api/curate-cap/decide` and `{"id": ..., "decision": "raise",
+"cap": 8}` or `{"id": ..., "decision": "keep"}`. `GET
+/api/curate-cap/pending` lists waiting curates, and `GET /api/curate-usage`
+returns today's usage and the cap.
 
 ## Settings
 
@@ -82,7 +119,7 @@ In **Settings › Wiki health**, or in `~/.config/switchbay/settings.json`:
 | `wiki_health_checks` | `true` | Run the background checks. |
 | `wiki_health_model_check` | `true` | Send uncertain findings to the model check. |
 | `wiki_health_model_check_allow_api` | `false` | Let the model check use a paid API key when no subscription or local model is set up. Only in the settings file. |
-| `curate_usage_cap` | none | Health-fix curate runs a day. Unset: fixes start on their own. A number: each fix asks first. |
+| `curate_usage_cap` | none | Curate runs a day, counting every curate. Unset: no limit, and health fixes start on their own. A number: health fixes ask first, and curates you start ask once 80% of it is used. |
 
 ## Where results are
 

@@ -330,22 +330,21 @@ NOW = 1_800_000_000.0
 
 
 def test_plan_auto_without_cap():
-    p = whw.plan_fix({"findings": [_f("a")]}, _state(), cap=None, curate_active=False,
+    p = whw.plan_fix({"findings": [_f("a")]}, _state(), cap=None, used_today=0, curate_active=False,
                      last_curate_end=0.0, now=NOW)
     assert p.action == "auto" and [f["id"] for f in p.findings] == ["a"]
 
 
 def test_plan_asks_with_cap_then_capped():
     rep = {"findings": [_f("a")]}
-    assert whw.plan_fix(rep, _state(), cap=2, curate_active=False, last_curate_end=0.0, now=NOW).action == "ask"
-    full = _state(runs=[NOW - 7200, NOW - 3600])
-    assert whw.plan_fix(rep, full, cap=2, curate_active=False, last_curate_end=0.0, now=NOW).action == "capped"
-    assert whw.plan_fix(rep, _state(), cap=0, curate_active=False, last_curate_end=0.0, now=NOW).action == "capped"
+    assert whw.plan_fix(rep, _state(), cap=2, used_today=0, curate_active=False, last_curate_end=0.0, now=NOW).action == "ask"
+    assert whw.plan_fix(rep, _state(), cap=2, used_today=2, curate_active=False, last_curate_end=0.0, now=NOW).action == "capped"
+    assert whw.plan_fix(rep, _state(), cap=0, used_today=0, curate_active=False, last_curate_end=0.0, now=NOW).action == "capped"
 
 
 def test_plan_waits_for_curate_and_cooldown():
     rep = {"findings": [_f("a")]}
-    kw = dict(cap=None, now=NOW)
+    kw = dict(cap=None, used_today=0, now=NOW)
     assert whw.plan_fix(rep, _state(), curate_active=True, last_curate_end=0.0, **kw).action == "wait"
     assert whw.plan_fix(rep, _state(), curate_active=False, last_curate_end=NOW - 10, **kw).action == "wait"
     cool = _state(last_fix_at=NOW - 60)
@@ -355,10 +354,10 @@ def test_plan_waits_for_curate_and_cooldown():
 def test_plan_skips_attempted_unfixable_and_unchecked():
     rep = {"findings": [_f("a"), _f("v", kind="vault_missing", amb=True), _f("u", amb=True)]}
     st = _state(attempted={"a": NOW - 3600})
-    p = whw.plan_fix(rep, st, cap=None, curate_active=False, last_curate_end=0.0, now=NOW)
+    p = whw.plan_fix(rep, st, cap=None, used_today=0, curate_active=False, last_curate_end=0.0, now=NOW)
     assert p.action == "none"
     st = _state(attempted={"a": NOW - 8 * 86400}, verdicts={"u": {"verdict": "confirmed"}})
-    p = whw.plan_fix(rep, st, cap=None, curate_active=False, last_curate_end=0.0, now=NOW)
+    p = whw.plan_fix(rep, st, cap=None, used_today=0, curate_active=False, last_curate_end=0.0, now=NOW)
     assert sorted(f["id"] for f in p.findings) == ["a", "u"]
 
 
@@ -370,7 +369,7 @@ def test_plan_drops_dismissed():
 
 def test_plan_bounds_findings_per_fix():
     rep = {"findings": [_f(str(i)) for i in range(100)]}
-    p = whw.plan_fix(rep, _state(), cap=None, curate_active=False, last_curate_end=0.0, now=NOW)
+    p = whw.plan_fix(rep, _state(), cap=None, used_today=0, curate_active=False, last_curate_end=0.0, now=NOW)
     assert len(p.findings) == whw.MAX_FIX_FINDINGS
 
 
@@ -463,8 +462,8 @@ def test_curate_usage_cap_setting():
 def test_state_round_trip(tmp_path):
     st = whw.load_state(tmp_path)
     assert st["verdicts"] == {} and st["pending"] is None
-    st["runs"].append(NOW)
+    st["attempted"]["a"] = NOW
     whw.save_state(tmp_path, st)
-    assert whw.load_state(tmp_path)["runs"] == [NOW]
+    assert whw.load_state(tmp_path)["attempted"] == {"a": NOW}
     (whw.state_dir(tmp_path) / "wiki-health-state.json").write_text("{broken")
-    assert whw.load_state(tmp_path)["runs"] == []
+    assert whw.load_state(tmp_path)["attempted"] == {}

@@ -480,6 +480,14 @@ async def handle_ce_action_run(request: web.Request) -> web.Response:
             "desk_id": "curate", "cancel": ("curate",), "slash": "curate",
             "command": "curate", "task_kind": "curation", "staff": _daemon_ns._CURATE_STAFF,
         }
+        from switchbay import curate_usage
+        held = await curate_usage.manual_gate(
+            request.app, Path(workspace), prompt=args, via="api",
+            preference=pref, provider=pid, model=cp_model,
+            lock_provider=bool(provider),
+        )
+        if held is not None:
+            return curate_usage.blocked_response(held)
         _daemon_ns._launch_desk(
             request.app, cspec, prompt=args, workspace=workspace,
             preference=pref,

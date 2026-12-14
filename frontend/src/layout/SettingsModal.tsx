@@ -4532,9 +4532,13 @@ function WikiHealthPanel({ open }: { open: boolean }) {
           onKeyDown={(e) => { if (e.key === "Enter") saveCap(); }}
         />
         <p className="sy-settings-blurb" style={{ flexBasis: "100%" }}>
-          With no cap, a targeted curate fixes new issues in the background.
-          With a cap, each fix asks on the rail first, and approvals stop
-          once the day's runs reach the cap. 0 means never start one.
+          The most curate runs a day, counting every curate: ones you
+          start, scheduled ones and wiki health fixes. Empty means no
+          limit, and health fixes then start in the background. With a
+          cap, each health fix asks on the rail first, and a curate you
+          start asks first once 80% of today's cap is used. When the cap
+          is used up, no more curates start that day unless you raise it.
+          0 means no curate starts without raising it.
         </p>
       </div>
       {msg && <p className="sy-settings-blurb">{msg}</p>}

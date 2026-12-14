@@ -108,8 +108,6 @@ def load_state(workspace: Path) -> dict[str, Any]:
         st["verdicts"] = {}      # finding id -> {"verdict", "why", "at"}
     if not isinstance(st.get("attempted"), dict):
         st["attempted"] = {}     # finding id -> when a fix was started for it
-    if not isinstance(st.get("runs"), list):
-        st["runs"] = []          # when health fixes were started
     if not isinstance(st.get("model_found"), list):
         st["model_found"] = []   # malformed links the model check pointed out
     st.setdefault("pending", None)
@@ -419,12 +417,6 @@ def fixable(findings: list[dict[str, Any]], state: dict[str, Any], *, now: float
     return out
 
 
-def runs_today(state: dict[str, Any], *, now: float) -> int:
-    today = datetime.fromtimestamp(now).date()
-    return sum(1 for t in state.get("runs") or []
-               if isinstance(t, (int, float)) and datetime.fromtimestamp(t).date() == today)
-
-
 @dataclass
 class Plan:
     action: str                    # none | wait | auto | ask | capped
@@ -437,6 +429,7 @@ def plan_fix(
     state: dict[str, Any],
     *,
     cap: int | None,
+    used_today: int,
     curate_active: bool,
     last_curate_end: float,
     now: float,
@@ -444,8 +437,8 @@ def plan_fix(
     """Decide what to do with a fresh report.
 
     * no cap: start a targeted curate in the background (`auto`);
-    * a cap: ask on a rail card (`ask`), or `capped` once today's
-      approved runs reach it;
+    * a cap: ask on a rail card (`ask`), or `capped` once today's curate
+      runs, manual ones included (`used_today`), reach it;
     * nothing new, a curate running, or inside a cooldown: `none` or
       `wait`.
 
@@ -464,7 +457,7 @@ def plan_fix(
         return Plan("wait", todo, "a health fix started less than 30 minutes ago")
     if cap is None:
         return Plan("auto", todo, "no curate usage cap is set")
-    if runs_today(state, now=now) >= cap:
+    if used_today >= cap:
         return Plan("capped", todo, f"today's curate usage cap of {cap} is used up")
     return Plan("ask", todo, f"a curate usage cap of {cap} a day is set")
 
@@ -713,8 +706,6 @@ def prune_state(state: dict[str, Any], report: dict[str, Any], *, now: float) ->
         k: v for k, v in (state.get("attempted") or {}).items()
         if k in live and isinstance(v, (int, float)) and now - v < RETRY_AFTER_S
     }
-    state["runs"] = [t for t in state.get("runs") or []
-                     if isinstance(t, (int, float)) and now - t < 2 * 86400]
 
 
 def status_slice(report: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:

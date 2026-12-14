@@ -22,7 +22,7 @@ from typing import Any
 
 from aiohttp import web
 
-from switchbay import app_settings, llmgateway, modestore, protocol
+from switchbay import app_settings, curate_usage, llmgateway, modestore, protocol
 from switchbay import wiki_health_watch as whw
 from switchbay.httpapi._ns import _daemon_ns
 
@@ -239,6 +239,7 @@ class HealthService:
         plan = whw.plan_fix(
             self._report, state,
             cap=app_settings.get_curate_usage_cap(),
+            used_today=curate_usage.runs_today(now=now),
             curate_active=active,
             last_curate_end=self._curate_seen_at,
             now=now,
@@ -285,7 +286,6 @@ class HealthService:
     def _record_fix(self, state: dict[str, Any], findings: list[dict[str, Any]], now: float) -> None:
         for f in findings:
             state["attempted"][str(f.get("id"))] = now
-        state["runs"].append(now)
         state["last_fix_at"] = now
         state["fix"] = {"started": now, "findings": findings}
 
@@ -328,7 +328,7 @@ class HealthService:
             "ids": ids,
             "summary": whw.summarize(findings),
             "cap": cap,
-            "runs_today": whw.runs_today(state, now=now),
+            "runs_today": curate_usage.runs_today(now=now),
         }
         state["pending"] = pend
         await _daemon_ns._broadcast(self.app, _wiki_health_review_message(self.workspace, pend))
@@ -349,7 +349,9 @@ class HealthService:
                 await self._broadcast_resolved(card_id, "dismiss")
                 return 200, {"ok": True, "status": "dismissed"}
             cap = app_settings.get_curate_usage_cap()
-            if cap is not None and whw.runs_today(state, now=now) >= cap:
+            used = curate_usage.runs_today(now=now)
+            if cap is not None and used >= cap:
+                return 409, {"error": f"today's curate usage cap is used up ({curate_usage.usage_text(used, cap)})"}
                 return 409, {"error": f"today's curate usage cap of {cap} is used up"}
             if _daemon_ns._wiki_health_curate_active(self.app, self.workspace):
                 return 409, {"error": "a curate is already running in this workspace"}

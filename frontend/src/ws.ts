@@ -511,6 +511,30 @@ export type WikiHealthReviewResolved = {
   decision: "approve" | "dismiss" | "resolved" | "superseded";
 };
 
+/** A manual curate waits before it starts: a curate usage cap is set and
+ *  today's usage has reached 80% of it. */
+export type CurateCapReview = {
+  type: "curate_cap.review";
+  id: string;
+  workspace: string;
+  args: string;
+  source: string;
+  created: number;
+  cap: number | null;
+  used_today: number;
+  remaining: number | null;
+  usage: string;
+  over_cap: boolean;
+  keep_proceeds: boolean;
+};
+
+export type CurateCapReviewResolved = {
+  type: "curate_cap.review_resolved";
+  id: string;
+  decision: "raise" | "keep" | "superseded";
+  status: "started" | "stopped" | "replaced";
+};
+
 /** Wiki health status after a check, for the Settings panel. */
 export type WikiHealthStatusMsg = {
   type: "wiki_health.status";
@@ -701,6 +725,8 @@ export type ServerMessage =
   | WikiHealthReview
   | WikiHealthReviewResolved
   | WikiHealthStatusMsg
+  | CurateCapReview
+  | CurateCapReviewResolved
   | PageProposalReview
   | PageProposalResolved
   | ProviderRetryOffer

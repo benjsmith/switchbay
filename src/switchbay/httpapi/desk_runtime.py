@@ -376,7 +376,7 @@ async def _run_curate_desk(
     if rec is None or rec.state == sbk.STATE_DISMISSED:
         return None
     excerpt = f"[curate · background] {args}".strip()
-    return await _daemon_ns._dispatch_auto(
+    rid = await _daemon_ns._dispatch_auto(
         app, None, ce_prompt,
         preference=preference,
         workspace_override=workspace_override,
@@ -389,6 +389,12 @@ async def _run_curate_desk(
         constrained=_curate_constrained(local=is_local, text=args),
         lock_provider=lock_provider,
     )
+    if rid:
+        # Every started curate counts toward the daily cap.
+        from switchbay import curate_usage
+        source = "health" if (args or "").strip().lower() == "health" else "curate"
+        await asyncio.to_thread(curate_usage.record_run, workspace, source=source)
+    return rid
 
 async def _run_desk(
     app: web.Application,

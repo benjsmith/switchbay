@@ -79,6 +79,7 @@ READ = {
     "/api/copilot/login/status", "/api/curation/history", "/api/curator-profile",
     "/api/db/introspect", "/api/decisions/pending", "/api/decks",
     "/api/wiki-health", "/api/wiki-health/pending",
+    "/api/curate-usage", "/api/curate-cap/pending",
     "/api/decks/{slug}", "/api/decks/{slug}/{path}", "/api/desks", "/api/digest",
     "/api/duckdb/starters", "/api/easter/mars-hopper",
     "/api/easter/mars-hopper/{name}", "/api/easter/thrusters",

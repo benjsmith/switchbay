@@ -1458,6 +1458,10 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_get("/api/wiki-health/pending", handle_wiki_health_pending)
     app.router.add_post("/api/wiki-health/check", handle_wiki_health_check)
     app.router.add_post("/api/wiki-health/decide", handle_wiki_health_decide)
+    from switchbay import curate_usage as _cu
+    app.router.add_get("/api/curate-usage", _cu.handle_curate_usage)
+    app.router.add_get("/api/curate-cap/pending", _cu.handle_curate_cap_pending)
+    app.router.add_post("/api/curate-cap/decide", _cu.handle_curate_cap_decide)
     app.router.add_post("/api/decisions/decide", handle_decision_decide)
     app.router.add_get("/api/proposals/pending", handle_proposals_pending)
     app.router.add_post("/api/proposals/decide", handle_proposal_decide)

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from wiki_health_corpus import build  # noqa: E402
 
 import switchbay.daemon as daemon  # noqa: E402
-from switchbay import app_settings  # noqa: E402
+from switchbay import app_settings, curate_usage  # noqa: E402
 from switchbay import wiki_health_watch as whw  # noqa: E402
 from switchbay.httpapi import wiki_health as svcmod  # noqa: E402
 
@@ -75,7 +75,7 @@ async def test_no_cap_fixes_in_background(env):
     await _scan(svc)
     assert env["fixes"] == [env["ws"]]
     st = whw.load_state(env["ws"])
-    assert st["fix"]["findings"] and len(st["runs"]) == 1
+    assert st["fix"]["findings"] and curate_usage.runs_today() == 0  # start_fix is mocked
     assert all(f["verdict"] in ("certain", "confirmed") for f in st["fix"]["findings"])
     notices = [m for m in env["sent"] if m.get("type") == "notice"]
     assert notices and "no curate usage cap is set" in json.dumps(notices[0])
