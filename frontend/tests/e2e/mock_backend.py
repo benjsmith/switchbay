@@ -396,6 +396,14 @@ async def handle_json(request: web.Request) -> web.Response:
             "active": STATE["workspace"],
             "ok": True,
         })
+    if path.startswith("/api/wiki-health/pending"):
+        return web.json_response({"pending": []})
+    if path.startswith("/api/wiki-health"):
+        return web.json_response({
+            "enabled": True, "model_check": True, "curate_usage_cap": None,
+            "status": {"state": "healthy", "findings": 0},
+            "findings": [], "total": 0, "pending": None,
+        })
     if path.startswith("/api/curator-profile"):
         return web.json_response({"profile": "", "text": ""})
     if path.startswith("/api/walkthrough"):

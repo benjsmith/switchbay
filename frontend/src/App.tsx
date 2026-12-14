@@ -2208,7 +2208,7 @@ export default function App() {
           .then((r) => (r.ok ? r.json() : null))
           .then((b: { pending: WikiHealthReview[] } | null) => {
             if (!b || seq !== hydrateSeqRef.current) return;
-            if (!b.pending?.length) return;
+            if (!Array.isArray(b.pending) || !b.pending.length) return;
             setEntries((prev) => [
               ...prev,
               ...b.pending

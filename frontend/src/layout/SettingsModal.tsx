@@ -4402,6 +4402,8 @@ function WikiHealthPanel({ open }: { open: boolean }) {
       const r = await fetch("/api/wiki-health?limit=8");
       if (!r.ok) return;
       const b = (await r.json()) as WikiHealthBody;
+      // An older or partial daemon answers without a status: no panel.
+      if (!b || typeof b.status !== "object" || b.status === null || !Array.isArray(b.findings)) return;
       setBody(b);
       setCapText(b.curate_usage_cap === null ? "" : String(b.curate_usage_cap));
     } catch { /* older daemon — panel stays hidden */ }
