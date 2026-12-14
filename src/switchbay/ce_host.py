@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from . import ce_wave, cebridge
+from . import ce_brief, ce_wave, cebridge
 from .ce_protocol import CURATE_MODE_ALIASES, CURATE_WORKER_ROLES
 
 _UNSAFE_MSG = re.compile(r"[;&|`$<>\n\r]|\$\(")
@@ -316,18 +316,23 @@ def wave_prime(workspace: Path, payload: dict[str, Any] | None = None) -> dict[s
             + (f"; planner had {mode}" if mode and mode != override else "")
         )
         mode = override
+    final_mode = mode or override
     return {
         "ok": bool(mode) or override == "sweep",
-        "mode": mode or override,
+        "mode": final_mode,
         "reason": reason,
         "planner": picked if isinstance(picked, dict) else {"raw": picked},
         "steps": {
             k: _slim_step(v) for k, v in steps.items()
         },
+        "brief": ce_brief.build_brief(Path(workspace), final_mode, steps["epoch"]),
         "instruction": (
-            f"This wave's mode is {mode or override or 'unknown'}. "
+            f"This wave's mode is {final_mode or 'unknown'}. "
             "Execute SKILL.md Phase 2 for that mode with ce_* tools. "
-            "Do not pick a different mode without logging why."
+            "Do not pick a different mode without logging why. "
+            "The brief has the page counts by type, existing titles, link "
+            "hubs, candidates and worst pages: read it before listing pages "
+            "or running ce_epoch_summary and the candidate sweeps again."
         ),
     }
 

@@ -52,6 +52,10 @@ wiki curation.
 Start of a wave (or trust ce_wave_prime if the host already ran it):
   ce_evolve_guard snapshot → ce_scan (if project-dirs) →
   ce_epoch_summary → ce_planner pick-mode.
+ce_wave_prime also returns a brief: page counts by type, titles of
+existing concepts and analyses, the most linked pages, the worst-scoring
+pages, and (create mode) cited vault sources with their citing pages.
+Use it before listing directories or grepping the wiki.
 Execute THAT mode's SKILL.md Phase 2. Override only with a logged reason
 (user `/curate tables` etc.). Bounded ladder, in order:
   numeric-review → cross-table-conflicts → table-audit →
@@ -92,12 +96,22 @@ structure changed, orchestration_report phase=done.
 # naming.py and vault_index.py with --help or space-split arguments, in a
 # vault with nothing indexed. The script lines below are from the scripts'
 # own usage text.
+# On v0.27.2 an L1 run on a 26k-page wiki made 23 calls before its first
+# write: 6 listings by type, 4 skill sections, the epoch summary and a
+# candidate sweep that ce_wave_prime had already run. The brief in the prime
+# result replaces those; step 1 says so.
 CURATE_PI_PLAN = """\
 Pi wave plan. You have no workers and no shell here: you are the
 worker, so skip ce_dispatch_worker and orchestration_report. Every tool
 result ends with your tool-call budget.
-1. ce_wave_prime once. Its mode and reason are enough to start; if you
-   need the protocol, load_skill one section for that mode only.
+1. ce_wave_prime once. Its result starts the wave: the mode and reason,
+   and a "brief" with the page counts by type, the titles of existing
+   concepts and analyses, the most linked pages, and (create mode) cited
+   vault sources with the pages that cite them. Pick your topic from
+   the brief. Do not list pages by type, and do not call ce_epoch_summary
+   or the ce_sweep candidate verbs; the brief has them. Before the first
+   write, load_skill the "Wiki page format" section once. Load other
+   sections only if the score gate rejects the page.
 2. Gather evidence for ONE page: at most 10 reads (read_wiki_page,
    search_wiki, ce_query, ce_graph_retrieve, ce_run). Past 10, reads are
    refused until a page is written. Read each page once.
