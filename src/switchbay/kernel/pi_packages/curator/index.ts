@@ -389,8 +389,8 @@ export default function (pi: Pi) {
   });
   pi.on?.("session_shutdown", () => server.shutdown());
   process.once("exit", () => server.shutdown());
-  const ledger = new WaveLedger(ledgerConfig(maxToolCalls(), 12000));
   const allow = allowedToolNames();
+  const ledger = new WaveLedger(ledgerConfig(maxToolCalls(), 12000, !allow || allow.has("find_wiki_pages")));
   for (const spec of TOOLS) {
     if (allow && !allow.has(spec.name)) {
       continue;

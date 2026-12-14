@@ -3,6 +3,46 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-14 — v0.28.0
+
+**Migration:** none. Pi stays opt-in and the rail stays the default.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Added
+
+- **`find_wiki_pages`: list every page with a property, in one call.** Questions
+  such as "which people have their office in Wilmington, Delaware?" want
+  every page whose office says Wilmington, and `search_wiki` ranks pages by
+  keyword instead. On a 26,682-page mail and calendar wiki, Pi answered that
+  question correctly in 107 tool calls (58 searches and 39 page reads), 1.27
+  million input tokens and about $1.00. `find_wiki_pages` takes `where`, a map
+  from a field to the value it must contain. A field is a frontmatter key
+  (`type`, `entity_class`, `status`, a list such as `tags` matches any item) or a
+  label used in the page text, such as the "Office United States, State of
+  Delaware, Wilmington." that entity pages built from mail signatures carry.
+  `office|location` accepts either label. Matching ignores case and accepts part
+  of a value, and every filter must match. `text` adds words that must all
+  appear on the page, `path_prefix` limits the search to a folder, and `limit`
+  and `offset` page through the result. The result starts with `total` and
+  `by_type`, so a count and a list come from one call, and each page lists
+  the value that matched. On the 26,682-page wiki a call takes under a
+  second. The Pi pack, the rail and read-only agents have the tool, and
+  `bench/find_wiki_pages_timing.py` times it on a wiki copy.
+- **Pi question-answering runs are nudged toward it.** Outside a CURATE
+  wave, a run that has only read pages gets a note at tool call 40, and at
+  every tenth call after, to use `find_wiki_pages` when the answer is a list of
+  pages that share a property. A node without the tool is told to answer
+  from what it has read. CURATE waves are unchanged.
+
+### Changed
+
+- The `cite` field of a slide in `create_slideshow` says to give a wiki-relative
+  slug such as `concepts/x`, so a model does not have to guess between a slug and
+  a full `wiki/…md` path.
+
 ## 2026-12-14 — v0.27.2
 
 **Migration:** none. Pi stays opt-in and the rail stays the default.

@@ -16,7 +16,12 @@
  *     the earlier result;
  *   - caps the text of one result so a single lint or listing call cannot
  *     add tens of thousands of tokens to every later turn;
- *   - ends each result with the budget used.
+ *   - ends each result with the budget used;
+ *   - outside a CURATE wave, while the run has only read, nudges at call
+ *     QA_NUDGE_AT and every 10 calls after toward find_wiki_pages, which
+ *     lists every page with a property in one call. A BioCure question
+ *     that asked for such a list took 107 calls with search_wiki and
+ *     read_wiki_page.
  *
  * Run tests: node --experimental-strip-types --test src/switchbay/kernel/pi_packages/curator/wave_ledger.test.ts
  */
@@ -24,7 +29,7 @@ import type { CallResult } from "./tool_server.ts";
 
 // Calls with no side effects. Their answers only change after a write.
 export const READ_TOOLS: ReadonlySet<string> = new Set([
-  "search_wiki", "read_wiki_page", "list_wiki_pages", "load_skill", "read_source",
+  "search_wiki", "find_wiki_pages", "read_wiki_page", "list_wiki_pages", "load_skill", "read_source",
   "ce_query", "ce_graph_retrieve", "ce_epoch_summary", "ce_lint", "ce_planner",
   "read_workspace_plan", "list_threads",
 ]);
@@ -33,7 +38,7 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
 // list_wiki_pages, ce_epoch_summary, ce_lint) is not counted: it is the
 // protocol, and in both measured runs it took 10 calls.
 export const EVIDENCE_TOOLS: ReadonlySet<string> = new Set([
-  "read_wiki_page", "search_wiki", "read_source", "ce_query", "ce_graph_retrieve", "ce_run",
+  "read_wiki_page", "search_wiki", "find_wiki_pages", "read_source", "ce_query", "ce_graph_retrieve", "ce_run",
 ]);
 
 // naming.py picks the title and stem of the page about to be written.
@@ -47,6 +52,8 @@ const WRITE_TOOLS: ReadonlySet<string> = new Set(["ce_score_diff", "propose_wiki
 export const READ_CAP = 10;
 export const FIRST_NUDGE_AT = 15;
 export const BLUNT_NUDGE_AT = 25;
+export const QA_NUDGE_AT = 40;
+export const QA_NUDGE_EVERY = 10;
 
 export type LedgerConfig = {
   maxToolCalls: number;
@@ -54,16 +61,21 @@ export type LedgerConfig = {
   maxReadsBeforeWrite: number;
   firstNudgeAt: number;
   bluntNudgeAt: number;
+  qaNudgeAt: number;
+  /** Whether the node has find_wiki_pages, so the nudge may name it. */
+  propertySearch: boolean;
 };
 
 /** Thresholds from the call budget; a small budget pulls them in. */
-export function ledgerConfig(maxToolCalls: number, maxResultChars: number): LedgerConfig {
+export function ledgerConfig(maxToolCalls: number, maxResultChars: number, propertySearch = true): LedgerConfig {
   return {
     maxToolCalls,
     maxResultChars,
     maxReadsBeforeWrite: READ_CAP,
     firstNudgeAt: Math.min(FIRST_NUDGE_AT, Math.ceil(maxToolCalls * 0.4)),
     bluntNudgeAt: Math.min(BLUNT_NUDGE_AT, Math.ceil(maxToolCalls * 0.6)),
+    qaNudgeAt: Math.min(QA_NUDGE_AT, Math.ceil(maxToolCalls * 0.4)),
+    propertySearch,
   };
 }
 
@@ -118,6 +130,7 @@ export class WaveLedger {
   private written = false;
   private committed = false;
   private finished = false;
+  private produced = false;
   private uncommitted = new Set<string>();
   private seen = new Map<string, number>();
   private readonly cfg: LedgerConfig;
@@ -153,6 +166,7 @@ export class WaveLedger {
     if (tool === "ce_wave_prime") this.wave = true;
     const ok = answeredOk(r);
     if (!ok) return;
+    this.produced = true;
     if (WRITE_TOOLS.has(tool) && writeLanded(tool, ok)) {
       this.written = true;
       this.uncommitted.add(pageOf(input));
@@ -180,8 +194,21 @@ export class WaveLedger {
   /** Budget line, plus the nudge for where the wave stands. */
   footer(): string {
     const line = "[budget: tool call " + this.calls + " of " + this.cfg.maxToolCalls + "]";
-    const nudge = this.wave ? this.nudge() : "";
+    const nudge = this.wave ? this.nudge() : this.qaNudge();
     return nudge ? line + " " + nudge : line;
+  }
+
+  /** Question answering: reads only so far, and a lot of them. */
+  private qaNudge(): string {
+    const { qaNudgeAt } = this.cfg;
+    if (this.produced || this.calls < qaNudgeAt || (this.calls - qaNudgeAt) % QA_NUDGE_EVERY !== 0) return "";
+    const lead = "Call " + this.calls + " and still reading. ";
+    if (!this.cfg.propertySearch) {
+      return lead + "If you can answer from what you have read, answer now and say what you could not check.";
+    }
+    return lead + "If the answer is every page with some property (an office, a type, a status), " +
+      "call find_wiki_pages with where and text: one call gives the total and the matching pages, " +
+      "which is cheaper than reading pages one by one. For a count, read total. Then answer.";
   }
 
   private countsAsRead(tool: string, input: unknown): boolean {

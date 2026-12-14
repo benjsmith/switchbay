@@ -44,14 +44,15 @@ WRITES_COMMS = "comms"
 WRITES_REVIEW = "review"
 
 KNOWLEDGE_READ: tuple[str, ...] = (
-    "search_wiki", "read_wiki_page", "list_wiki_pages", "wiki_neighbors",
-    "read_source", "ce_query", "ce_graph_retrieve", "read_workspace_plan",
+    "search_wiki", "find_wiki_pages", "read_wiki_page", "list_wiki_pages",
+    "wiki_neighbors", "read_source", "ce_query", "ce_graph_retrieve", "read_workspace_plan",
     "list_graph_mounts", "import_graph_page", "call_source", "list_sources",
 )
 
 SLIDESHOW_TOOLS: tuple[str, ...] = (
     "ce_query", "ce_graph_retrieve", "ce_tables", "search_wiki",
-    "read_wiki_page", "read_source", "list_wiki_pages", "create_slideshow",
+    "read_wiki_page", "read_source", "list_wiki_pages", "find_wiki_pages",
+    "create_slideshow",
 )
 
 # ram16 / 4B Deck DAG: host still executes create_slideshow. Drop the

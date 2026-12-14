@@ -749,7 +749,8 @@ function toolGroup(name: string): string {
     name.startsWith("propose_") ||
     name === "search_wiki" ||
     name === "read_wiki_page" ||
-    name === "list_wiki_pages"
+    name === "list_wiki_pages" ||
+    name === "find_wiki_pages"
   ) {
     return "Wiki / CE";
   }

@@ -655,7 +655,14 @@ register(Tool(
                                 },
                             },
                         },
-                        "cite": {"type": "string"},
+                        "cite": {
+                            "type": "string",
+                            "description": (
+                                "Wiki page this slide rests on, as a wiki-relative "
+                                "slug without 'wiki/' or '.md', e.g. 'concepts/x' or "
+                                "'entities/graphormer'."
+                            ),
+                        },
                         "notes": {"type": "string"},
                     },
                 },
@@ -2643,6 +2650,228 @@ def _list_wiki_pages(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]
     }
 
 
+# ── Property search ──────────────────────────────────────────────────
+# search_wiki ranks pages by keyword, which is the wrong shape for "which
+# people have their office in Wilmington?": the answer is every page whose
+# *office* says Wilmington, not the pages that mention the word most. This
+# filters instead. A property is a frontmatter field (type, entity_class,
+# status, ...) or, when a page has no such field, a labelled phrase in the
+# text ("Office United States, State of Delaware, Wilmington."), which is
+# how entity pages written from mail signatures carry office, phone and
+# location.
+
+_FIND_DEFAULT = 25
+_FIND_MAX = 50
+_FIND_VALUE_CHARS = 100
+_FM_LINE = re.compile(r"^([A-Za-z_][\w -]*?):[ \t]*(.*)$")
+_FM_ITEM = re.compile(r"^[ \t]+-[ \t]+(.*)$")
+_FIND_WHERE_HINT = 'where must be an object such as {"office": "Wilmington"}'
+
+
+def _frontmatter_fields(text: str) -> tuple[dict[str, str], int]:
+    """(top-level frontmatter fields, offset of the body).
+
+    Keys are case-folded. A list value ([a, b] or "- a" lines) becomes
+    its items joined by ", ", so a partial match works on any item.
+    """
+    if not text.startswith("---"):
+        return {}, 0
+    lines = text.split("\n")
+    fields: dict[str, str] = {}
+    key = ""
+    pos = len(lines[0]) + 1
+    for line in lines[1:]:
+        pos += len(line) + 1
+        if line.strip() == "---":
+            return fields, min(pos, len(text))
+        item = _FM_ITEM.match(line)
+        if item and key:
+            fields[key] = (fields[key] + ", " if fields[key] else "") + item.group(1).strip().strip("\"'")
+            continue
+        m = _FM_LINE.match(line)
+        if not m:
+            continue
+        key = m.group(1).strip().casefold()
+        value = m.group(2).strip()
+        if value.startswith("[") and value.endswith("]"):
+            value = ", ".join(v.strip().strip("\"'") for v in value[1:-1].split(",") if v.strip())
+        fields[key] = value.strip("\"'")
+    return {}, 0  # no closing marker: not frontmatter
+
+
+def _prose_property(text: str, label: str, value_cf: str) -> str | None:
+    """The phrase after `label` in the text that contains the value, if any.
+
+    The phrase runs from the label to the end of its sentence or line,
+    at most 200 characters.
+    """
+    words = [re.escape(w) for w in re.split(r"[\s_-]+", label.strip()) if w]
+    if not words:
+        return None
+    pattern = re.compile(r"(?<!\w)" + r"[\s_-]+".join(words) + r"(?!\w)[:=]?", re.I)
+    for m in pattern.finditer(text):
+        tail = text[m.end():m.end() + 200].split("\n", 1)[0]
+        stop = re.search(r"\.(?:\s|$)", tail)
+        if stop:
+            tail = tail[:stop.start()]
+        if value_cf in tail.casefold():
+            return (text[m.start():m.end()] + tail).strip()
+    return None
+
+
+def _property_match(fields: dict[str, str], body: str, key: str, value_cf: str) -> str | None:
+    """What the page says for `key` when it contains `value_cf`, else None.
+
+    `key` may list alternatives with "|" ("office|location"). Each is
+    read from the frontmatter when the page has that field, and from a
+    labelled phrase in the text when it does not.
+    """
+    for alt in (a.strip() for a in key.split("|")):
+        if not alt:
+            continue
+        alt_cf = alt.casefold()
+        have = fields.get(alt_cf)
+        if have is None and alt_cf == "type":
+            have = fields.get("kind")
+        if have is not None:
+            if value_cf in have.casefold():
+                return have
+            continue
+        phrase = _prose_property(body, alt, value_cf)
+        if phrase is not None:
+            return phrase
+    return None
+
+
+def _clip(s: str, n: int = _FIND_VALUE_CHARS) -> str:
+    s = " ".join(s.split())
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def _find_filters(payload: dict[str, Any]) -> tuple[dict[str, str], list[str], str, str | None]:
+    """(where, text terms, path prefix, error) from a find_wiki_pages call."""
+    where = payload.get("where")
+    if isinstance(where, str) and where.strip():
+        try:
+            where = json.loads(where)
+        except ValueError:
+            return {}, [], "", _FIND_WHERE_HINT
+    if where in (None, "", {}):
+        where = {}
+    if not isinstance(where, dict):
+        return {}, [], "", _FIND_WHERE_HINT
+    clean: dict[str, str] = {}
+    for k, v in where.items():
+        key, val = str(k).strip(), str(v).strip()
+        if not key or not val:
+            return {}, [], "", f"where.{k} needs a field name and a non-empty value"
+        clean[key] = val
+    terms = [w.casefold() for w in str(payload.get("text") or "").split()]
+    prefix = str(payload.get("path_prefix") or "").strip().strip("/").removeprefix("wiki/").strip("/")
+    if not clean and not terms and not prefix:
+        return {}, [], "", (
+            "give at least one of where, text or path_prefix "
+            "(to list a whole type, use list_wiki_pages)"
+        )
+    return clean, terms, prefix, None
+
+
+def _wiki_files(workspace: Path, prefix: str):
+    """(workspace-relative path, absolute path) of every wiki page under
+    `prefix`, in path order. Hidden folders are skipped."""
+    top = _wiki_root(workspace)
+    start = top / prefix if prefix else top
+    if not start.is_dir():
+        return
+    stack = [start]
+    while stack:
+        folder = stack.pop()
+        try:
+            entries = sorted(os.scandir(folder), key=lambda e: e.name)
+        except OSError:
+            continue
+        subdirs = []
+        for e in entries:
+            if e.is_dir(follow_symlinks=False):
+                if not e.name.startswith("."):
+                    subdirs.append(Path(e.path))
+            elif e.name.endswith(".md"):
+                p = Path(e.path)
+                yield p.relative_to(workspace).as_posix(), p
+        stack.extend(reversed(subdirs))
+
+
+def _find_wiki_pages(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    """Pages whose properties match every filter: counts first, then a page.
+
+    where        {field: value}, all must match. A field is a frontmatter
+                 key (type, entity_class, ...) or a label used in the text
+                 (office, phone, ...); "office|location" accepts either.
+                 Values match case-insensitively on any part of the value.
+    text         words that must all appear somewhere on the page.
+    path_prefix  limits the search to a folder under wiki/.
+    """
+    where, terms, prefix, error = _find_filters(payload)
+    if error:
+        return {"error": error}
+    try:
+        offset = max(0, int(payload.get("offset") or 0))
+    except (TypeError, ValueError):
+        offset = 0
+    try:
+        limit = int(payload.get("limit") or _FIND_DEFAULT)
+    except (TypeError, ValueError):
+        limit = _FIND_DEFAULT
+    limit = max(1, min(limit, _FIND_MAX))
+    wanted = [(k, v.casefold()) for k, v in where.items()]
+    needles = [v_cf for _, v_cf in wanted] + terms
+    scanned = 0
+    total = 0
+    by_type: dict[str, int] = {}
+    hits: list[dict[str, Any]] = []
+    for rel, p in _wiki_files(workspace, prefix):
+        scanned += 1
+        try:
+            raw = p.read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        low = raw.casefold()
+        if not all(n in low for n in needles):
+            continue  # cheap reject: a needed word is nowhere on the page
+        fields, body_at = _frontmatter_fields(raw)
+        matched: dict[str, str] = {}
+        for key, val_cf in wanted:
+            found = _property_match(fields, raw[body_at:], key, val_cf)
+            if found is None:
+                break
+            matched[key] = _clip(found)
+        else:
+            title = (fields.get("title") or Path(rel).stem).strip()
+            ptype = fields.get("type") or fields.get("kind") or None
+            total += 1
+            by_type[ptype or "untyped"] = by_type.get(ptype or "untyped", 0) + 1
+            if offset < total <= offset + limit:
+                hit: dict[str, Any] = {"page": rel, "title": title, "type": ptype}
+                if matched:
+                    hit["matched"] = matched
+                if terms:
+                    at = min(low.find(t) for t in terms)
+                    hit["snippet"] = _clip(raw[max(0, at - 40):at + 120])
+                hits.append(hit)
+    end = offset + len(hits)
+    # Counts first, as in list_wiki_pages: a caller that cuts the result
+    # off keeps the totals and loses only the tail of the list.
+    return {
+        "total": total,
+        "by_type": dict(sorted(by_type.items())),
+        "scanned": scanned,
+        "count": len(hits),
+        "offset": offset,
+        "next_offset": end if end < total else None,
+        "pages": hits,
+    }
+
+
 # ── In-process knowledge graph (multi-hop) ───────────────────────────
 # CE builds a rich typed graph in `.curator/graph.kuzu` (WikiLink / Cites
 # / OntologyEdge / etc.) but that needs kuzu installed + a fresh rebuild,
@@ -2956,6 +3185,48 @@ register(Tool(
         },
     },
     handler=_list_wiki_pages,
+))
+
+register(Tool(
+    name="find_wiki_pages",
+    description=(
+        "Find wiki pages by what they say about a property, instead of "
+        "by keyword rank. Use it for questions that ask for every page "
+        "with some property: 'which people have their office in "
+        "Wilmington?', 'all analyses that mention Mixtral', 'how many "
+        "entities are organizations?'. 'where' maps a field to the "
+        "value it must contain: a frontmatter field (type, "
+        "entity_class, status, ...) or a label used in the page text "
+        "(office, location, phone, role, ...); a name can list "
+        "alternatives, as in \"office|location\". Matching ignores case "
+        "and accepts part of a value; every filter must match. The "
+        "result starts with 'total' (all matching pages) and "
+        "'by_type', then 'pages' with path, title, type and the "
+        "matched value of each, so one call answers 'how many' and "
+        "'who'. When 'next_offset' is not null, call again with it. "
+        "Check a doubtful match with read_wiki_page. Prefer this to "
+        "many search_wiki and read_wiki_page calls when the answer is "
+        "a list."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "where": {
+                "type": "object",
+                "description": (
+                    "Property filters, all required. Example: "
+                    '{"entity_class": "person", "office|location": "Wilmington"}. '
+                    "Values match case-insensitively on any part."
+                ),
+                "additionalProperties": {"type": "string"},
+            },
+            "text": {"type": "string", "description": "Words that must all appear on the page (any order, any case)."},
+            "path_prefix": {"type": "string", "description": "Only search this folder under wiki/, e.g. 'entities'."},
+            "offset": {"type": "integer", "description": "Skip this many matching pages (default 0)."},
+            "limit": {"type": "integer", "description": "Pages to return (default 25, max 50)."},
+        },
+    },
+    handler=_find_wiki_pages,
 ))
 
 def _kb_survey(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:

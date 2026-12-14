@@ -50,6 +50,7 @@
                 "type": "string"
               },
               "cite": {
+                "description": "Wiki page this slide rests on, as a wiki-relative slug without 'wiki/' or '.md', e.g. 'concepts/x' or 'entities/graphormer'.",
                 "type": "string"
               },
               "columns": {
@@ -213,6 +214,37 @@
         "title",
         "slides"
       ],
+      "type": "object"
+    }
+  },
+  "find_wiki_pages": {
+    "description": "Find wiki pages by what they say about a property, instead of by keyword rank. Use it for questions that ask for every page with some property: 'which people have their office in Wilmington?', 'all analyses that mention Mixtral', 'how many entities are organizations?'. 'where' maps a field to the value it must contain: a frontmatter field (type, entity_class, status, ...) or a label used in the page text (office, location, phone, role, ...); a name can list alternatives, as in \"office|location\". Matching ignores case and accepts part of a value; every filter must match. The result starts with 'total' (all matching pages) and 'by_type', then 'pages' with path, title, type and the matched value of each, so one call answers 'how many' and 'who'. When 'next_offset' is not null, call again with it. Check a doubtful match with read_wiki_page. Prefer this to many search_wiki and read_wiki_page calls when the answer is a list.",
+    "parameters": {
+      "properties": {
+        "limit": {
+          "description": "Pages to return (default 25, max 50).",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Skip this many matching pages (default 0).",
+          "type": "integer"
+        },
+        "path_prefix": {
+          "description": "Only search this folder under wiki/, e.g. 'entities'.",
+          "type": "string"
+        },
+        "text": {
+          "description": "Words that must all appear on the page (any order, any case).",
+          "type": "string"
+        },
+        "where": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Property filters, all required. Example: {\"entity_class\": \"person\", \"office|location\": \"Wilmington\"}. Values match case-insensitively on any part.",
+          "type": "object"
+        }
+      },
       "type": "object"
     }
   },
