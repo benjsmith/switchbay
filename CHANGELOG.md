@@ -3,6 +3,51 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-14 — v0.30.0
+
+**Migration:** none required. Pi stays opt-in and the rail stays the default. Wiki health is on by default (`wiki_health_checks`), and with no `curate_usage_cap` set a fix starts by itself and uses a curate run. Set the cap to be asked first, or turn the checks off in Settings › Wiki health.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Added
+
+- **Wiki health: broken links and assets are found and fixed in the
+  background.** A check of the active workspace's wiki covers wikilinks and
+  embeds, markdown links and anchors, vault citations, figure images and
+  extracted tables, and ignores code blocks. Each finding is certain or
+  uncertain. On the labelled test corpus it reports 36 of 36 findings with no
+  extras and no misses. A full check runs 20 seconds after a workspace opens,
+  every 6 hours, or every 15 minutes where file events are not available;
+  file changes are re-checked as they happen, 2 seconds after they stop,
+  for the affected pages only. On a 26,700-page wiki a full check takes about
+  4.4 s and a change 10 to 30 ms. An optional model check settles uncertain
+  findings and malformed links on pages changed outside the app, with at most
+  one small call every 10 minutes, on a subscription or local model unless a
+  paid API key is explicitly allowed. A fix runs as a targeted curate that
+  repoints, unlinks or regenerates; it never deletes pages. You can start the
+  same fix with `/curate health`. Settings has a Wiki health panel with
+  **Check now**, the rail shows a card, and the daemon serves
+  `/api/wiki-health*` and reports `wiki_health` in
+  `/api/core-skills/status`. See [docs/wiki-health.md](docs/wiki-health.md).
+- **A daily curate usage cap.** `curate_usage_cap` in the settings is the
+  most curate runs Switch Bay starts in one local day, counted across every
+  workspace and every way of starting one: `/curate`, the Desks panel, the
+  curate button, a schedule and a wiki health fix. Unset, the default, there is
+  no limit and health fixes start on their own. With a number set, a health
+  fix asks on the rail first, and a curate you start asks once 80% of the cap
+  is used: raise the cap and go on, or keep it and go on only if there is
+  room.
+- The ml walkthrough sample now ships its vault extractions, so its pages'
+  citations resolve.
+
+### Changed
+
+- New dependency: `watchdog` 7.1.1, for file events. It is the newest
+  release at least 14 days old, has no dependencies and no published
+  advisories, and ships macOS arm64 and Windows wheels.
+
 ## 2026-12-14 — v0.29.0
 
 **Migration:** none. Pi stays opt-in and the rail stays the default.
