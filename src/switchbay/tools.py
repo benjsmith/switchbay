@@ -1382,12 +1382,15 @@ register(Tool(
 def _save_plot(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     """Save a Vega-Lite spec as a plot. The Plot tab picks it up
     immediately on next list refresh; renders via vega-embed."""
-    name = str(payload.get("name") or "").strip()
-    spec = payload.get("spec")
+    spec = _parse_json_value(payload.get("spec"))
     plot_id = payload.get("id")
     origin = payload.get("origin")
     if not isinstance(spec, dict):
         return {"ok": False, "error": "spec must be a JSON object"}
+    # "title" is what the spec and older callers call the plot's name.
+    name = str(payload.get("name") or payload.get("title") or "").strip()
+    if not name and isinstance(spec.get("title"), str):
+        name = spec["title"].strip()
     caption = str(payload.get("caption") or "").strip()
     if not caption and isinstance(spec.get("description"), str):
         caption = spec["description"].strip()
@@ -2628,13 +2631,15 @@ def _list_wiki_pages(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]
         matched.append({"page": rel, "title": title or Path(rel).stem, "type": ptype})
     pages = matched[offset:offset + limit]
     end = offset + len(pages)
+    # The counts come first: a caller that cuts a long result off keeps
+    # the whole-wiki picture and loses only the tail of the page list.
     return {
-        "pages": pages,
-        "count": len(pages),
         "total": len(matched),
+        "by_type": dict(sorted(by_type.items())),
+        "count": len(pages),
         "offset": offset,
         "next_offset": end if end < len(matched) else None,
-        "by_type": dict(sorted(by_type.items())),
+        "pages": pages,
     }
 
 

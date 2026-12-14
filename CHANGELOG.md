@@ -3,6 +3,58 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-14 — v0.27.2
+
+**Migration:** none. Pi stays opt-in and the rail stays the default.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Fixed
+
+- **Pi can save plots** — the Pi pack showed `save_plot` a `spec` typed as a
+  string and a `title` field. The tool needs `spec` as an object and a
+  `name`, so every call from Pi was refused with "spec must be a JSON
+  object", and one that got through would have been saved as "Untitled
+  plot". Pi now sees the tool's own parameters. The tool also reads a spec
+  sent as JSON text, and names the plot from `title` or from the spec's own
+  title when `name` is missing.
+- **Pi can build slide decks** — `create_slideshow` refuses a deck with no
+  cards, table, quote, stats or chart, and the Pi pack's slide schema could
+  not express a quote, stats or a chart. Pi now sees the tool's full slide
+  schema: every layout, `quote` and `quote_from`, `stats`, `chart`, `table`,
+  `columns` and `rows`, `steps`, `left` and `right`. The rule stays as it
+  is, since a deck of bullets is what the tool is there to prevent.
+- **`list_wiki_pages` keeps its counts when Pi cuts a long result** — the
+  result now starts with `total` and `by_type` and ends with the page list.
+  Pi cuts every result at 12,000 characters, and on a large wiki one listing
+  is about 20,000, so the counts, which came last, were lost. In Pi the tool
+  also takes `limit` and `offset`, so a page list can be sampled or paged
+  instead of fetched once per page type.
+- **A CURATE wave can start on a wiki of about 27,000 pages** — on a copy of a
+  26,871-page mail and calendar wiki, `ce_wave_prime` failed after four
+  minutes: the scoring in curiosity-engine v1.11.0 compared every page title
+  with every page, so `epoch_summary.py` ran past its 180 s limit and
+  `planner.py` past its 60 s limit. curiosity-engine v1.11.1 scores in time
+  proportional to the page text, with identical scores, and `ce_wave_prime`
+  on that wiki takes about 10 s. The time limits are unchanged. This release
+  is paired with v1.11.1; with v1.11.0 a wave on a wiki that size still
+  cannot start.
+
+### Changed
+
+- The Pi pack takes the description and parameters of `create_slideshow`,
+  `list_wiki_pages` and `save_plot` from the tool registry, through
+  `shared_schemas.json` beside the pack. Rebuild it with
+  `python -m switchbay.pi_schemas --write` after changing one of those
+  tools; a unit test fails when the file is out of date.
+
+### Added
+
+- `bench/wave_prime_timing.py` times `ce_wave_prime` and its steps on a copy
+  of a large wiki. It is run by hand and is not part of CI.
+
 ## 2026-12-13 — v0.27.1
 
 **Migration:** none. Pi stays opt-in and the rail stays the default.

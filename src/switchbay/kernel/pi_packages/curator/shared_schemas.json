@@ -1,0 +1,293 @@
+{
+  "create_slideshow": {
+    "description": "Create the product's only presentation format: a self-contained HTML slideshow under slideshows/<slug>/ and open it in the Slideshow tab. Spoken English, not curator notes. Title is a concrete problem plus a thesis lede. Prefer quote / quote_from (paper sentences), stats, and chart [{label,value,unit}] over paraphrase. wiki_table inlines tbl-* pages. Forbidden: 'vault-backed', 'working set', 'Act 1', Topics/Spine dumps, blank splits, remaining-gaps / still-missing / never-ingested punch-lists. Close on the story, not what the wiki still needs. Layouts: title, quote, stats, chart, compare, timeline, table, cards, bullets, split, media, close.",
+    "parameters": {
+      "properties": {
+        "slides": {
+          "items": {
+            "properties": {
+              "attr": {
+                "type": "string"
+              },
+              "bullets": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "cards": {
+                "items": {
+                  "properties": {
+                    "body": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "chart": {
+                "items": {
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "unit": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "chart_title": {
+                "type": "string"
+              },
+              "cite": {
+                "type": "string"
+              },
+              "columns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "eyebrow": {
+                "type": "string"
+              },
+              "figure": {
+                "description": "Wiki figure stem or path to embed.",
+                "type": "string"
+              },
+              "heading": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "image_prompt": {
+                "description": "Generate a figure from this prompt.",
+                "type": "string"
+              },
+              "layout": {
+                "enum": [
+                  "title",
+                  "media",
+                  "split",
+                  "cards",
+                  "bullets",
+                  "table",
+                  "quote",
+                  "stats",
+                  "chart",
+                  "compare",
+                  "timeline",
+                  "close"
+                ],
+                "type": "string"
+              },
+              "lede": {
+                "type": "string"
+              },
+              "left": {
+                "properties": {
+                  "body": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "media": {
+                "type": "string"
+              },
+              "media_kind": {
+                "enum": [
+                  "image",
+                  "video"
+                ],
+                "type": "string"
+              },
+              "notes": {
+                "type": "string"
+              },
+              "quote": {
+                "type": "string"
+              },
+              "quote_from": {
+                "description": "Wiki evidence page; first blockquote is used.",
+                "type": "string"
+              },
+              "right": {
+                "properties": {
+                  "body": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "rows": {
+                "items": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "stats": {
+                "items": {
+                  "properties": {
+                    "hint": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "steps": {
+                "items": {
+                  "properties": {
+                    "body": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "year": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "table": {
+                "type": "object"
+              },
+              "wiki_table": {
+                "description": "wiki/tables/tbl-* stem; inlined as a table.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "heading"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "slug": {
+          "description": "Optional URL-safe package name; derived from title by default.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "wiki_topics": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "slides"
+      ],
+      "type": "object"
+    }
+  },
+  "list_wiki_pages": {
+    "description": "List the wiki's pages (path, title, type), optionally filtered by type (concept, entity, fact, evidence, analysis, note, source…). Returns one batch of results: 'total' is the number of matching pages in the whole wiki and 'by_type' counts every page by type. When 'next_offset' is not null, call again with that offset to see the rest. Use this to survey the whole knowledge base; use search_wiki for topical questions.",
+    "parameters": {
+      "properties": {
+        "limit": {
+          "description": "Pages to return (default 150, max 200).",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Skip this many matching pages (default 0).",
+          "type": "integer"
+        },
+        "type": {
+          "description": "Optional page type filter.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "save_plot": {
+    "description": "Save a Vega-Lite spec as a plot and OPEN the Plot tab. Call ONCE. Put every requested series (history, projection, derivative) in THIS spec — do not save a second plot. The spec is stored at .workbench/plots/<id>.json and a figure page is written under wiki/figures/ (caption, axis titles, series legend, provenance) when that plot does not already have one. Use when the user asks for a plot, chart, histogram, scatter, etc. — author the spec based on data already in the workspace (CSVs, parquet, the wiki/vault DuckDB) and save it. Pre-seeded DuckDB tables `files`, `pages` are usable as data sources via `{\"data\": {\"name\": \"pages\"}}` ... but the simpler path is to inline aggregated values in `data.values: [...]` after running a SQL query yourself.\n\nEvery spec MUST include these fields — the Plot tab will render blank / unlabelled cards if any are missing:\n  · `data` (with inline `values` OR a registered name).\n  · `mark` — bar, line, point, area, rect, etc.\n  · `encoding` — at minimum the axes the mark consumes.\n  · `title` — short descriptor for the card header.\n  · `description` — ONE plain-prose sentence that explains what the chart shows. The Plot tab surfaces this as the figure legend under the chart, so write it for someone scanning the gallery cold. Don't skip it.\nPlain language for title, description, and axis/legend labels: avoid jargon and domain acronyms unless ubiquitous (AI, CPU, PDF, HTTP, SQL). Spell out or define shorthand like RLVR/RAG on first use — never leave undefined acronyms on a chart a cold reader can't parse.\nLegends & labels:\n  · If `color` encodes a category (country, group), leave its legend ON. Do not set `legend: null` on every layer — that hides the shared color key.\n  · Keep axis titles short (a few words). For row facets, set `header.labelOrient: \"top\"` so long facet labels don't collide with the y-axis title.\n  · `strokeDash` / `opacity` can have their own short legend; they do not replace the color legend.\n\nMinimal valid spec:\n  {\"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n   \"title\": \"Token counts per page\",\n   \"description\": \"Distribution of tokens per page across the wiki, log-binned.\",\n   \"mark\": \"bar\",\n   \"data\": {\"values\": [{\"x\": 0, \"n\": 7}, ...]},\n   \"encoding\": {\n     \"x\": {\"field\": \"x\", \"type\": \"ordinal\"},\n     \"y\": {\"field\": \"n\", \"type\": \"quantitative\"}}}\n\nTile sizing in the gallery (optional). When a plot has a lot of marks / categories / facets and would feel cramped at one column, declare more cells via `spec.usermeta.tile`:\n  {\"usermeta\": {\"tile\": {\"size\": \"wide\"}}}   // 2 cols\n  {\"usermeta\": {\"tile\": {\"size\": \"tall\"}}}   // 2 rows\n  {\"usermeta\": {\"tile\": {\"size\": \"large\"}}}  // 2x2\n  {\"usermeta\": {\"tile\": {\"size\": \"full\"}}}   // full row\nOr pass `cols`/`rows` directly (cols 1-4, rows 1-3). Default is 1x1; use this hint sparingly — most plots fit one cell.",
+    "parameters": {
+      "properties": {
+        "analysis": {
+          "description": "Wiki analysis page this plot belongs to (path or stem).",
+          "type": "string"
+        },
+        "artists": {
+          "description": "Optional axis and legend text read from the plotting code (for example matplotlib xlabel, ylabel, title, and legend entries). Stored on the figure page. Do not OCR the image.",
+          "type": "object"
+        },
+        "caption": {
+          "description": "Figure caption. Defaults to spec.description. Copied onto the wiki figure page on save.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Optional existing plot id to update in place. Omit to create a fresh plot (slug derived from name).",
+          "type": "string"
+        },
+        "name": {
+          "description": "Human-readable plot name. Becomes the slug filename + the title shown in the Plot tab.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "Optional breadcrumb identifying where the plot was derived from (e.g. `tables/foo.md#table-1` for a plot fanned out from a wiki table). When you author a plot via the table → Plot flow, set this to the exact `origin` value the prompt supplies so the frontend can recognise existing plots and skip re-generation if the user clicks ↗ Plot on the same table twice. Carried onto the figure page as provenance when the plot is saved.",
+          "type": "string"
+        },
+        "relates_to": {
+          "description": "Related wiki page stems for [[wikilinks]].",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sources": {
+          "description": "Vault / wiki source paths cited by this plot.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "spec": {
+          "description": "Complete Vega-Lite spec. Must include `mark` and `data` (or a `transform` chain).",
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "spec"
+      ],
+      "type": "object"
+    }
+  }
+}
