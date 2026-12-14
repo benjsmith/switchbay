@@ -3,6 +3,38 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-14 — v0.29.0
+
+**Migration:** none. Pi stays opt-in and the rail stays the default.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Changed
+
+- **`ce_wave_prime` returns a brief, so a CURATE wave starts reading instead
+  of listing.** A wave used to open with a run of discovery calls: one
+  `list_wiki_pages` per page type, `ce_epoch_summary` again although the
+  prime had just run it, a `ce_sweep` for candidates, and up to four
+  `load_skill` sections. On Pi that was 20 to 26 calls before the first
+  write, and 23 on a 26,682-page wiki; the rail's logs show the same wave
+  starting with dozens of `grep` and `list_dir` calls. The prime result now
+  carries a `brief`: the page count and counts by type, the titles of the
+  existing analyses and concepts (25 of each at most), the eight most linked
+  pages, the five lowest-scoring pages, and in create mode the five vault
+  sources that most pages cite with four of their citing pages each, and the
+  link targets that have no page. It is about 5,000 characters, under half of
+  the 12,000 that Pi allows a result, and adds 0.2 s to the prime on the
+  230-page sample wiki and 2.7 s on the 26,682-page one (9.8 s to 12.4 s).
+  The rail and Pi both call this tool, so both get it.
+- **The Pi wave plan tells the model to use it.** Pick the topic from the
+  brief, do not list pages by type or call `ce_epoch_summary` or the
+  `ce_sweep` candidate verbs again, load the "Wiki page format" section once
+  before writing, and load other sections only when the score gate rejects
+  the page. The rail's CURATE prompt gains one sentence pointing at the
+  brief.
+
 ## 2026-12-14 — v0.28.0
 
 **Migration:** none. Pi stays opt-in and the rail stays the default.
