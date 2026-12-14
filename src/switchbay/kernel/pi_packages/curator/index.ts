@@ -50,7 +50,8 @@ type ToolSpec = {
 const OWN_TOOLS: ToolSpec[] = [
   {
     name: "ce_wave_prime",
-    description: "CURATE Phase 1: pick-mode via switchbay.ce_host. Call first on /curate.",
+    description:
+      "CURATE Phase 1: pick-mode via switchbay.ce_host. Call first on /curate. Returns a brief (page counts by type, existing titles, most linked pages, candidates) so you need not list pages first.",
     parameters: Type.Object({
       mode: OptS("Optional /curate alias or CE wave mode (tables, figures, numeric, repair, …)"),
     }),
