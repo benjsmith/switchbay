@@ -243,3 +243,39 @@ test("find_wiki_pages is a read: a repeat gets a pointer and a curate wave count
   for (let i = 1; i <= READ_CAP; i++) call(w, "find_wiki_pages", { text: "t" + i });
   assert.match(call(w, "find_wiki_pages", { text: "t11" }), /^REFUSED read cap reached/);
 });
+
+// Calls made together in one turn: the count moves by more than one between
+// the footers the model reads. Here the footer is read only at the given counts.
+function footersAt(l: WaveLedger, counts: number[]): string[] {
+  const out: string[] = [];
+  let done = 0;
+  for (const target of counts) {
+    while (done < target) {
+      done += 1;
+      const a = l.admit("search_wiki", { query: "b" + done });
+      l.record("search_wiki", { query: "b" + done }, a.call, ok());
+    }
+    out.push(l.footer());
+  }
+  return out;
+}
+
+test("batched counts 2, 49, 64, 76 are nudged at the first footer past each threshold, once per threshold", () => {
+  const f = footersAt(ledger(), [2, 49, 64, 76]);
+  assert.doesNotMatch(f[0], /still reading/);
+  assert.match(f[1], /call 49 of 120\] Call 49 and still reading/);
+  assert.match(f[2], /call 64 of 120\] Call 64 and still reading/);
+  assert.match(f[3], /call 76 of 120\] Call 76 and still reading/);
+});
+
+test("a threshold is announced once, and a later footer in the same band says nothing", () => {
+  const f = footersAt(ledger(), [39, 41, 45, 49, 50, 52, 59, 60, 60, 71]);
+  const nudged = f.map((x) => /still reading/.test(x));
+  assert.deepEqual(nudged, [false, true, false, false, true, false, false, true, false, true]);
+});
+
+test("a run that produced something is not nudged when its count jumps past a threshold", () => {
+  const l = ledger();
+  call(l, "create_report", { title: "r" });
+  for (const f of footersAt(l, [49, 64, 76])) assert.doesNotMatch(f, /still reading/);
+});
