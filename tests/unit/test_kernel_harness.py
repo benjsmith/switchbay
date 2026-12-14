@@ -223,10 +223,13 @@ def test_slideshow_package_has_ce_query():
     assert pack is not None
     text = pack.read_text(encoding="utf-8")
     assert "ce_query" in text
-    assert "create_slideshow" in text
+    # create_slideshow is described by the tool registry, through the schema file.
+    assert "loadSharedTools" in text
+    shared = json.loads((pack.parent / "shared_schemas.json").read_text(encoding="utf-8"))
+    slide = shared["create_slideshow"]["parameters"]["properties"]["slides"]["items"]
+    assert slide["required"] == ["heading"]
     assert "Type.Object" in text
     assert "Type.Object({}, { additionalProperties: true })" not in text
-    assert "heading: S(" in text
     assert "verb: S(" in text
     assert "query: S(" in text
     assert "title: S(" in text

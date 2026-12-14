@@ -17,6 +17,7 @@
  */
 import { ToolServer, defaultSpawner, renderResult } from "./tool_server.ts";
 import { WaveLedger, ledgerConfig } from "./wave_ledger.ts";
+import { loadSharedTools } from "./shared_schemas.ts";
 import { Type } from "typebox";
 
 type Pi = {
@@ -37,35 +38,16 @@ const OptI = (description: string) => Type.Optional(Type.Integer({ description }
 const OptB = (description: string) => Type.Optional(Type.Boolean({ description }));
 const Empty = Type.Object({});
 
-const SlideCard = Type.Object({
-  title: OptS("Card title"),
-  body: OptS("Card body"),
-});
-
-const Slide = Type.Object({
-  heading: S("Slide heading (required)"),
-  layout: OptS("title | quote | stats | chart | compare | timeline | table | cards | bullets | split | media | close"),
-  id: OptS("Optional slide id"),
-  eyebrow: OptS("Small kicker above the heading"),
-  lede: OptS("One-sentence thesis or lede"),
-  bullets: Type.Optional(Type.Array(Type.String(), { description: "Bullet lines" })),
-  cards: Type.Optional(Type.Array(SlideCard, { description: "Card objects" })),
-  media: OptS("Workspace-relative media path"),
-  media_kind: OptS("image | video"),
-  figure: OptS("Wiki figure stem to embed"),
-  image_prompt: OptS("Generate a figure from this prompt"),
-  wiki_table: OptS("wiki/tables/tbl-* stem; inlined as a table"),
-  cite: OptS("vault/ or wiki/ citation path"),
-  notes: OptS("Speaker notes"),
-});
-
 type ToolSpec = {
   name: string;
   description: string;
   parameters: unknown;
 };
 
-const TOOLS: ToolSpec[] = [
+// Hand-written specs for tools whose model-facing fields are short and
+// pack-specific. Tools in shared_schemas.json are described by the tools
+// themselves, so what the model is told is what the tool accepts.
+const OWN_TOOLS: ToolSpec[] = [
   {
     name: "ce_wave_prime",
     description: "CURATE Phase 1: pick-mode via switchbay.ce_host. Call first on /curate.",
@@ -210,24 +192,6 @@ const TOOLS: ToolSpec[] = [
     }),
   },
   {
-    name: "list_wiki_pages",
-    description: "List wiki pages, optionally filtered by type",
-    parameters: Type.Object({
-      type: OptS("Optional page type: concept, entity, fact, evidence, analysis, note, source"),
-    }),
-  },
-  {
-    name: "create_slideshow",
-    description:
-      "Write an HTML slideshow under slideshows/<slug>/. title and slides[] required; every slide needs heading; title needs a lede; inline wiki_table or a figure; close is the takeaway not wiki metadata.",
-    parameters: Type.Object({
-      title: S("Deck title"),
-      slides: Type.Array(Slide, { description: "6–8 visual slides; each object needs heading" }),
-      slug: OptS("Optional URL-safe package name; derived from title by default"),
-      wiki_topics: Type.Optional(Type.Array(Type.String(), { description: "Wiki themes used" })),
-    }),
-  },
-  {
     name: "ce_ingest",
     description: "Ingest files into the vault (local_ingest.py). File or directory path.",
     parameters: Type.Object({
@@ -330,14 +294,6 @@ const TOOLS: ToolSpec[] = [
     }),
   },
   {
-    name: "save_plot",
-    description: "Save a Vega-Lite spec and open the Plot tab",
-    parameters: Type.Object({
-      spec: S("Vega-Lite spec as a JSON string"),
-      title: OptS("Plot title"),
-    }),
-  },
-  {
     name: "list_threads",
     description: "List this workspace's conversation threads",
     parameters: Empty,
@@ -402,6 +358,8 @@ function registerLocalProviders(pi: Pi) {
     });
   }
 }
+
+const TOOLS: ToolSpec[] = [...OWN_TOOLS, ...loadSharedTools()];
 
 function allowedToolNames(): Set<string> | null {
   const raw = (process.env.SWITCHBAY_PACKAGE_TOOLS || "").trim();
