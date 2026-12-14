@@ -17,8 +17,9 @@
  *   - caps the text of one result so a single lint or listing call cannot
  *     add tens of thousands of tokens to every later turn;
  *   - ends each result with the budget used;
- *   - outside a CURATE wave, while the run has only read, nudges at call
- *     QA_NUDGE_AT and every 10 calls after toward find_wiki_pages, which
+ *   - outside a CURATE wave, while the run has only read, nudges on the
+ *     first footer whose call count is at least QA_NUDGE_AT, and again on
+ *     the first footer that reaches each further 10 calls, toward find_wiki_pages, which
  *     lists every page with a property in one call. A BioCure question
  *     that asked for such a list took 107 calls with search_wiki and
  *     read_wiki_page.
@@ -131,6 +132,8 @@ export class WaveLedger {
   private committed = false;
   private finished = false;
   private produced = false;
+  // Highest question-answering threshold already announced; 0 for none.
+  private qaNudged = 0;
   private uncommitted = new Set<string>();
   private seen = new Map<string, number>();
   private readonly cfg: LedgerConfig;
@@ -201,7 +204,13 @@ export class WaveLedger {
   /** Question answering: reads only so far, and a lot of them. */
   private qaNudge(): string {
     const { qaNudgeAt } = this.cfg;
-    if (this.produced || this.calls < qaNudgeAt || (this.calls - qaNudgeAt) % QA_NUDGE_EVERY !== 0) return "";
+    if (this.produced || this.calls < qaNudgeAt) return "";
+    // Calls made together in one turn can carry the count past a threshold
+    // (2, 49, 64, 76 was seen), so a threshold counts as reached from the
+    // first footer at or above it, and is announced once.
+    const reached = qaNudgeAt + Math.floor((this.calls - qaNudgeAt) / QA_NUDGE_EVERY) * QA_NUDGE_EVERY;
+    if (reached <= this.qaNudged) return "";
+    this.qaNudged = reached;
     const lead = "Call " + this.calls + " and still reading. ";
     if (!this.cfg.propertySearch) {
       return lead + "If you can answer from what you have read, answer now and say what you could not check.";

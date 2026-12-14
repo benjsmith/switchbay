@@ -190,7 +190,11 @@ def test_spawn_env_injects_anthropic_key(tmp_path: Path, monkeypatch):
     assert env["ANTHROPIC_API_KEY"] == "sk-ant-test"
     # The curator's core tools ride along with the node's own list.
     from switchbay.kernel.packages import CURATOR_CORE_TOOLS
-    assert env["SWITCHBAY_PACKAGE_TOOLS"] == ",".join(["ce_query", *CURATOR_CORE_TOOLS])
+    # A list with no CURATE wave tool is a question-answering node, which
+    # is also offered find_wiki_pages.
+    assert env["SWITCHBAY_PACKAGE_TOOLS"] == ",".join(
+        ["ce_query", *CURATOR_CORE_TOOLS, "find_wiki_pages"]
+    )
 
 
 def test_pi_binary_env(monkeypatch, tmp_path: Path):

@@ -3,6 +3,34 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-14 — v0.30.1
+
+**Migration:** none. Pi stays opt-in and the rail stays the default.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.3.0.
+
+### Fixed
+
+- **A Pi node that answers a question is offered `find_wiki_pages`.** A node that
+  runs in the curator package gets only the tools that are both requested and
+  in the package's list, and the property search is not in that list. On a
+  live rerun of the BioCure question "Which people have their office in
+  Wilmington, Delaware?", the node therefore never saw the tool, and took 76
+  calls and $0.33. The same question, with the tool offered, took 12 calls
+  and $0.05, and its first call was the property search. A curator node whose
+  requested tools include no CURATE wave tool is answering a question, and now
+  gets `find_wiki_pages` as well. A CURATE wave, and a curator node with no
+  requested list, get exactly the tools they got before. The rail path for
+  these nodes already kept the tool.
+- **The question-answering nudge no longer misses its thresholds.** It fired
+  only when the call count was exactly 40, 50, 60 and so on. Calls made
+  together in one turn move the count by more than one, and in the same run
+  the counts read 2, 49, 64, 76, so it never fired. It now fires on the first
+  footer whose count is at least 40, and again on the first footer that
+  reaches each further 10 calls, once per threshold.
+
 ## 2026-12-14 — v0.30.0
 
 **Migration:** none required. Pi stays opt-in and the rail stays the default. Wiki health is on by default (`wiki_health_checks`), and with no `curate_usage_cap` set a fix starts by itself and uses a curate run. Set the cap to be asked first, or turn the checks off in Settings › Wiki health.

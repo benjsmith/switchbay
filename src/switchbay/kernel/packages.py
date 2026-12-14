@@ -428,12 +428,39 @@ def blocks_native_writes(writes: str | None) -> bool:
     return str(writes or "") in {WRITES_NONE, WRITES_REVIEW}
 
 
+# Tools that only a CURATE wave uses. A curator node whose requested list
+# has none of them is answering a question, not running a wave.
+CURATE_WAVE_TOOLS: frozenset[str] = frozenset({
+    "ce_wave_prime", "ce_evolve_guard", "ce_dispatch_worker", "ce_run",
+    "ce_sweep", "ce_ingest", "ce_graph_rebuild", "ce_lint", "ce_planner",
+    "ce_score_diff", "ce_scrub_check", "ce_tables", "ce_figures",
+    "ce_epoch_summary", "ce_scan", "ce_naming", "ce_wiki_commit",
+    "ce_wave_finish", "propose_wiki_page", "propose_page_edit",
+})
+
+# Offered to a curator node that is answering a question. The curator
+# package leaves it out of its own lists so a CURATE wave sees the same
+# tools as before.
+QA_EXTRA_TOOLS: tuple[str, ...] = ("find_wiki_pages",)
+
+
+def is_curator_question(package_id: str, requested: list[str] | tuple[str, ...] | None) -> bool:
+    """A curator-package node with a requested tool list and no wave tool."""
+    if package_id != CURATOR_ID or not requested:
+        return False
+    return not any(str(t) in CURATE_WAVE_TOOLS for t in requested)
+
+
 def package_tool_names(
     package_id: str,
     requested: list[str] | tuple[str, ...] | None = None,
 ) -> list[str]:
     """Runtime tool list: requested ∩ package plus the package's core
-    tools, or the package contract when nothing is requested."""
+    tools, or the package contract when nothing is requested.
+
+    A curator node that is answering a question also gets
+    find_wiki_pages, which the curator package does not list. A CURATE
+    wave, or a curator node with no requested list, is unchanged."""
     pkg = get_package(package_id)
     if pkg is None:
         return [str(t) for t in (requested or []) if t]
@@ -441,4 +468,7 @@ def package_tool_names(
         return list(pkg.tools)
     allowed = set(pkg.tools)
     names = [str(t) for t in requested if t and str(t) in allowed]
-    return names + [t for t in pkg.core_tools if t not in names]
+    names += [t for t in pkg.core_tools if t not in names]
+    if is_curator_question(package_id, requested):
+        names += [t for t in QA_EXTRA_TOOLS if t not in names]
+    return names
