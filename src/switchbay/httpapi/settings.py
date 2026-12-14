@@ -59,6 +59,9 @@ async def handle_settings_get(request: web.Request) -> web.Response:
         # The Graph tab is CE's viewer through /embed/ce. Without a CE
         # install the shell hides it; Files, RAG, Agents keep working.
         "ce_graph": cebridge.graph_availability(workspace),
+        "wiki_health_checks": app_settings.get_wiki_health_checks(),
+        "wiki_health_model_check": app_settings.get_wiki_health_model_check(),
+        "curate_usage_cap": app_settings.get_curate_usage_cap(),
     })
 
 async def handle_settings_post(request: web.Request) -> web.Response:
@@ -89,6 +92,21 @@ async def handle_settings_post(request: web.Request) -> web.Response:
             app_settings.set_desk_max_live_workers(int(body["desk_max_live_workers"]))
         except (TypeError, ValueError) as e:
             return web.json_response({"error": str(e)}, status=400)
+    if "curate_usage_cap" in body:
+        raw = body["curate_usage_cap"]
+        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int)):
+            return web.json_response(
+                {"error": "curate_usage_cap must be a whole number or null"},
+                status=400,
+            )
+        try:
+            app_settings.set_curate_usage_cap(raw)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+    if "wiki_health_checks" in body:
+        app_settings.set_wiki_health_checks(bool(body["wiki_health_checks"]))
+    if "wiki_health_model_check" in body:
+        app_settings.set_wiki_health_model_check(bool(body["wiki_health_model_check"]))
     if "orchestration_denied_models" in body:
         raw = body["orchestration_denied_models"]
         if raw is None:
@@ -161,9 +179,18 @@ async def handle_settings_post(request: web.Request) -> web.Response:
     return await handle_settings_get(request)
 
 async def handle_core_skills_status(request: web.Request) -> web.Response:
-    """C1 shared status: CE + okstratr + wiki_build."""
+    """C1 shared status: CE + okstratr + wiki_build, plus wiki_health."""
+    from switchbay.httpapi import wiki_health
     workspace: Path = request.app["workspace"]
-    return web.json_response(core_skills.status(workspace))
+    out = core_skills.status(workspace)
+    try:
+        out["wiki_health"] = await asyncio.to_thread(
+            wiki_health._wiki_health_status, request.app, workspace,
+        )
+    except Exception:  # noqa: BLE001 — status must not fail on a bad state file
+        log.exception("wiki health status failed")
+        out["wiki_health"] = {"state": "unchecked", "findings": 0}
+    return web.json_response(out)
 
 async def handle_okstratr_host_notify(request: web.Request) -> web.Response:
     """C2 path-native notify: okstratr → Switchbay rail (protocol.notice)."""

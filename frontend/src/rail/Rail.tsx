@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { marked } from "marked";
 import { sanitizeHtml } from "../lib/sanitizeHtml";
-import type { ParsedKind } from "../ws";
+import type { ParsedKind, WikiHealthSummary } from "../ws";
 import ProviderPicker from "./ProviderPicker";
 import PtyThreadSurface, { type TerminalWsApi } from "./PtyThreadSurface";
 import VoiceButton from "./VoiceButton";
@@ -87,6 +87,30 @@ export type RailEntry =
       charter_path: string;
       proposal: string;
       state: "pending" | "accepted" | "dismissed";
+    }
+  | {
+      id: number;
+      /** Wiki health found issues and a curate usage cap is set:
+       *  approve starts a targeted curate for them, dismiss leaves
+       *  them for a week. */
+      source: "wiki_health";
+      wh_id: string;
+      summary: WikiHealthSummary;
+      cap: number | null;
+      runs_today: number;
+      state: "pending" | "approved" | "dismissed" | "resolved";
+    }
+  | {
+      id: number;
+      /** A manual curate waits: today's usage has reached 80% of the
+       *  curate usage cap. Raise the cap or keep it. */
+      source: "curate_cap";
+      cc_id: string;
+      args: string;
+      cap: number | null;
+      used_today: number;
+      usage: string;
+      state: "pending" | "started" | "stopped" | "replaced";
     }
   | {
       id: number;
@@ -958,6 +982,12 @@ export default function Rail({
           if (e.source === "decision") {
             return <DecisionRow key={e.id} entry={e} />;
           }
+          if (e.source === "wiki_health") {
+            return <WikiHealthRow key={e.id} entry={e} />;
+          }
+          if (e.source === "curate_cap") {
+            return <CurateCapRow key={e.id} entry={e} />;
+          }
           if (e.source === "provider_retry") {
             return <ProviderRetryRow key={e.id} entry={e} />;
           }
@@ -1571,6 +1601,246 @@ export function DecisionRow(props: {
         {settled && (
           <span className="sy-rail-permission-resolved">
             {entry.state === "accepted" ? "✓ charter amended" : "✗ dismissed (note kept)"}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+
+/** Wiki health approval card. Shown only when a curate usage cap is
+ *  set; without one the fix starts on its own and a notice says so. */
+export function WikiHealthRow(props: {
+  entry: Extract<RailEntry, { source: "wiki_health" }>;
+}) {
+  const { entry } = props;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const decide = async (decision: "approve" | "dismiss") => {
+    if (busy || entry.state !== "pending") return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await fetch("/api/wiki-health/decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: entry.wh_id, decision }),
+      });
+      if (!r.ok) {
+        const b = await r.json().catch(() => ({} as { error?: string }));
+        setErr(b.error || ("HTTP " + r.status));
+      }
+      // Settled state arrives via wiki_health.review_resolved.
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const s = entry.summary;
+  const settled = entry.state !== "pending";
+  const capNote = entry.cap === null
+    ? ""
+    : " " + entry.runs_today + " of " + entry.cap
+      + (entry.cap === 1 ? " curate" : " curates") + " used today.";
+  return (
+    <div
+      className={
+        "sy-rail-entry sy-rail-permission"
+        + (entry.state === "approved" ? " sy-rail-permission--approved" : "")
+        + (entry.state === "dismissed" || entry.state === "resolved" ? " sy-rail-permission--denied" : "")
+      }
+    >
+      <span className="sy-rail-prefix" data-kind="permission">§</span>
+      <div className="sy-rail-permission-body">
+        <div className="sy-rail-permission-head">
+          <span className="sy-rail-permission-tool">
+            Wiki health: {s.total} {s.total === 1 ? "issue" : "issues"} on {s.pages}{" "}
+            {s.pages === 1 ? "page" : "pages"}
+          </span>
+        </div>
+        <div className="sy-rail-decision-text">
+          A targeted curate would fix: {s.text}.{capNote}
+        </div>
+        <details className="sy-rail-decision-proposal">
+          <summary>examples</summary>
+          <ul className="sy-rail-wiki-health-list">
+            {s.groups.map((g) => (
+              <li key={g.kind}>
+                {g.count} {g.label}
+                <ul>
+                  {g.examples.map((x, i) => (
+                    <li key={i}>
+                      <code>{x.page}</code>: <code>{x.target}</code>
+                      {x.suggestion ? <> → <code>{x.suggestion}</code></> : null}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        </details>
+        {!settled && (
+          <div className="sy-rail-permission-actions">
+            <button
+              type="button"
+              className="sy-rail-permission-btn sy-rail-permission-btn--approve"
+              disabled={busy}
+              onClick={() => void decide("approve")}
+              title="Start a background curate that fixes only these issues"
+            >
+              Fix in the background
+            </button>
+            <button
+              type="button"
+              className="sy-rail-permission-btn sy-rail-permission-btn--deny"
+              disabled={busy}
+              onClick={() => void decide("dismiss")}
+              title="Leave these issues; wiki health won't ask about them again for a week"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+        {err && <span className="sy-rail-permission-resolved">{err}</span>}
+        {settled && (
+          <span className="sy-rail-permission-resolved">
+            {entry.state === "approved" ? "✓ fixing in the background"
+              : entry.state === "dismissed" ? "✗ dismissed"
+              : "no longer needed"}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+
+/** Curate usage cap card, shown before a manual curate starts when
+ *  today's usage has reached 80% of the cap. */
+export function CurateCapRow(props: {
+  entry: Extract<RailEntry, { source: "curate_cap" }>;
+}) {
+  const { entry } = props;
+  const [busy, setBusy] = useState(false);
+  const [raising, setRaising] = useState(false);
+  const [newCap, setNewCap] = useState(entry.cap === null ? "" : String(entry.cap + 1));
+  const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  const decide = async (decision: "raise" | "keep", cap?: number) => {
+    if (busy || entry.state !== "pending") return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await fetch("/api/curate-cap/decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cap === undefined ? { id: entry.cc_id, decision } : { id: entry.cc_id, decision, cap }),
+      });
+      const b = await r.json().catch(() => ({} as { error?: string; message?: string }));
+      if (!r.ok) setErr(b.error || ("HTTP " + r.status));
+      else if (b.message) setNote(b.message);
+      // Settled state arrives via curate_cap.review_resolved.
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const raise = () => {
+    const n = Number(newCap.trim());
+    if (newCap.trim() === "" || !Number.isInteger(n) || n < 0) {
+      setErr("Enter a whole number for the new cap.");
+      return;
+    }
+    void decide("raise", n);
+  };
+
+  const settled = entry.state !== "pending";
+  return (
+    <div
+      className={
+        "sy-rail-entry sy-rail-permission"
+        + (entry.state === "started" ? " sy-rail-permission--approved" : "")
+        + (entry.state === "stopped" || entry.state === "replaced" ? " sy-rail-permission--denied" : "")
+      }
+    >
+      <span className="sy-rail-prefix" data-kind="permission">⏳</span>
+      <div className="sy-rail-permission-body">
+        <div className="sy-rail-permission-head">
+          <span className="sy-rail-permission-tool">
+            Curate usage cap: {entry.usage}
+          </span>
+        </div>
+        <div className="sy-rail-decision-text">
+          This curate{entry.args ? <> (<code>{entry.args}</code>)</> : null} has not started.
+          Raise the cap, or keep it?
+        </div>
+        {!settled && !raising && (
+          <div className="sy-rail-permission-actions">
+            <button
+              type="button"
+              className="sy-rail-permission-btn sy-rail-permission-btn--approve"
+              disabled={busy}
+              onClick={() => { setErr(null); setRaising(true); }}
+              title="Set a higher curate usage cap, then start this curate"
+            >
+              Raise cap
+            </button>
+            <button
+              type="button"
+              className="sy-rail-permission-btn"
+              disabled={busy}
+              onClick={() => void decide("keep")}
+              title="Keep the cap: start if there is room left today, otherwise don't start"
+            >
+              Keep cap
+            </button>
+          </div>
+        )}
+        {!settled && raising && (
+          <div className="sy-rail-permission-actions">
+            <label htmlFor={"sy-curate-cap-" + entry.cc_id}>New cap (runs a day)</label>
+            <input
+              id={"sy-curate-cap-" + entry.cc_id}
+              type="number"
+              min={entry.used_today + 1}
+              value={newCap}
+              className="sy-settings-input"
+              style={{ width: 72 }}
+              disabled={busy}
+              onChange={(e) => setNewCap(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") raise(); }}
+            />
+            <button
+              type="button"
+              className="sy-rail-permission-btn sy-rail-permission-btn--approve"
+              disabled={busy}
+              onClick={raise}
+            >
+              Raise and start
+            </button>
+            <button
+              type="button"
+              className="sy-rail-permission-btn"
+              disabled={busy}
+              onClick={() => { setRaising(false); setErr(null); }}
+            >
+              Back
+            </button>
+          </div>
+        )}
+        {err && <span className="sy-rail-permission-resolved">{err}</span>}
+        {note && settled && <span className="sy-rail-permission-resolved">{note}</span>}
+        {settled && !note && (
+          <span className="sy-rail-permission-resolved">
+            {entry.state === "started" ? "✓ curate started"
+              : entry.state === "stopped" ? "✗ curate not started" : "replaced by a newer request"}
           </span>
         )}
       </div>

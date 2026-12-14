@@ -476,6 +476,22 @@ from .httpapi.watch import (
     handle_decision_decide,
 )
 
+from .httpapi.wiki_health import (
+    _wiki_health_curate_active,
+    _wiki_health_pick_provider,
+    _wiki_health_model_complete,
+    _wiki_health_start_fix,
+    _wiki_health_review_message,
+    _wiki_health_prime,
+    _wiki_health_loop,
+    _wiki_health_service,
+    _wiki_health_status,
+    handle_wiki_health_get,
+    handle_wiki_health_check,
+    handle_wiki_health_pending,
+    handle_wiki_health_decide,
+)
+
 from .httpapi.dispatch_surface import (
     _make_dispatch_error_surface,
     _dispatch_verb,
@@ -1438,6 +1454,14 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/curator-profile", handle_curator_profile_post)
     app.router.add_post("/api/curator-profile/draft", handle_curator_profile_draft)
     app.router.add_get("/api/decisions/pending", handle_decisions_pending)
+    app.router.add_get("/api/wiki-health", handle_wiki_health_get)
+    app.router.add_get("/api/wiki-health/pending", handle_wiki_health_pending)
+    app.router.add_post("/api/wiki-health/check", handle_wiki_health_check)
+    app.router.add_post("/api/wiki-health/decide", handle_wiki_health_decide)
+    from switchbay import curate_usage as _cu
+    app.router.add_get("/api/curate-usage", _cu.handle_curate_usage)
+    app.router.add_get("/api/curate-cap/pending", _cu.handle_curate_cap_pending)
+    app.router.add_post("/api/curate-cap/decide", _cu.handle_curate_cap_decide)
     app.router.add_post("/api/decisions/decide", handle_decision_decide)
     app.router.add_get("/api/proposals/pending", handle_proposals_pending)
     app.router.add_post("/api/proposals/decide", handle_proposal_decide)
@@ -1779,6 +1803,22 @@ def build_app(workspace: Path) -> web.Application:
     async def _start_schedules(_app: web.Application) -> None:
         _app["_schedule_task"] = asyncio.create_task(_schedule_loop(_app))
     app.on_startup.append(_start_schedules)
+
+    # Wiki health: watch the active workspace for changes made outside
+    # Switch Bay, check links and extracted assets, and fix or ask.
+    async def _start_wiki_health(_app: web.Application) -> None:
+        _app["_wiki_health_task"] = asyncio.create_task(_wiki_health_loop(_app))
+
+    async def _stop_wiki_health(_app: web.Application) -> None:
+        t = _app.get("_wiki_health_task")
+        if t:
+            t.cancel()
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+    app.on_startup.append(_start_wiki_health)
+    app.on_cleanup.append(_stop_wiki_health)
 
     async def _stop_power(_app: web.Application) -> None:
         t = _app.get("_power_task")

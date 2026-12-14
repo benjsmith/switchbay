@@ -78,7 +78,10 @@ export default function DesksPanel({ focusedWs }: { focusedWs?: string }) {
         ),
       },
     );
-    if (!r.ok) setError(`HTTP ${r.status}`);
+    if (!r.ok) {
+      const b = await r.json().catch(() => ({} as { error?: string }));
+      setError(b.error || `HTTP ${r.status}`);
+    }
     await reload();
   };
 

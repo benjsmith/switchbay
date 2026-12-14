@@ -270,6 +270,21 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                                 extra_pid, extra_model = _daemon_ns._ce_action_provider(
                                     request.app["workspace"],
                                 )
+                            if desk_spec.get("task_kind") == "curation":
+                                from switchbay import curate_usage
+                                held = await curate_usage.manual_gate(
+                                    request.app, Path(request.app["workspace"]),
+                                    prompt=sargs.strip(), via="slash",
+                                    preference=pref, provider=extra_pid,
+                                    model=extra_model,
+                                )
+                                if held is not None:
+                                    await ws.send_json(protocol.notice(
+                                        f"/{slash} is waiting for your choice on the rail: "
+                                        f"{held['usage']}.",
+                                        kind="slash",
+                                    ))
+                                    continue
                             _daemon_ns._launch_desk(
                                 request.app, desk_spec,
                                 prompt=sargs.strip(),

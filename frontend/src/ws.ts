@@ -480,6 +480,69 @@ export type DecisionReviewResolved = {
   decision: "accept" | "dismiss";
 };
 
+/** Wiki health: counts per kind with a few examples. */
+export type WikiHealthSummary = {
+  total: number;
+  pages: number;
+  text: string;
+  groups: {
+    kind: string;
+    label: string;
+    count: number;
+    examples: { page: string; target: string; suggestion: string }[];
+  }[];
+};
+
+/** Wiki health found issues and a curate usage cap is set, so it asks
+ *  before starting a targeted curate. */
+export type WikiHealthReview = {
+  type: "wiki_health.review";
+  id: string;
+  workspace: string;
+  created: number;
+  summary: WikiHealthSummary;
+  cap: number | null;
+  runs_today: number;
+};
+
+export type WikiHealthReviewResolved = {
+  type: "wiki_health.review_resolved";
+  id: string;
+  decision: "approve" | "dismiss" | "resolved" | "superseded";
+};
+
+/** A manual curate waits before it starts: a curate usage cap is set and
+ *  today's usage has reached 80% of it. */
+export type CurateCapReview = {
+  type: "curate_cap.review";
+  id: string;
+  workspace: string;
+  args: string;
+  source: string;
+  created: number;
+  cap: number | null;
+  used_today: number;
+  remaining: number | null;
+  usage: string;
+  over_cap: boolean;
+  keep_proceeds: boolean;
+};
+
+export type CurateCapReviewResolved = {
+  type: "curate_cap.review_resolved";
+  id: string;
+  decision: "raise" | "keep" | "superseded";
+  status: "started" | "stopped" | "replaced";
+};
+
+/** Wiki health status after a check, for the Settings panel. */
+export type WikiHealthStatusMsg = {
+  type: "wiki_health.status";
+  workspace: string;
+  state: "unchecked" | "healthy" | "issues";
+  findings: number;
+};
+
 /** A provisional wiki page landed in the Reviews tab (not the rail). */
 export type PageProposalReview = {
   type: "page_proposal_review" | "page_proposal_queued";
@@ -659,6 +722,11 @@ export type ServerMessage =
   | ThreadProjectChanged
   | DecisionReview
   | DecisionReviewResolved
+  | WikiHealthReview
+  | WikiHealthReviewResolved
+  | WikiHealthStatusMsg
+  | CurateCapReview
+  | CurateCapReviewResolved
   | PageProposalReview
   | PageProposalResolved
   | ProviderRetryOffer

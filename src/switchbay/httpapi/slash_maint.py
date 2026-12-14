@@ -105,6 +105,8 @@ async def _handle_setup_wiki(
             "then run a curator pass to build out the graph. Load the "
             "curiosity-engine skill first if you haven't."
         )
+        from switchbay import curate_usage
+        await asyncio.to_thread(curate_usage.record_run, workspace, source="setup")
         t = asyncio.create_task(_daemon_ns._dispatch_chat(
             app, ws, prompt, command="curate",
         ))

@@ -282,6 +282,13 @@ async def _fire_schedule(
         for workspace in targets:
             try:
                 if kind == "desk" and spec is not None:
+                    if spec.get("task_kind") == "curation":
+                        from switchbay import curate_usage
+                        blocked = curate_usage.automatic_blocked(workspace, "Scheduled curate")
+                        if blocked:
+                            await _daemon_ns._broadcast(app, protocol.notice(
+                                blocked, kind="curate_cap", workspace=str(workspace)))
+                            continue
                     _daemon_ns._seat_desk_now(workspace, spec, sargs)
                     rid = await _daemon_ns._run_desk(
                         app, spec, prompt=sargs,

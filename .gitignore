@@ -82,5 +82,7 @@ samples/**/vault.db
 samples/**/.curator/
 samples/**/wiki-history.bundle
 samples/**/vault/*.extracted.md
+# The ml-walkthrough demo cites its extractions, so it ships them.
+!samples/ml-walkthrough/vault/*.extracted.md
 samples/**/vault/raw/
 samples/**/uv.toml
