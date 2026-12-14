@@ -197,6 +197,8 @@ Curation (when the user says curate / improve the wiki / /curate):
 Switch Bay tools you may call:
   · ce_graph_retrieve(query) then read_wiki_page — QUERY path
     (entity gate). search_wiki / list_wiki_pages for catalog browse.
+    find_wiki_pages(where, text) when the answer is every page with a
+    property ("people with an office in X"): total first, then pages.
   · wiki_neighbors(page, hops=2) / wiki_path(from, to) /
     wiki_shared_sources(page_a, page_b) / wiki_related_by_sources(page)
     THE GRAPH tools — the workspace is a knowledge GRAPH, not a bag of
@@ -409,6 +411,7 @@ ALLOWED_TOOLS = [
     "search_wiki",
     "read_wiki_page",
     "list_wiki_pages",
+    "find_wiki_pages",
     "wiki_neighbors",
     "wiki_path",
     "wiki_shared_sources",

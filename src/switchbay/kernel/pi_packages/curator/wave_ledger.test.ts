@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { WaveLedger, canonical, ledgerConfig, READ_CAP } from "./wave_ledger.ts";
+import { WaveLedger, canonical, ledgerConfig, READ_CAP, QA_NUDGE_AT } from "./wave_ledger.ts";
 import type { CallResult } from "./tool_server.ts";
 
 const ok = (result: unknown = {}): CallResult => ({ kind: "answered", outcome: "ok", result, error: "" });
@@ -70,17 +70,18 @@ test("budget line counts every call, repeats included", () => {
   assert.equal(call(l, "list_wiki_pages", {}), "REPEAT #1 [budget: tool call 2 of 10]");
 });
 
-test("outside a CURATE wave there are no nudges and no read cap", () => {
+test("outside a CURATE wave there are no curate nudges and no read cap, and nothing is said before call 40", () => {
   const l = ledger();
-  for (let i = 0; i < 40; i++) assert.doesNotMatch(read(l, i), /REFUSED|nothing written|No page/);
-  assert.equal(l.footer(), "[budget: tool call 40 of 120]");
+  for (let i = 0; i < 39; i++) assert.doesNotMatch(read(l, i), /REFUSED|nothing written|No page/);
+  assert.equal(l.footer(), "[budget: tool call 39 of 120]");
 });
 
 test("thresholds follow the budget but never exceed 15, 25 and 10", () => {
-  assert.deepEqual(ledgerConfig(120, 1), { maxToolCalls: 120, maxResultChars: 1, maxReadsBeforeWrite: READ_CAP, firstNudgeAt: 15, bluntNudgeAt: 25 });
+  assert.deepEqual(ledgerConfig(120, 1), { maxToolCalls: 120, maxResultChars: 1, maxReadsBeforeWrite: READ_CAP, firstNudgeAt: 15, bluntNudgeAt: 25, qaNudgeAt: QA_NUDGE_AT, propertySearch: true });
   const small = ledgerConfig(20, 1);
   assert.equal(small.firstNudgeAt, 8);
   assert.equal(small.bluntNudgeAt, 12);
+  assert.equal(small.qaNudgeAt, 8);
 });
 
 test("nudges land at call 15 and call 25 while nothing is written", () => {
@@ -180,4 +181,65 @@ test("replay of L1 run 1 (committed in the real run)", () => {
 
 test("replay of L1 run 2 (cut off at the cap in the real run)", () => {
   assert.deepEqual(replay("L1-r2"), { firstNudge: 15, bluntNudge: 25, firstRefused: 21, refusedBeforeWrite: 26, firstWrite: 49 });
+});
+
+// Question answering: no wave, and nothing but reads.
+const ask = (l: WaveLedger, i: number, tool = "search_wiki") => call(l, tool, { query: "q" + i });
+
+test("a question-answering run is nudged toward property search at call 40 and every 10 calls after", () => {
+  const l = ledger();
+  const footers: string[] = [];
+  for (let i = 1; i <= 60; i++) footers.push(ask(l, i));
+  for (const n of [1, 15, 25, 39, 41, 49, 51, 59]) assert.doesNotMatch(footers[n - 1], /find_wiki_pages/, "call " + n);
+  assert.match(footers[39], /^\[budget: tool call 40 of 120\] Call 40 and still reading\./);
+  assert.match(footers[39], /find_wiki_pages with where and text/);
+  assert.match(footers[39], /For a count, read total/);
+  assert.match(footers[49], /call 50 of 120\] Call 50 and still reading/);
+  assert.match(footers[59], /call 60 of 120\] Call 60 and still reading/);
+});
+
+test("the question-answering nudge never fires on the curate-wave counts or reads cap", () => {
+  const l = primed();
+  const footers: string[] = [];
+  for (let i = 2; i <= 45; i++) footers.push(call(l, "list_wiki_pages", { type: "t" + i }));
+  assert.ok(footers.every((f) => !/still reading|find_wiki_pages/.test(f)));
+  assert.match(footers[39], /Call 41 and nothing written/);
+  assert.match(footers[12], /call 14 of 120\]$/);
+  assert.match(footers[13], /No page written yet/);
+});
+
+test("a run that has produced something is not nudged to stop reading", () => {
+  const l = ledger();
+  for (let i = 1; i <= 10; i++) ask(l, i);
+  call(l, "create_report", { title: "r" });
+  for (let i = 12; i <= 50; i++) assert.doesNotMatch(ask(l, i), /still reading/);
+  const failedOnly = ledger();
+  call(failedOnly, "save_plot", { name: "p" }, failed({ ok: false }));
+  for (let i = 2; i <= 39; i++) ask(failedOnly, i);
+  assert.match(ask(failedOnly, 40), /Call 40 and still reading/);
+});
+
+test("the nudge names find_wiki_pages only when the node has it", () => {
+  const l = new WaveLedger(ledgerConfig(120, 50, false));
+  for (let i = 1; i < 40; i++) ask(l, i);
+  const text = ask(l, 40);
+  assert.match(text, /Call 40 and still reading\. If you can answer from what you have read, answer now/);
+  assert.doesNotMatch(text, /find_wiki_pages/);
+});
+
+test("a small call budget pulls the question-answering nudge in", () => {
+  const l = ledger(20);
+  const footers: string[] = [];
+  for (let i = 1; i <= 9; i++) footers.push(ask(l, i));
+  assert.doesNotMatch(footers[6], /still reading/);
+  assert.match(footers[7], /call 8 of 20\] Call 8 and still reading/);
+});
+
+test("find_wiki_pages is a read: a repeat gets a pointer and a curate wave counts it as evidence", () => {
+  const l = ledger();
+  call(l, "find_wiki_pages", { where: { office: "x" } });
+  assert.match(call(l, "find_wiki_pages", { where: { office: "x" } }), /^REPEAT #1/);
+  const w = primed();
+  for (let i = 1; i <= READ_CAP; i++) call(w, "find_wiki_pages", { text: "t" + i });
+  assert.match(call(w, "find_wiki_pages", { text: "t11" }), /^REFUSED read cap reached/);
 });

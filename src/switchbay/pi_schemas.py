@@ -23,7 +23,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-SHARED_TOOLS: tuple[str, ...] = ("create_slideshow", "list_wiki_pages", "save_plot")
+SHARED_TOOLS: tuple[str, ...] = (
+    "create_slideshow", "find_wiki_pages", "list_wiki_pages", "save_plot",
+)
 
 SCHEMA_FILE = (
     Path(__file__).resolve().parent

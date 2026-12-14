@@ -7,12 +7,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSharedTools } from "./shared_schemas.ts";
 
-type Schema = { type?: string; required?: string[]; properties?: Record<string, Schema>; items?: Schema };
+type Schema = {
+  type?: string;
+  description?: string;
+  required?: string[];
+  properties?: Record<string, Schema>;
+  additionalProperties?: Schema;
+  items?: Schema;
+};
 
 const byName = () => Object.fromEntries(loadSharedTools().map((t) => [t.name, t]));
 
-test("the shared tools are the three the Pi pack does not describe itself", () => {
-  assert.deepEqual(Object.keys(byName()).sort(), ["create_slideshow", "list_wiki_pages", "save_plot"]);
+test("the shared tools are the four the Pi pack does not describe itself", () => {
+  assert.deepEqual(Object.keys(byName()).sort(), ["create_slideshow", "find_wiki_pages", "list_wiki_pages", "save_plot"]);
 });
 
 test("a slide can carry every field create_slideshow asks a deck to use", () => {
@@ -37,6 +44,22 @@ test("list_wiki_pages can be paged and filtered", () => {
   assert.equal(props.limit?.type, "integer");
   assert.equal(props.offset?.type, "integer");
   assert.equal(props.type?.type, "string");
+});
+
+test("find_wiki_pages filters on property values, takes no required field and can be paged", () => {
+  const tool = byName().find_wiki_pages;
+  const params = tool.parameters as Schema;
+  assert.equal(params.required, undefined);
+  assert.equal(params.properties?.where?.type, "object");
+  assert.equal(params.properties?.where?.additionalProperties?.type, "string");
+  for (const field of ["text", "path_prefix"]) assert.equal(params.properties?.[field]?.type, "string");
+  for (const field of ["limit", "offset"]) assert.equal(params.properties?.[field]?.type, "integer");
+  assert.match(tool.description, /total/);
+});
+
+test("a slide's cite field says to use a wiki-relative slug", () => {
+  const slide = (byName().create_slideshow.parameters as Schema).properties?.slides?.items;
+  assert.match(slide?.properties?.cite?.description ?? "", /wiki-relative slug .*concepts\/x/);
 });
 
 test("a malformed schema file stops the pack with the tool's name", () => {

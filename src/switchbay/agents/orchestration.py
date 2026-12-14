@@ -42,6 +42,7 @@ READ_ONLY_TOOLS: tuple[str, ...] = (
     "search_wiki",
     "read_wiki_page",
     "list_wiki_pages",
+    "find_wiki_pages",
     "wiki_neighbors",
     "wiki_path",
     "wiki_shared_sources",

@@ -300,7 +300,7 @@ flowchart LR
   tool** — writes stage, they never destroy.
 - **Grounding**: the rail answers "what do we know about X?" via
   read-only **wiki tools** (`search_wiki` / `read_wiki_page` /
-  `list_wiki_pages` / `wiki_neighbors`) — provably-safe reads never
+  `list_wiki_pages` / `find_wiki_pages` / `wiki_neighbors`) — provably-safe reads never
   interrupt you with a permission card.
 
 ---
