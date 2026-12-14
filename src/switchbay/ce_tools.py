@@ -1142,7 +1142,10 @@ register(Tool(
         "CURATE Phase 1 (mechanical): evolve_guard snapshot, scan, "
         "epoch_summary, planner pick-mode. Call at /curate start. "
         "Optional mode overrides pick-mode (tables, figures, numeric, "
-        "repair, …). Then execute that mode's Phase 2."
+        "repair, …). Returns a brief too: page counts by type, titles of "
+        "existing concepts and analyses, most linked pages, worst pages "
+        "and, in create mode, cited vault sources with their citing pages. "
+        "Then execute that mode's Phase 2."
     ),
     input_schema={
         "type": "object",

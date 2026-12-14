@@ -43,3 +43,24 @@ def test_naming_script_is_exempt_from_the_read_cap_in_the_ledger():
 
 def test_ledger_documents_its_defaults():
     assert (_const("READ_CAP"), _const("FIRST_NUDGE_AT"), _const("BLUNT_NUDGE_AT")) == (10, 15, 25)
+
+
+def test_plan_points_the_wave_at_the_prime_brief_and_one_skill_section():
+    flat = " ".join(CURATE_PI_PLAN.split())
+    assert 'a "brief" with the page counts by type' in flat
+    assert "Do not list pages by type" in flat
+    assert "ce_epoch_summary or the ce_sweep candidate verbs" in flat
+    assert 'load_skill the "Wiki page format" section once' in flat
+
+
+def test_plan_does_not_still_tell_the_wave_to_load_a_section_for_the_mode():
+    flat = " ".join(CURATE_PI_PLAN.split())
+    assert "load_skill one section for that mode only" not in flat
+
+
+def test_rail_orchestrator_names_the_brief():
+    from switchbay.ce_protocol import CURATE_ORCHESTRATOR
+
+    flat = " ".join(CURATE_ORCHESTRATOR.split())
+    assert "ce_wave_prime also returns a brief" in flat
+    assert "before listing directories or grepping the wiki" in flat

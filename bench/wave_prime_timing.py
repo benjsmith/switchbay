@@ -9,13 +9,15 @@ curiosity-engine scripts come from the usual place (SWITCHBAY_CE_ROOT, or
 an installed skill).
 
 Prints how long each step of a wave start takes, then the whole
-ce_wave_prime call, and exits 1 when the call fails or runs past the limit.
+ce_wave_prime call with the size of its result and of the brief in it, and
+exits 1 when the call fails or runs past the limit.
 The score cache is removed first, so the time is that of a first wave.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
@@ -51,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     result = ce_host.wave_prime(ws, {})
     elapsed = time.monotonic() - start
     print(f"{'ce_wave_prime':14} {elapsed:7.1f} s  ok={result.get('ok')} mode={result.get('mode')!r}")
+    brief = result.get("brief")
+    print(f"result {len(json.dumps(result))} chars, brief {len(json.dumps(brief)) if brief else 0} chars")
     if not result.get("ok"):
         print(f"ce_wave_prime failed: {result.get('reason') or result.get('planner')}", file=sys.stderr)
         return 1
