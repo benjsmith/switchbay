@@ -180,3 +180,68 @@ def set_proxied_skill_embeds(value: bool) -> None:
     data = load()
     data["proxied_skill_embeds"] = bool(value)
     save(data)
+
+
+# Wiki health checks (see wiki_health_watch):
+#   * "wiki_health_checks" (default true) — watch the active workspace's
+#     wiki, vault and app folders and check links, figure images and
+#     extracted tables when something changes on disk.
+#   * "wiki_health_model_check" (default true) — send the findings the
+#     checker cannot settle to one short model call. It uses the curate
+#     model on a subscription or local provider; it never uses a paid
+#     API key unless "wiki_health_model_check_allow_api" is true.
+def get_wiki_health_checks() -> bool:
+    return bool(load().get("wiki_health_checks", True))
+
+
+def set_wiki_health_checks(value: bool) -> None:
+    data = load()
+    data["wiki_health_checks"] = bool(value)
+    save(data)
+
+
+def get_wiki_health_model_check() -> bool:
+    return bool(load().get("wiki_health_model_check", True))
+
+
+def set_wiki_health_model_check(value: bool) -> None:
+    data = load()
+    data["wiki_health_model_check"] = bool(value)
+    save(data)
+
+
+def get_wiki_health_model_check_allow_api() -> bool:
+    return bool(load().get("wiki_health_model_check_allow_api", False))
+
+
+# "curate_usage_cap" — the most curate runs per day that Switch Bay may
+# start for wiki health fixes. Unset (the default) means no cap: a fix
+# starts in the background on its own. When a cap is set, every fix
+# waits for approval on a rail card, and approvals stop at the cap until
+# the next day (local time).
+def get_curate_usage_cap() -> int | None:
+    raw = load().get("curate_usage_cap")
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return max(0, n)
+
+
+def set_curate_usage_cap(value: int | None) -> int | None:
+    data = load()
+    if value is None:
+        data.pop("curate_usage_cap", None)
+        save(data)
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("curate_usage_cap must be a whole number or null")
+    n = value
+    if n < 0:
+        raise ValueError("curate_usage_cap cannot be negative")
+    data["curate_usage_cap"] = n
+    save(data)
+    return n
+

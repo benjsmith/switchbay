@@ -106,7 +106,13 @@ def _provider_is_local(pid: str) -> bool:
 def _curate_wave_prime_system(
     workspace: Path, args: str, *, local: bool,
 ) -> str:
-    """Inject CE Phase 1 (pick-mode) for capable /curate. Local skips."""
+    """Inject CE Phase 1 (pick-mode) for capable /curate. Local skips.
+
+    `/curate health` is a wave with its scope already decided: the wiki
+    health findings go in instead of CE's planner output."""
+    if (args or "").strip().lower() == "health":
+        from switchbay.httpapi import wiki_health
+        return wiki_health.health_prime(workspace)
     if local:
         return ""
     from switchbay import ce_host
@@ -146,6 +152,11 @@ def _ce_action_prompt(
     a = args.strip()
     if n in ("curate", "curator"):
         mode = a.split(None, 1)[0].lower() if a else ""
+        if a.lower() == "health":
+            from switchbay.httpapi.wiki_health import HEALTH_CURATE_PROMPT
+            if local:
+                return HEALTH_CURATE_PROMPT + " " + _daemon_ns._LOCAL_CURATE_HOWTO
+            return HEALTH_CURATE_PROMPT
         if local:
             focus = (
                 f" Focus on `{mode}` items." if mode in _daemon_ns._CE_CURATE_MODES

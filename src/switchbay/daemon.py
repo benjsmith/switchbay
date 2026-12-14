@@ -1438,6 +1438,11 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/curator-profile", handle_curator_profile_post)
     app.router.add_post("/api/curator-profile/draft", handle_curator_profile_draft)
     app.router.add_get("/api/decisions/pending", handle_decisions_pending)
+    from switchbay.httpapi import wiki_health as _wh
+    app.router.add_get("/api/wiki-health", _wh.handle_wiki_health_get)
+    app.router.add_get("/api/wiki-health/pending", _wh.handle_wiki_health_pending)
+    app.router.add_post("/api/wiki-health/check", _wh.handle_wiki_health_check)
+    app.router.add_post("/api/wiki-health/decide", _wh.handle_wiki_health_decide)
     app.router.add_post("/api/decisions/decide", handle_decision_decide)
     app.router.add_get("/api/proposals/pending", handle_proposals_pending)
     app.router.add_post("/api/proposals/decide", handle_proposal_decide)
@@ -1779,6 +1784,23 @@ def build_app(workspace: Path) -> web.Application:
     async def _start_schedules(_app: web.Application) -> None:
         _app["_schedule_task"] = asyncio.create_task(_schedule_loop(_app))
     app.on_startup.append(_start_schedules)
+
+    # Wiki health: watch the active workspace for changes made outside
+    # Switch Bay, check links and extracted assets, and fix or ask.
+    async def _start_wiki_health(_app: web.Application) -> None:
+        from switchbay.httpapi.wiki_health import wiki_health_loop
+        _app["_wiki_health_task"] = asyncio.create_task(wiki_health_loop(_app))
+
+    async def _stop_wiki_health(_app: web.Application) -> None:
+        t = _app.get("_wiki_health_task")
+        if t:
+            t.cancel()
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+    app.on_startup.append(_start_wiki_health)
+    app.on_cleanup.append(_stop_wiki_health)
 
     async def _stop_power(_app: web.Application) -> None:
         t = _app.get("_power_task")
