@@ -33,7 +33,7 @@ VERIFY_TIMEOUT_S = 120.0
 _ALLOWED_CATEGORIES = ("subscription", "local")
 
 
-def curate_active(app: web.Application, workspace: Path) -> bool:
+def _wiki_health_curate_active(app: web.Application, workspace: Path) -> bool:
     """Any curate run, or a seated Curate desk still working, here."""
     ws = str(workspace)
     for rec in (app.get("runs") or {}).values():
@@ -53,7 +53,7 @@ def curate_active(app: web.Application, workspace: Path) -> bool:
     return False
 
 
-def pick_verify_provider(workspace: Path) -> tuple[str, str | None] | None:
+def _wiki_health_pick_provider(workspace: Path) -> tuple[str, str | None] | None:
     """The model for the check: the cheap ("trivial") rung, else the
     model curate uses, else the default. Only subscription or local
     providers qualify unless the settings allow a paid API key."""
@@ -88,10 +88,10 @@ def pick_verify_provider(workspace: Path) -> tuple[str, str | None] | None:
     return None
 
 
-async def model_complete(workspace: Path, prompt: str) -> str | None:
+async def _wiki_health_model_complete(workspace: Path, prompt: str) -> str | None:
     """One completion on the picked provider, or None when there is none
     allowed or the call fails. Patched in tests."""
-    picked = await asyncio.to_thread(pick_verify_provider, workspace)
+    picked = await asyncio.to_thread(_wiki_health_pick_provider, workspace)
     if picked is None:
         return None
     pid, model = picked
@@ -123,7 +123,7 @@ async def model_complete(workspace: Path, prompt: str) -> str | None:
     return out
 
 
-async def start_fix(app: web.Application, workspace: Path) -> str | None:
+async def _wiki_health_start_fix(app: web.Application, workspace: Path) -> str | None:
     """Seat the Curate desk and run one targeted wave. Patched in tests."""
     spec = _daemon_ns._desk_spec("curate")
     if spec is None:
@@ -207,7 +207,7 @@ class HealthService:
         if not info.get("full"):
             # Pages written while a curate runs are its own writes; only
             # pages someone else changed go to the model check.
-            if not curate_active(self.app, self.workspace):
+            if not _daemon_ns._wiki_health_curate_active(self.app, self.workspace):
                 wiki = self.workspace / "wiki"
                 for p in info.get("paths") or []:
                     try:
@@ -227,7 +227,7 @@ class HealthService:
         if not self._report:
             return
         now = time.time()
-        active = curate_active(self.app, self.workspace)
+        active = _daemon_ns._wiki_health_curate_active(self.app, self.workspace)
         if active:
             self._curate_seen_at = now
         state = await asyncio.to_thread(whw.load_state, self.workspace)
@@ -267,7 +267,7 @@ class HealthService:
             return
         prompt = whw.build_verify_prompt(self.workspace, asked, changed)
         state["last_verify_at"] = now
-        reply = await model_complete(self.workspace, prompt)
+        reply = await _daemon_ns._wiki_health_model_complete(self.workspace, prompt)
         if reply is None:
             return
         self._changed = []
@@ -308,7 +308,7 @@ class HealthService:
 
     async def _run_fix(self) -> None:
         try:
-            await start_fix(self.app, self.workspace)
+            await _daemon_ns._wiki_health_start_fix(self.app, self.workspace)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
@@ -331,7 +331,7 @@ class HealthService:
             "runs_today": whw.runs_today(state, now=now),
         }
         state["pending"] = pend
-        await _daemon_ns._broadcast(self.app, review_message(self.workspace, pend))
+        await _daemon_ns._broadcast(self.app, _wiki_health_review_message(self.workspace, pend))
 
     async def decide(self, card_id: str, decision: str) -> tuple[int, dict[str, Any]]:
         async with self._lock:
@@ -351,7 +351,7 @@ class HealthService:
             cap = app_settings.get_curate_usage_cap()
             if cap is not None and whw.runs_today(state, now=now) >= cap:
                 return 409, {"error": f"today's curate usage cap of {cap} is used up"}
-            if curate_active(self.app, self.workspace):
+            if _daemon_ns._wiki_health_curate_active(self.app, self.workspace):
                 return 409, {"error": "a curate is already running in this workspace"}
             by_id = {str(f.get("id")): f for f in whw.open_findings(self._report, state)}
             findings = [by_id[i] for i in pend.get("ids") or [] if i in by_id]
@@ -389,7 +389,7 @@ class HealthService:
         }))
 
 
-def review_message(workspace: Path, pend: dict[str, Any]) -> dict[str, Any]:
+def _wiki_health_review_message(workspace: Path, pend: dict[str, Any]) -> dict[str, Any]:
     return protocol.custom({
         "type": "wiki_health.review",
         "workspace": str(workspace),
@@ -401,7 +401,7 @@ def review_message(workspace: Path, pend: dict[str, Any]) -> dict[str, Any]:
     })
 
 
-def health_prime(workspace: Path) -> str:
+def _wiki_health_prime(workspace: Path) -> str:
     """System context for `/curate health`: the findings to fix. The
     wave start is recorded here, so the curator does not run CE's
     planner for a wave whose scope is already decided."""
@@ -441,7 +441,7 @@ HEALTH_CURATE_PROMPT = (
 # daemon wiring -----------------------------------------------------------
 
 
-async def wiki_health_loop(app: web.Application) -> None:
+async def _wiki_health_loop(app: web.Application) -> None:
     """Keep one HealthService on the active workspace."""
     svc: HealthService | None = None
     try:
@@ -467,7 +467,7 @@ async def wiki_health_loop(app: web.Application) -> None:
         return
 
 
-def _service(request: web.Request) -> HealthService | None:
+def _wiki_health_service(request: web.Request) -> HealthService | None:
     svc = request.app.get("wiki_health")
     if svc is None:
         return None
@@ -479,7 +479,7 @@ def _service(request: web.Request) -> HealthService | None:
 async def handle_wiki_health_get(request: web.Request) -> web.Response:
     """The latest report for the active workspace, with its status."""
     ws = Path(request.app["workspace"])
-    svc = _service(request)
+    svc = _wiki_health_service(request)
     report = svc._report if svc is not None and svc._report else await asyncio.to_thread(whw.load_report, ws)
     state = await asyncio.to_thread(whw.load_state, ws)
     status = svc.snapshot(state) if svc is not None else whw.status_slice(report, state)
@@ -501,7 +501,7 @@ async def handle_wiki_health_get(request: web.Request) -> web.Response:
 
 async def handle_wiki_health_check(request: web.Request) -> web.Response:
     """Run a full check now."""
-    svc = _service(request)
+    svc = _wiki_health_service(request)
     if svc is None:
         return web.json_response({"error": "wiki health checks are off for this workspace"}, status=409)
     svc.monitor.request_full_scan()
@@ -525,14 +525,14 @@ async def handle_wiki_health_decide(request: web.Request) -> web.Response:
     decision = str((body or {}).get("decision") or "").strip()
     if not card_id or decision not in ("approve", "dismiss"):
         return web.json_response({"error": "need id and decision: approve or dismiss"}, status=400)
-    svc = _service(request)
+    svc = _wiki_health_service(request)
     if svc is None:
         return web.json_response({"error": "wiki health checks are off for this workspace"}, status=409)
     code, out = await svc.decide(card_id, decision)
     return web.json_response(out, status=code)
 
 
-def status_for(app: web.Application, workspace: Path | None) -> dict[str, Any]:
+def _wiki_health_status(app: web.Application, workspace: Path | None) -> dict[str, Any]:
     """Slice for /api/core-skills/status."""
     if workspace is None:
         return {"state": "unchecked", "findings": 0}

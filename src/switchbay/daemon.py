@@ -476,6 +476,22 @@ from .httpapi.watch import (
     handle_decision_decide,
 )
 
+from .httpapi.wiki_health import (
+    _wiki_health_curate_active,
+    _wiki_health_pick_provider,
+    _wiki_health_model_complete,
+    _wiki_health_start_fix,
+    _wiki_health_review_message,
+    _wiki_health_prime,
+    _wiki_health_loop,
+    _wiki_health_service,
+    _wiki_health_status,
+    handle_wiki_health_get,
+    handle_wiki_health_check,
+    handle_wiki_health_pending,
+    handle_wiki_health_decide,
+)
+
 from .httpapi.dispatch_surface import (
     _make_dispatch_error_surface,
     _dispatch_verb,
@@ -1438,11 +1454,10 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/curator-profile", handle_curator_profile_post)
     app.router.add_post("/api/curator-profile/draft", handle_curator_profile_draft)
     app.router.add_get("/api/decisions/pending", handle_decisions_pending)
-    from switchbay.httpapi import wiki_health as _wh
-    app.router.add_get("/api/wiki-health", _wh.handle_wiki_health_get)
-    app.router.add_get("/api/wiki-health/pending", _wh.handle_wiki_health_pending)
-    app.router.add_post("/api/wiki-health/check", _wh.handle_wiki_health_check)
-    app.router.add_post("/api/wiki-health/decide", _wh.handle_wiki_health_decide)
+    app.router.add_get("/api/wiki-health", handle_wiki_health_get)
+    app.router.add_get("/api/wiki-health/pending", handle_wiki_health_pending)
+    app.router.add_post("/api/wiki-health/check", handle_wiki_health_check)
+    app.router.add_post("/api/wiki-health/decide", handle_wiki_health_decide)
     app.router.add_post("/api/decisions/decide", handle_decision_decide)
     app.router.add_get("/api/proposals/pending", handle_proposals_pending)
     app.router.add_post("/api/proposals/decide", handle_proposal_decide)
@@ -1788,8 +1803,7 @@ def build_app(workspace: Path) -> web.Application:
     # Wiki health: watch the active workspace for changes made outside
     # Switch Bay, check links and extracted assets, and fix or ask.
     async def _start_wiki_health(_app: web.Application) -> None:
-        from switchbay.httpapi.wiki_health import wiki_health_loop
-        _app["_wiki_health_task"] = asyncio.create_task(wiki_health_loop(_app))
+        _app["_wiki_health_task"] = asyncio.create_task(_wiki_health_loop(_app))
 
     async def _stop_wiki_health(_app: web.Application) -> None:
         t = _app.get("_wiki_health_task")

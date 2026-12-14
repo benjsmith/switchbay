@@ -259,6 +259,7 @@ don’t need to quit and reopen the PWA after each restart.
 - **[`docs/enterprise.md`](docs/enterprise.md)** — enterprise packaging and where the admin file is installed.
 - **[`docs/architecture.md`](docs/architecture.md)** — how Switchbay hosts CE and okstratr (embed proxy, core-skills, pack/ingest queues).
 - **[`docs/concepts-and-data-flow.md`](docs/concepts-and-data-flow.md)** — the map: concepts + data flows.
+- **[`docs/wiki-health.md`](docs/wiki-health.md)** — background link and asset checks, and the curate usage cap.
 - **[`docs/known-issues.md`](docs/known-issues.md)** — rough edges + deliberate deferrals in this release.
 - **[`docs/THIRD-PARTY-NOTICES.md`](docs/THIRD-PARTY-NOTICES.md)** — third-party attributions.
 - **[`docs/license-risk-report.md`](docs/license-risk-report.md)** — dependency-license review.

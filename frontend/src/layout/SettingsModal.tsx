@@ -1,5 +1,5 @@
 import { loadProviders } from "../lib/daemonReads";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import WebPolicyToggle from "../widgets/WebPolicyToggle";
 import { ExclusionRules, PresidioSetting } from "./LeakageControls";
 
@@ -471,6 +471,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           )}
           <WorkspacesHomePanel open={open} />
           <CuratorPanel open={open} />
+          <WikiHealthPanel open={open} />
           {feat(info, "watch_folders") && (
             <WatchFoldersPanel open={open} />
           )}
@@ -2129,6 +2130,9 @@ type SettingsBody = {
   chief_counted?: boolean;
   note?: string;
   proxied_skill_embeds?: boolean;
+  wiki_health_checks?: boolean;
+  wiki_health_model_check?: boolean;
+  curate_usage_cap?: number | null;
   media?: {
     modalities?: Record<string, MediaModalityState>;
     note?: string;
@@ -4365,6 +4369,177 @@ function OrchestrationPolicyPanel({ open }: { open: boolean }) {
     </section>
   );
 }
+
+type WikiHealthBody = {
+  enabled: boolean;
+  model_check: boolean;
+  curate_usage_cap: number | null;
+  status: {
+    state: "unchecked" | "healthy" | "issues";
+    findings: number;
+    checked_at?: number;
+    pages?: number;
+    to_confirm?: number;
+    pending_approval?: boolean;
+    last_fix_at?: number | null;
+    events?: boolean;
+    timing?: { kind?: string; index_s?: number; check_s?: number; s?: number };
+  };
+  findings: { kind: string; page: string; target: string; reason: string; verdict: string }[];
+  total: number;
+};
+
+/** Wiki health: background link and asset checks, and whether a fix
+ *  starts on its own or asks first (the curate usage cap). */
+function WikiHealthPanel({ open }: { open: boolean }) {
+  const [body, setBody] = useState<WikiHealthBody | null>(null);
+  const [capText, setCapText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const r = await fetch("/api/wiki-health?limit=8");
+      if (!r.ok) return;
+      const b = (await r.json()) as WikiHealthBody;
+      setBody(b);
+      setCapText(b.curate_usage_cap === null ? "" : String(b.curate_usage_cap));
+    } catch { /* older daemon — panel stays hidden */ }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void reload();
+    const on = () => void reload();
+    window.addEventListener("sy:wiki-health", on);
+    return () => window.removeEventListener("sy:wiki-health", on);
+  }, [open, reload]);
+
+  const post = async (patch: Record<string, unknown>) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!r.ok) {
+        const b = await r.json().catch(() => ({} as { error?: string }));
+        setMsg(b.error || ("HTTP " + r.status));
+      }
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveCap = () => {
+    const t = capText.trim();
+    if (t === "") { void post({ curate_usage_cap: null }); return; }
+    const n = Number(t);
+    if (!Number.isInteger(n) || n < 0) { setMsg("Enter a whole number, or leave it empty for no cap."); return; }
+    void post({ curate_usage_cap: n });
+  };
+
+  const checkNow = async () => {
+    setMsg(null);
+    try {
+      const r = await fetch("/api/wiki-health/check", { method: "POST" });
+      if (!r.ok) {
+        const b = await r.json().catch(() => ({} as { error?: string }));
+        setMsg(b.error || ("HTTP " + r.status));
+      } else {
+        setMsg("Checking. The status updates when the check finishes.");
+      }
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  };
+
+  if (body === null) return null;
+  const st = body.status;
+  const when = st.checked_at ? new Date(st.checked_at * 1000).toLocaleString() : null;
+  const line = st.state === "unchecked"
+    ? "Not checked yet."
+    : st.state === "healthy"
+      ? "No broken links or missing figures or tables."
+      : st.findings + (st.findings === 1 ? " issue" : " issues")
+        + (st.to_confirm ? " (" + st.to_confirm + " waiting for the model check)" : "")
+        + (st.pending_approval ? "; a fix is waiting for approval on the rail" : "")
+        + ".";
+  return (
+    <section className="sy-settings-packs">
+      <h3 className="sy-settings-h3">Wiki health</h3>
+      <p className="sy-settings-blurb">
+        Checks that every wikilink and file link reaches something, and
+        that every extracted figure has its image and every extracted
+        table has its rows. It runs again when files change on disk,
+        including changes made outside Switch Bay.
+      </p>
+      <p className="sy-settings-blurb">
+        <strong>{line}</strong>
+        {when ? <> Last check {when}{st.pages ? <>, {st.pages} pages</> : null}.</> : null}
+        {st.events === false ? " File events are unavailable here, so it checks every 15 minutes." : null}
+      </p>
+      {body.findings.length > 0 && (
+        <ul className="sy-settings-blurb">
+          {body.findings.map((f, i) => (
+            <li key={i}><code>{f.page}</code>: <code>{f.target}</code> ({f.reason})</li>
+          ))}
+          {body.total > body.findings.length && <li>and {body.total - body.findings.length} more</li>}
+        </ul>
+      )}
+      <div className="sy-settings-perm-row">
+        <label>
+          <input
+            type="checkbox"
+            checked={body.enabled}
+            disabled={busy}
+            onChange={(e) => void post({ wiki_health_checks: e.target.checked })}
+          />{" "}
+          Background checks
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={body.model_check}
+            disabled={busy}
+            onChange={(e) => void post({ wiki_health_model_check: e.target.checked })}
+          />{" "}
+          Model check for unclear findings
+        </label>
+        <span className="sy-spacer" />
+        <button type="button" className="sy-settings-pill" disabled={busy || !body.enabled} onClick={() => void checkNow()}>
+          Check now
+        </button>
+      </div>
+      <div className="sy-settings-perm-row" style={{ flexWrap: "wrap" }}>
+        <label htmlFor="sy-curate-usage-cap"><strong>Curate usage cap</strong> (runs a day)</label>
+        <input
+          id="sy-curate-usage-cap"
+          type="number"
+          min={0}
+          value={capText}
+          placeholder="none"
+          disabled={busy}
+          className="sy-settings-input"
+          style={{ width: 72 }}
+          onChange={(e) => setCapText(e.target.value)}
+          onBlur={saveCap}
+          onKeyDown={(e) => { if (e.key === "Enter") saveCap(); }}
+        />
+        <p className="sy-settings-blurb" style={{ flexBasis: "100%" }}>
+          With no cap, a targeted curate fixes new issues in the background.
+          With a cap, each fix asks on the rail first, and approvals stop
+          once the day's runs reach the cap. 0 means never start one.
+        </p>
+      </div>
+      {msg && <p className="sy-settings-blurb">{msg}</p>}
+    </section>
+  );
+}
+
 
 function DeskLiveCapControl() {
   const [cap, setCap] = useState<number>(8);

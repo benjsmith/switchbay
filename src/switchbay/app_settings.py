@@ -14,7 +14,15 @@ Shape (all keys optional; absent → documented default):
     "orchestration_preference": 0.5,  # 0 Economy … 1 Maximum
     "orchestration_denied_models": []  # seed until a workspace file exists
     "proxied_skill_embeds": false  # Phase 4a: Graph/Agents via /embed/*
+    "wiki_health_checks": true,   # background link + asset checks
+    "wiki_health_model_check": true,   # cheap model call for unclear findings
+    "wiki_health_model_check_allow_api": false,   # paid API key allowed for it
+    "curate_usage_cap": 3   # health-fix curates a day; absent = no cap
   }
+
+The wiki-health keys are described in docs/wiki-health.md. With no
+`curate_usage_cap` a health fix starts on its own; with one, each fix
+asks on the rail first and approvals stop at the cap for the day.
 
 `rail_history_local` — where the per-workspace rail-history DB
 (`conversations.db`) lives:

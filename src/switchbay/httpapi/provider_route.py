@@ -112,7 +112,7 @@ def _curate_wave_prime_system(
     health findings go in instead of CE's planner output."""
     if (args or "").strip().lower() == "health":
         from switchbay.httpapi import wiki_health
-        return wiki_health.health_prime(workspace)
+        return wiki_health._wiki_health_prime(workspace)
     if local:
         return ""
     from switchbay import ce_host

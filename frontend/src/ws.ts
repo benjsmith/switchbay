@@ -480,6 +480,45 @@ export type DecisionReviewResolved = {
   decision: "accept" | "dismiss";
 };
 
+/** Wiki health: counts per kind with a few examples. */
+export type WikiHealthSummary = {
+  total: number;
+  pages: number;
+  text: string;
+  groups: {
+    kind: string;
+    label: string;
+    count: number;
+    examples: { page: string; target: string; suggestion: string }[];
+  }[];
+};
+
+/** Wiki health found issues and a curate usage cap is set, so it asks
+ *  before starting a targeted curate. */
+export type WikiHealthReview = {
+  type: "wiki_health.review";
+  id: string;
+  workspace: string;
+  created: number;
+  summary: WikiHealthSummary;
+  cap: number | null;
+  runs_today: number;
+};
+
+export type WikiHealthReviewResolved = {
+  type: "wiki_health.review_resolved";
+  id: string;
+  decision: "approve" | "dismiss" | "resolved" | "superseded";
+};
+
+/** Wiki health status after a check, for the Settings panel. */
+export type WikiHealthStatusMsg = {
+  type: "wiki_health.status";
+  workspace: string;
+  state: "unchecked" | "healthy" | "issues";
+  findings: number;
+};
+
 /** A provisional wiki page landed in the Reviews tab (not the rail). */
 export type PageProposalReview = {
   type: "page_proposal_review" | "page_proposal_queued";
@@ -659,6 +698,9 @@ export type ServerMessage =
   | ThreadProjectChanged
   | DecisionReview
   | DecisionReviewResolved
+  | WikiHealthReview
+  | WikiHealthReviewResolved
+  | WikiHealthStatusMsg
   | PageProposalReview
   | PageProposalResolved
   | ProviderRetryOffer

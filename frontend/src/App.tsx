@@ -27,7 +27,7 @@ import { ZEN_SYNTHETIC, isZenSynthetic } from "./zen/surfaces";
 import type { TerminalWsApi } from "./rail/PtyThreadSurface";
 import type { ActiveRun } from "./center/activeRun";
 import { installKeyRegistry, registerChord, registerCombo } from "./keys";
-import { RailSocket, type Mode, type Selection, type ServerMessage, type TabSpec, type Workspaces } from "./ws";
+import { RailSocket, type Mode, type Selection, type ServerMessage, type TabSpec, type WikiHealthReview, type Workspaces } from "./ws";
 import { applyWebPolicy, bindWebPolicy, loadWebPolicy } from "./lib/webPolicy";
 import { SelectionProvider } from "./selection/SelectionContext";
 import "./palette.css";    // theme vars + wiki-type palette + shared markdown view
@@ -1157,6 +1157,38 @@ export default function App() {
               },
             ],
         );
+      } else if (msg.type === "wiki_health.review") {
+        if (msg.workspace && !sameWorkspace(msg.workspace, focusedWsRef.current)) return;
+        setEntries((prev) =>
+          prev.some((e) => e.source === "wiki_health" && e.wh_id === msg.id)
+            ? prev
+            : [
+              ...prev,
+              {
+                id: ++idRef.current,
+                source: "wiki_health",
+                wh_id: msg.id,
+                summary: msg.summary,
+                cap: msg.cap,
+                runs_today: msg.runs_today,
+                state: "pending",
+              },
+            ],
+        );
+      } else if (msg.type === "wiki_health.review_resolved") {
+        setEntries((prev) =>
+          prev.map((e) =>
+            e.source === "wiki_health" && e.wh_id === msg.id
+              ? {
+                ...e,
+                state: msg.decision === "approve" ? "approved"
+                  : msg.decision === "dismiss" ? "dismissed" : "resolved",
+              }
+              : e,
+          ),
+        );
+      } else if (msg.type === "wiki_health.status") {
+        window.dispatchEvent(new CustomEvent("sy:wiki-health", { detail: msg }));
       } else if (msg.type === "decision.review_resolved") {
         setEntries((prev) =>
           prev.map((e) =>
@@ -2172,6 +2204,29 @@ export default function App() {
             ]);
           })
           .catch(() => { /* older daemon — no cards to re-offer */ });
+        void fetch("/api/wiki-health/pending")
+          .then((r) => (r.ok ? r.json() : null))
+          .then((b: { pending: WikiHealthReview[] } | null) => {
+            if (!b || seq !== hydrateSeqRef.current) return;
+            if (!b.pending?.length) return;
+            setEntries((prev) => [
+              ...prev,
+              ...b.pending
+                .filter((d) => !prev.some(
+                  (e) => e.source === "wiki_health" && e.wh_id === d.id,
+                ))
+                .map((d) => ({
+                  id: ++idRef.current,
+                  source: "wiki_health" as const,
+                  wh_id: d.id,
+                  summary: d.summary,
+                  cap: d.cap,
+                  runs_today: d.runs_today,
+                  state: "pending" as const,
+                })),
+            ]);
+          })
+          .catch(() => { /* older daemon — no wiki health card */ });
       })
       .catch((e: Error) => {
         if (seq !== hydrateSeqRef.current) return;

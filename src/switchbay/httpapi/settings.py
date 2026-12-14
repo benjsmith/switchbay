@@ -185,7 +185,7 @@ async def handle_core_skills_status(request: web.Request) -> web.Response:
     out = core_skills.status(workspace)
     try:
         out["wiki_health"] = await asyncio.to_thread(
-            wiki_health.status_for, request.app, workspace,
+            wiki_health._wiki_health_status, request.app, workspace,
         )
     except Exception:  # noqa: BLE001 — status must not fail on a bad state file
         log.exception("wiki health status failed")
