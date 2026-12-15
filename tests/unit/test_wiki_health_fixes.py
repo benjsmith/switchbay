@@ -3,8 +3,10 @@ the wiki commit scope, copied workspace config and a few small ones."""
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -276,9 +278,11 @@ def test_dirty_paths_reads_renames_and_odd_names(wave_ws: Path):
 
 
 def _server(name: str, ws: str, *, extra: str = "") -> str:
-    return (f"[mcp_servers.{name}]\ncommand = \"{sys.executable}\"\n"
+    # json.dumps escapes the backslashes of a Windows path, as a TOML
+    # basic string needs.
+    return (f"[mcp_servers.{name}]\ncommand = {json.dumps(sys.executable)}\n"
             f"args = [\"-m\", \"switchbay.mcp_server\"]\n\n"
-            f"[mcp_servers.{name}.env]\nCSWY_WORKSPACE = \"{ws}\"\n{extra}\n")
+            f"[mcp_servers.{name}.env]\nCSWY_WORKSPACE = {json.dumps(ws)}\n{extra}\n")
 
 
 def test_stale_switchbay_servers_are_dropped_and_others_kept(tmp_path: Path):
@@ -378,8 +382,19 @@ def test_mode_json_with_only_a_ladder_keeps_it(tmp_path: Path):
     assert modestore.resolve_for_difficulty(tmp_path, "hard") == ("grok_build", "grok-4.7")
 
 
-def test_cooldown_time_is_in_local_time_with_its_zone_name(monkeypatch):
-    import time
+def test_cooldown_time_is_in_local_time():
+    from switchbay.agents import orchestration_health as health
+    ts = 1_800_000_000.0
+    label = health._fmt_until(ts)
+    assert label.startswith(time.strftime("%b %d %H:%M", time.localtime(ts)))
+    assert not label.endswith("UTC") or time.localtime(ts).tm_gmtoff == 0
+
+
+@pytest.mark.skipif(
+    not hasattr(time, "tzset"),
+    reason="Windows cannot switch the process time zone at run time",
+)
+def test_cooldown_time_names_the_local_zone(monkeypatch):
     from switchbay.agents import orchestration_health as health
     monkeypatch.setenv("TZ", "Europe/Zurich")
     time.tzset()
