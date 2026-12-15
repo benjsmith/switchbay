@@ -32,7 +32,7 @@ pin FOUR constraints, all hardwired here:
      answered, so non-allowlisted tools auto-deny. Effectively
      "allowlist or refuse" without needing plan-mode.
   4. **--disallowed-tools** for truly off-limits surfaces
-     (NotebookEdit, Task, EnterWorktree, …). WebSearch/WebFetch are
+     (NotebookEdit, Agent/Task, EnterWorktree, …). WebSearch/WebFetch are
      *not* in this list: they reach PreToolUse and the rail approval
      card. They are not on the static allowlist, so print-mode cannot
      auto-run them.
@@ -59,6 +59,8 @@ import json
 import logging
 import os
 import shutil
+import subprocess
+import time
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -69,7 +71,9 @@ log = logging.getLogger("switchbay.llm.claude_code")
 
 ID = "claude-code"
 LABEL = "Claude Code"
-DEFAULT_MODEL = "claude-sonnet-4-6"
+# The alias, not a pinned id: the CLI resolves `sonnet` to the newest
+# Sonnet for the account's provider, so the default does not go stale.
+DEFAULT_MODEL = "sonnet"
 PROBE_TIMEOUT_S = 30.0
 
 # Hardwired-block tools — never reach the allowlist prompt. Escape
@@ -79,7 +83,11 @@ PROBE_TIMEOUT_S = 30.0
 # cannot auto-run them). Bash / Edit / Write / Read are scoped through
 # the workspace allowlist; see claude_code_settings.py.
 DISALLOWED_TOOL_NAMES = (
-    "Task",        # parallel sub-agent — could escape the sandbox
+    # Parallel sub-agent — could escape the sandbox. Claude Code renamed
+    # the tool from Task to Agent; the old name stays so an older CLI is
+    # covered too.
+    "Agent",
+    "Task",
     "NotebookEdit",
     "EnterWorktree",
     "ExitWorktree",
@@ -92,7 +100,7 @@ DISALLOWED_TOOLS = ",".join(DISALLOWED_TOOL_NAMES)
 
 _NATIVE_WRITE_TOOLS = ("Edit", "Write", "Bash")
 # Also removed for a no-tools judgement call (ChatRequest.no_tools).
-_NO_TOOLS_EXTRA = ("NotebookEdit", "WebFetch", "WebSearch", "Task")
+_NO_TOOLS_EXTRA = ("NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task")
 
 
 def disallowed_tools_for(req: base.ChatRequest) -> str:
@@ -140,7 +148,7 @@ PROVIDER = {
         "key_validation": True,
     },
     "binary": "claude",
-    "auth_help": "Run `claude login` in a terminal to authenticate with your Pro/Max subscription.",
+    "auth_help": "Run `claude auth login` in a terminal to authenticate with your Pro/Max subscription.",
 }
 
 
@@ -148,21 +156,59 @@ def is_installed() -> bool:
     return shutil.which(PROVIDER["binary"]) is not None
 
 
+# Environment the CLI is spawned with, and the one the sign-in check
+# runs under, so the check answers for the login the spawn will use.
+# API keys and cloud-provider switches are removed: the rail agent must
+# use the subscription login the user chose, and `CLAUDE_CODE_USE_*`
+# would send the CLI to Bedrock, Vertex or Foundry instead. (`--bare`
+# is not used: it skips hooks and the other settings this launch needs,
+# and only reads an API key.)
+_STRIPPED_ENV = frozenset({
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "VIRTUAL_ENV",
+    "UV_PROJECT_ENVIRONMENT",
+    "PYTHONPATH",
+})
+
+
+def _spawn_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k not in _STRIPPED_ENV}
+
+
+_AUTH_TTL_S = 30.0
+_auth_cache: dict[str, tuple[float, bool]] = {}
+
+
+def forget_auth_cache() -> None:
+    _auth_cache.clear()
+
+
 def _signed_in() -> bool:
-    """Claude Code OAuth lives in ~/.claude.json (`oauthAccount`)."""
-    p = Path.home() / ".claude.json"
-    if not p.is_file():
-        return bool(os.environ.get("ANTHROPIC_API_KEY"))
+    """`claude auth status` exits 0 when logged in, 1 when not. Asking
+    the CLI beats reading its config files, whose layout is not a
+    contract. The answer is kept for a short while: the provider list
+    asks often and each call starts the CLI."""
+    binary = shutil.which(PROVIDER["binary"])
+    if not binary:
+        return False
+    now = time.monotonic()
+    hit = _auth_cache.get(binary)
+    if hit and now - hit[0] < _AUTH_TTL_S:
+        return hit[1]
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    if not isinstance(data, dict):
-        return False
-    oa = data.get("oauthAccount")
-    if isinstance(oa, dict) and (oa.get("emailAddress") or oa.get("accountUuid")):
-        return True
-    return bool(os.environ.get("ANTHROPIC_API_KEY"))
+        proc = subprocess.run(
+            [binary, "auth", "status"], capture_output=True, timeout=15,
+            stdin=subprocess.DEVNULL, env=_spawn_env(), check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False  # not kept: the next call asks again
+    ok = proc.returncode == 0
+    _auth_cache[binary] = (now, ok)
+    return ok
 
 
 def has_key() -> bool:
@@ -243,9 +289,10 @@ def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
 async def _chat_stream(
     req: base.ChatRequest, inv: "cli_record.Invocation | None",
 ) -> AsyncIterator[base.ChunkEvent]:
-    if not has_key():
+    if not await asyncio.to_thread(has_key):
         raise base.ProviderError(
-            "`claude` not found on PATH. Install Claude Code from https://claude.com/claude-code.",
+            "`claude` is not installed or not signed in. Install Claude Code from "
+            "https://claude.com/claude-code and run `claude auth login`.",
             code="missing-key",
         )
 
@@ -302,19 +349,11 @@ async def _chat_stream(
     if effort:
         argv.extend(["--effort", effort])
 
-    # Strip API key so the CLI can't fall through to API mode — must
-    # use the subscription path. Also strip uv / venv leftovers that
-    # could confuse subprocesses we ourselves don't run inside.
-    env = {
-        k: v for k, v in os.environ.items()
-        if k not in {
-            "ANTHROPIC_API_KEY",
-            "ANTHROPIC_AUTH_TOKEN",
-            "VIRTUAL_ENV",
-            "UV_PROJECT_ENVIRONMENT",
-            "PYTHONPATH",
-        }
-    }
+    # Strip API keys and cloud-provider switches so the CLI can't fall
+    # through to API or Bedrock/Vertex/Foundry mode — it must use the
+    # subscription path. Also strip uv / venv leftovers that could
+    # confuse subprocesses we ourselves don't run inside.
+    env = _spawn_env()
     # Thread ownership for the permission hook: the hook forwards this
     # so the rail can scope the card to the owning thread. Spawns with
     # no owning thread (bench, headless curate, foreign callers) leave
@@ -435,9 +474,10 @@ async def validate_key(*, workspace: str | None = None) -> bool:
     Requires an absolute, in-home workspace path; matches the run-time
     cwd guarantees so a "Test" click can never escape the sandbox
     either."""
-    if not has_key():
+    forget_auth_cache()
+    if not await asyncio.to_thread(has_key):
         raise base.ProviderError(
-            "`claude` binary not found on PATH",
+            "`claude` is not installed or not signed in",
             code="missing-key",
         )
     req = base.ChatRequest(

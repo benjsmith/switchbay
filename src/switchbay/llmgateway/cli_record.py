@@ -18,12 +18,19 @@ earlier launch already did instead of redoing it blind.
 
 Switch Bay tools a CLI calls through the MCP bridge have their own,
 finer record (``tool_calls``): those are skipped on a retry.
+
+Claude Code and Codex also log the tools they run themselves (shell,
+file edits, MCP servers of the user's) through hooks
+(``cli_tool_hook``). That log is shown to the retry but never used to
+skip a call. Codex's hosted web search and Grok Build's and Muse Code's
+own tools are not logged.
 """
 
 from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import logging
 import time
 from datetime import datetime
@@ -48,6 +55,10 @@ LABELS = {
     "muse-code": "Muse Code",
 }
 BRIDGED = frozenset({"grok-build", "claude-code", "openai-codex"})
+# Providers whose own tools are logged through hooks.
+HOOK_LOGGED = frozenset({"claude-code", "openai-codex"})
+_CALLS_SHOWN = 20
+_CALL_LINE_CAP = 160
 
 
 def command_text(argv: Iterable[str], hidden: dict[str, str | None] | None = None) -> list[str]:
@@ -172,8 +183,37 @@ def _ending(end: dict[str, Any] | None) -> str:
     return "stopped before it finished"
 
 
-def retry_note(provider: str, launches: list[dict[str, Any]]) -> str:
-    """Instructions text for a launch that follows earlier attempts."""
+def _call_text(call: dict[str, Any]) -> str:
+    """One earlier tool call as a short line: name, main argument, outcome."""
+    name = str(call.get("name") or "tool")
+    args = call.get("input")
+    detail = ""
+    if isinstance(args, dict):
+        for key in ("command", "file_path", "path", "url", "query", "pattern"):
+            if isinstance(args.get(key), str) and args[key]:
+                detail = args[key]
+                break
+        else:
+            detail = json.dumps(args, ensure_ascii=False, default=str)
+    elif args is not None:
+        detail = str(args)
+    detail = " ".join(detail.split())
+    outcome = {
+        "done": "done", "failed": "failed", "returned": "returned (outcome not reported)",
+    }.get(str(call.get("outcome")), "no result logged: cut off or not seen")
+    line = f"{name} {detail}".strip()
+    if len(line) > _CALL_LINE_CAP:
+        line = line[:_CALL_LINE_CAP] + "…"
+    return f"{line} — {outcome}"
+
+
+def retry_note(
+    provider: str, launches: list[dict[str, Any]],
+    tool_calls: list[dict[str, Any]] | None = None,
+) -> str:
+    """Instructions text for a launch that follows earlier attempts.
+    ``tool_calls`` are the earlier attempts' own-tool calls from the hook
+    log (Claude Code and Codex)."""
     if not launches:
         return ""
     lines = ["Earlier attempts of this run already launched a coding agent:"]
@@ -186,11 +226,28 @@ def retry_note(provider: str, launches: list[dict[str, Any]]) -> str:
             "Switch Bay tools those attempts called were recorded. If you call one again "
             "with the same arguments it is not run again; you get the recorded result."
         )
-    lines.append(
-        "What they did with their own tools (shell commands, file edits, web requests) "
-        "was not recorded. Before you redo a step, check the workspace for its effect, "
-        "and do not repeat a step that is already done. Say which steps you skipped."
-    )
+    if provider in HOOK_LOGGED:
+        calls = tool_calls or []
+        if calls:
+            shown = calls[-_CALLS_SHOWN:]
+            lines.append("Shell commands, file edits and other tools they ran themselves, oldest first:")
+            if len(calls) > len(shown):
+                lines.append(f"({len(calls) - len(shown)} earlier calls not shown)")
+            lines.extend(f"- {_call_text(c)}" for c in shown)
+        else:
+            lines.append("No calls of their own tools were logged.")
+        lines.append(
+            "That list is a log, not a guard: these calls are not skipped if you make them "
+            "again, and web searches the agent ran itself are not in it. Before you redo a "
+            "step, check the workspace for its effect, and do not repeat a step that is "
+            "already done. Say which steps you skipped."
+        )
+    else:
+        lines.append(
+            "What they did with their own tools (shell commands, file edits, web requests) "
+            "was not recorded. Before you redo a step, check the workspace for its effect, "
+            "and do not repeat a step that is already done. Say which steps you skipped."
+        )
     return "\n".join(lines)
 
 
@@ -202,7 +259,16 @@ def with_retry_note(provider: str, req: base.ChatRequest) -> base.ChatRequest:
     except Exception:  # noqa: BLE001 — a missing log never blocks a launch
         log.exception("could not read earlier launches for run %s", req.run_id)
         return req
-    note = retry_note(provider, launches)
+    calls: list[dict[str, Any]] = []
+    if launches and provider in HOOK_LOGGED:
+        try:
+            from .. import cli_tool_hook
+
+            calls = [c for c in cli_tool_hook.earlier_calls(Path(req.workspace), req.run_id, req.attempt_id)
+                     if c.get("provider") == provider]
+        except Exception:  # noqa: BLE001 — a missing log never blocks a launch
+            log.exception("could not read earlier tool calls for run %s", req.run_id)
+    note = retry_note(provider, launches, calls)
     if not note:
         return req
     system = f"{req.system}\n\n{note}" if req.system else note

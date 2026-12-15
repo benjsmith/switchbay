@@ -1363,6 +1363,29 @@ def run_tool_rows(workspace: Path, run_id: str) -> list[dict[str, Any]]:
     return out
 
 
+def run_cli_tool_rows(workspace: Path, run_id: str) -> list[dict[str, Any]]:
+    """The ``cli_tool_called`` and ``cli_tool_result`` rows of one run,
+    oldest first, with decoded payloads: the tools Claude Code and Codex
+    ran themselves (``switchbay.cli_tool_hook``)."""
+    with _connect(workspace) as conn:
+        rows = conn.execute(
+            "SELECT id, kind, ref_id, payload_json FROM events "
+            "WHERE run_id = ? AND kind IN ('cli_tool_called', 'cli_tool_result') "
+            "ORDER BY id",
+            (run_id,),
+        ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        payload: Any = None
+        if r["payload_json"]:
+            try:
+                payload = json.loads(r["payload_json"])
+            except (ValueError, TypeError):
+                payload = None
+        out.append({"id": r["id"], "kind": r["kind"], "ref_id": r["ref_id"], "payload": payload})
+    return out
+
+
 def run_cli_rows(workspace: Path, run_id: str) -> list[dict[str, Any]]:
     """The ``cli_invoked`` and ``cli_ended`` rows of one run, oldest
     first, with decoded payloads. Used by the launch log

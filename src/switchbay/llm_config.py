@@ -7,7 +7,7 @@ OS keychain (see secrets.py); this file holds non-secret prefs only:
   {
     "default_provider": "anthropic",
     "models": { "anthropic": "claude-opus-4-7",
-                "claude-code": "claude-sonnet-4-6" }
+                "claude-code": "sonnet" }
   }
 
 Each provider exposes a `default_model` and `model_suggestions` in its

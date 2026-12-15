@@ -10,6 +10,7 @@ import json
 import os
 import stat
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,16 @@ rec = {"argv": argv, "env": {k: v for k, v in os.environ.items() if k.startswith
 if "--mcp-config" in argv:
     with open(argv[argv.index("--mcp-config") + 1]) as f:
         rec["mcp_config"] = json.load(f)
+rec["stripped"] = sorted(k for k in (
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "OPENAI_API_KEY",
+    "CODEX_API_KEY") if k in os.environ)
+if "--profile" in argv:
+    # The profile exists while the CLI runs and is gone afterwards.
+    ph = os.path.join(os.environ["CODEX_HOME"], argv[argv.index("--profile") + 1] + ".config.toml")
+    rec["profile_path"] = ph
+    with open(ph, encoding="utf-8") as f:
+        rec["profile"] = f.read()
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps(rec) + "\n")
 mode = os.environ.get("FAKE_MODE", "ok")
@@ -252,9 +263,10 @@ async def test_run_and_attempt_ids_reach_the_tool_bridge(cli, monkeypatch, provi
         argv = call["argv"]
         assert not Path(argv[argv.index("--mcp-config") + 1]).exists()
     elif provider == "openai-codex":
-        flag = next(a for a in call["argv"] if ".env=" in a and "switchbay" in a)
-        assert 'CSWY_RUN_ID = "run-7"' in flag and 'CSWY_ATTEMPT_ID = "att-3"' in flag
+        spec_env = tomllib.loads(call["profile"])["mcp_servers"]["switchbay"]["env"]
+        assert {k: spec_env.get(k) for k in want} == want
         assert {k: call["env"].get(k) for k in want} == want
+        assert not Path(call["profile_path"]).exists()
     else:
         # Muse Code has no MCP support, so no Switch Bay tools to record.
         # A stale id from Switch Bay's own environment is not passed on.

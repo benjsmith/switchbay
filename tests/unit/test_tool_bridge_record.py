@@ -160,13 +160,15 @@ def test_mcp_server_outside_a_run_records_nothing(tmp_path: Path):
 
 
 def test_codex_mcp_table_carries_the_record(tmp_path: Path):
+    import tomllib
     from switchbay.llmgateway import openai_codex
-    flags = openai_codex._mcp_overrides(
+    lines = openai_codex.mcp_servers_toml(
         tmp_path, record_env=tool_calls.record_env("run-c", "att-c", "th"),
     )
-    env_flag = next(f for f in flags if ".env=" in f and "switchbay" in f)
-    assert 'CSWY_RUN_ID = "run-c"' in env_flag
-    assert 'CSWY_ATTEMPT_ID = "att-c"' in env_flag
+    env = tomllib.loads("\n".join(lines))["mcp_servers"]["switchbay"]["env"]
+    assert env["CSWY_RUN_ID"] == "run-c"
+    assert env["CSWY_ATTEMPT_ID"] == "att-c"
+    assert env["CSWY_RECORD_THREAD"] == "th"
 
 
 def test_agent_prompts_tell_the_agent_to_log_headless_runs():
