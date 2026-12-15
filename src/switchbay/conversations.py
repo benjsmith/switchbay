@@ -1363,6 +1363,29 @@ def run_tool_rows(workspace: Path, run_id: str) -> list[dict[str, Any]]:
     return out
 
 
+def run_cli_rows(workspace: Path, run_id: str) -> list[dict[str, Any]]:
+    """The ``cli_invoked`` and ``cli_ended`` rows of one run, oldest
+    first, with decoded payloads. Used by the launch log
+    (``llmgateway.cli_record``)."""
+    with _connect(workspace) as conn:
+        rows = conn.execute(
+            "SELECT id, kind, payload_json FROM events "
+            "WHERE run_id = ? AND kind IN ('cli_invoked', 'cli_ended') "
+            "ORDER BY id",
+            (run_id,),
+        ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        payload: Any = None
+        if r["payload_json"]:
+            try:
+                payload = json.loads(r["payload_json"])
+            except (ValueError, TypeError):
+                payload = None
+        out.append({"id": r["id"], "kind": r["kind"], "payload": payload})
+    return out
+
+
 def list_events(
     workspace: Path,
     thread_id: str | None = None,

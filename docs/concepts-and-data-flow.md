@@ -404,7 +404,9 @@ SIGTERM, runs again from its start. A tool call it had already made is
 not run again: the resumed node gets the recorded result. The same holds
 for a provider retry, which keeps the failed run's id. With a subscription
 CLI (Grok Build, Claude Code, Codex) this covers only calls to Switch Bay
-tools; the CLI's built-in tools are not recorded and may run again (see
+tools; the CLI's built-in tools are not recorded and may run again. Muse
+Code has no Switch Bay tools at all. For each CLI launch, Switch Bay logs
+the command and how it ended, and tells the next attempt about it (see
 [What a retry can repeat](providers.md#what-a-retry-can-repeat)). A user
 cancel is stored as cancelled and is not
 auto-resumed. The parent

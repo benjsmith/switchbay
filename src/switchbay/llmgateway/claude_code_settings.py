@@ -461,6 +461,7 @@ def isolation_server_name(allowed_tools: Sequence[str] | None) -> str:
 
 def mcp_server_spec(
     workspace: Path, *, allowed_tools: Sequence[str] | None = None,
+    record_env: dict[str, str] | None = None,
 ) -> dict:
     """Provider-agnostic spawn descriptor for switchbay's MCP server:
     `{command, args, env}`. Talks JSON-RPC over stdio. PYTHONPATH
@@ -483,6 +484,10 @@ def mcp_server_spec(
         env["CSWY_ALLOWED_TOOLS"] = ",".join(
             str(t).strip() for t in allowed_tools if str(t).strip()
         )
+    # Run, attempt and thread for the tool-call record
+    # (``tool_calls.record_env``). Set in the spec itself so the bridge
+    # gets them whether or not the CLI passes its own environment on.
+    env.update(record_env or {})
     return {
         "command": sys.executable,
         "args": ["-m", "switchbay.mcp_server"],
@@ -492,6 +497,7 @@ def mcp_server_spec(
 
 def build_mcp_config(
     workspace: Path, *, allowed_tools: Sequence[str] | None = None,
+    record_env: dict[str, str] | None = None,
 ) -> dict:
     """claude-code's `mcpServers` JSON shape: the first-party switchbay
     server plus any user-registered MCP servers (mcpstore). The
@@ -500,7 +506,8 @@ def build_mcp_config(
     from .. import mcpstore
 
     servers: dict[str, object] = {
-        _MCP_SERVER_NAME: mcp_server_spec(workspace, allowed_tools=allowed_tools),
+        _MCP_SERVER_NAME: mcp_server_spec(
+            workspace, allowed_tools=allowed_tools, record_env=record_env),
     }
     try:
         for name, spec in mcpstore.as_claude_mcp_servers(workspace).items():
@@ -513,21 +520,28 @@ def build_mcp_config(
 
 def write_mcp_config(
     workspace: Path, *, allowed_tools: Sequence[str] | None = None,
+    record_env: dict[str, str] | None = None,
 ) -> Path:
     """Write claude-code-mcp.json — pointed at by --mcp-config.
 
     Package isolation uses a digest-named file so concurrent family
-    nodes do not clobber each other's CSWY_ALLOWED_TOOLS.
+    nodes do not clobber each other's CSWY_ALLOWED_TOOLS. A launch that
+    belongs to a run gets its own file named for the attempt, because
+    the file carries that attempt's ids; the caller removes it after.
     """
     if allowed_tools is not None:
         digest = isolation_server_name(allowed_tools)
         p = workspace / ".workbench" / "state" / f"claude-code-mcp-{digest}.json"
     else:
         p = mcp_config_path(workspace)
+    attempt = (record_env or {}).get("CSWY_ATTEMPT_ID")
+    if attempt:
+        safe = "".join(c for c in attempt if c.isalnum() or c in "-_")[:64] or "attempt"
+        p = p.with_name(f"{p.stem}-{safe}.json")
     _write_if_changed(
         p,
         json.dumps(
-            build_mcp_config(workspace, allowed_tools=allowed_tools),
+            build_mcp_config(workspace, allowed_tools=allowed_tools, record_env=record_env),
             indent=2,
         ) + "\n",
     )

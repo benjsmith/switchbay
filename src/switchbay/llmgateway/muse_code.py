@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from .. import workspaces
-from . import base
+from . import base, cli_record
 
 log = logging.getLogger("switchbay.llm.muse_code")
 
@@ -325,7 +325,15 @@ def build_argv(
     return argv
 
 
-async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
+def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
+    # Launch log and retry note: see cli_record. Returned as is (not
+    # re-yielded) so closing the stream closes the CLI's own stream too.
+    return cli_record.recorded(ID, req, _chat_stream)
+
+
+async def _chat_stream(
+    req: base.ChatRequest, inv: "cli_record.Invocation | None",
+) -> AsyncIterator[base.ChunkEvent]:
     binary = muse_binary()
     if not binary:
         raise base.ProviderError(
@@ -358,6 +366,11 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
         k: v for k, v in os.environ.items()
         if k not in {"VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "PYTHONPATH"}
     }
+    # No MCP support, so no Switch Bay tool bridge to pass the record to.
+    # Drop ids from Switch Bay's own environment so they are not passed on.
+    from .. import tool_calls as _tool_calls
+    for _k in (_tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV):
+        env.pop(_k, None)
     from .. import cebridge
     env = cebridge.inject_skill_env(env)
     # If the user stored a Meta Model API key in Settings, let the CLI
@@ -372,6 +385,8 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
             env["META_API_KEY"] = stored
 
     log.info("spawning muse exec in cwd=%s", workspace)
+    if inv is not None:
+        await inv.started(argv, prompt=prompt)
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -421,6 +436,8 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
                 proc.kill()
             except ProcessLookupError:
                 pass
+        if inv is not None:
+            inv.returncode = proc.returncode
 
     if proc.returncode and proc.returncode != 0:
         err = (await proc.stderr.read() if proc.stderr else b"").decode(

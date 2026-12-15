@@ -17,6 +17,7 @@ Trade-offs vs. the OpenAI BYOK provider:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -26,7 +27,7 @@ from typing import AsyncIterator
 
 from .. import workspaces
 from .. import permissions
-from . import base, claude_code_settings
+from . import base, claude_code_settings, cli_record
 
 log = logging.getLogger("switchbay.llm.openai_codex")
 
@@ -166,7 +167,15 @@ def _is_no_rollout(msg: str) -> bool:
     return "no rollout" in m or "thread/resume" in m
 
 
-async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
+def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
+    # Launch log and retry note: see cli_record. Returned as is (not
+    # re-yielded) so closing the stream closes the CLI's own stream too.
+    return cli_record.recorded(ID, req, _chat_stream)
+
+
+async def _chat_stream(
+    req: base.ChatRequest, inv: "cli_record.Invocation | None",
+) -> AsyncIterator[base.ChunkEvent]:
     """Stream a chat turn through `codex exec --json` (first turn) or
     `codex exec resume <session_id> --json` (subsequent turns). Parses
     the line-delimited event stream into TextChunks, ToolUseChunks
@@ -186,10 +195,15 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
     if req.session_id:
         produced = False
         try:
-            async for ev in _stream_codex(req, workspace, req.session_id):
-                produced = produced or isinstance(
-                    ev, (base.TextChunk, base.ToolUseChunk))
-                yield ev
+            # aclosing: closing this stream must close codex's stream
+            # (and reap the CLI) now, not when the generator is collected.
+            async with contextlib.aclosing(
+                _stream_codex(req, workspace, req.session_id, inv)
+            ) as stream:
+                async for ev in stream:
+                    produced = produced or isinstance(
+                        ev, (base.TextChunk, base.ToolUseChunk))
+                    yield ev
             return
         except base.ProviderError as e:
             if produced or not _is_no_rollout(str(e)):
@@ -198,12 +212,14 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
                 "codex resume: no rollout for thread %s — retrying fresh "
                 "with full history", req.session_id,
             )
-    async for ev in _stream_codex(req, workspace, None):
-        yield ev
+    async with contextlib.aclosing(_stream_codex(req, workspace, None, inv)) as stream:
+        async for ev in stream:
+            yield ev
 
 
 async def _stream_codex(
     req: base.ChatRequest, workspace, resume_id: str | None,
+    inv: "cli_record.Invocation | None" = None,
 ) -> AsyncIterator[base.ChunkEvent]:
     """One codex `exec` (resume_id=None) or `exec resume <resume_id>` run."""
 
@@ -291,6 +307,8 @@ async def _stream_codex(
         "spawning codex in cwd=%s sandbox=workspace-write mode=%s",
         workspace, "resume" if resume_id else "fresh",
     )
+    if inv is not None:
+        await inv.started(argv, prompt=prompt)
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv,
@@ -378,6 +396,8 @@ async def _stream_codex(
     # silent empty DoneChunk. Surface stderr as a ProviderError so
     # the rail shows the actual failure.
     rc = proc.returncode
+    if inv is not None:
+        inv.returncode = rc
     if rc is not None and rc != 0 and stop_reason is None:
         stderr_bytes = b""
         if proc.stderr is not None:

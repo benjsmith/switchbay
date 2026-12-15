@@ -186,8 +186,12 @@ Retries and other agents' work:
   · Work done outside Switch Bay tools is not recorded: your own
     built-in shell, and anything another agent does when you run it
     headless on a subscription (Grok Build `grok -p`, Claude Code
-    `claude -p`, Codex `codex exec`, and the like). A retry can repeat
-    that work.
+    `claude -p`, Codex `codex exec`, Muse Code `muse exec`, Cursor
+    `cursor-agent -p`, and the like). A retry can repeat that work.
+  · When Switch Bay itself runs you through one of those CLIs, it logs
+    the launch and how it ended, and a retry starts with a note listing
+    the earlier launches. Read that note and check the workspace before
+    redoing a step.
   · So, for side effects, use Switch Bay tools (run_command) rather
     than your built-in shell. When you run another agent headless,
     call append_workspace_log with the exact command before you run

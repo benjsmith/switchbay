@@ -63,7 +63,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from .. import workspaces
-from . import base, claude_code_settings
+from . import base, claude_code_settings, cli_record
 
 log = logging.getLogger("switchbay.llm.claude_code")
 
@@ -234,7 +234,15 @@ def reasoning_options(model: str | None = None) -> list[dict]:
     ]
 
 
-async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
+def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
+    # Launch log and retry note: see cli_record. Returned as is (not
+    # re-yielded) so closing the stream closes the CLI's own stream too.
+    return cli_record.recorded(ID, req, _chat_stream)
+
+
+async def _chat_stream(
+    req: base.ChatRequest, inv: "cli_record.Invocation | None",
+) -> AsyncIterator[base.ChunkEvent]:
     if not has_key():
         raise base.ProviderError(
             "`claude` not found on PATH. Install Claude Code from https://claude.com/claude-code.",
@@ -258,9 +266,11 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
     settings_file = await asyncio.to_thread(
         claude_code_settings.write, workspace,
     )
+    from .. import tool_calls as _tool_calls
+    record = _tool_calls.record_env(req.run_id, req.attempt_id, req.record_thread)
     mcp_config_file = None if req.no_tools else await asyncio.to_thread(
         claude_code_settings.write_mcp_config, workspace,
-        allowed_tools=req.allowed_tools,
+        allowed_tools=req.allowed_tools, record_env=record,
     )
 
     argv = [
@@ -311,14 +321,15 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
     # it unset and their cards render in the "other approvals" strip.
     if req.origin_thread:
         env["CSWY_THREAD_ID"] = req.origin_thread
-    from .. import tool_calls as _tool_calls
     for _k in (_tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV):
         env.pop(_k, None)
-    env.update(_tool_calls.record_env(req.run_id, req.attempt_id, req.record_thread))
+    env.update(record)
     from .. import cebridge
     env = cebridge.inject_skill_env(env)
 
     log.info("spawning claude in cwd=%s settings=%s", workspace, settings_file)
+    if inv is not None:
+        await inv.started(argv, prompt=prompt, system=req.system)
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv,
@@ -334,6 +345,8 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
             limit=16 * 1024 * 1024,
         )
     except FileNotFoundError as e:
+        if record and mcp_config_file is not None:
+            mcp_config_file.unlink(missing_ok=True)
         raise base.ProviderError(f"failed to spawn claude: {e}", code="missing-key", cause=e) from e
 
     stop_reason: str | None = None
@@ -396,6 +409,11 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
         raise
     finally:
         await base.reap_cli_process(proc)
+        if inv is not None:
+            inv.returncode = proc.returncode
+        if record and mcp_config_file is not None:
+            # The per-attempt MCP config is only for this launch.
+            mcp_config_file.unlink(missing_ok=True)
 
     if proc.returncode and proc.returncode != 0:
         err = (await proc.stderr.read() if proc.stderr else b"").decode(errors="replace")
