@@ -103,6 +103,11 @@ def _run_hook(tmp_path, payload, *, port, env=None):
     return json.loads(proc.stdout.decode() or "{}")
 
 
+def claude_decision(out):
+    """The permission decision of a Claude Code hook reply."""
+    return (out.get("hookSpecificOutput") or {}).get("permissionDecision")
+
+
 def test_hook_claude_daemon_unreachable_falls_through(tmp_path):
     # claude-code has its own static allowlist as a backstop, so an
     # unreachable daemon → {} (no override), NOT a blanket deny.
@@ -128,7 +133,7 @@ def test_hook_protected_unreachable_denies(tmp_path):
         "tool_name": "WebSearch", "tool_input": {"query": "q"},
         "session_id": "s1", "cwd": str(tmp_path),
     }, port=1)
-    assert out.get("decision") == "deny"
+    assert claude_decision(out) == "deny"
 
 
 def test_hook_empty_tool_is_passthrough(tmp_path):

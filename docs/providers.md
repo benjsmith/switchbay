@@ -12,7 +12,7 @@ so Copilot / Anthropic / xAI / local models can curate without a
 CE-aware sandbox. A CLI with `shell` + `file_write` can still run
 the skill's own bash allowlist (see `llmgateway.can_execute`).
 
-Last updated **2026-09-06**. Remaining Muse Code work waits on a live
+Last updated **2026-12-15**. Remaining Muse Code work waits on a live
 `muse` install. `/curate` and Deck run through the host tool loop on
 any provider with `tools: true` (Copilot, MLX, llama.cpp). Ollama is
 chat-only (`tools: false`) and cannot curate.
@@ -29,9 +29,9 @@ chat-only (`tools: false`) and cannot curate.
 
 | Provider | Status | MCP | Rail card | Notes |
 |---|---|---|---|---|
-| **Claude Code** (`claude-code`) | First-class | per-workspace `--mcp-config` | PreToolUse hook → rail | Scoped allowlist + CE toolscope. The reference CLI integration. |
+| **Claude Code** (`claude-code`) | First-class | per-workspace `--mcp-config` | PreToolUse hook → rail | Scoped allowlist + CE toolscope. The reference CLI integration. A PostToolUse hook logs each tool it runs itself. Signed-in check: `claude auth status`. |
 | **Grok Build** (`grok-build`) | First-class | `grok mcp add` (project) | PreToolUse + `bypassPermissions` | Live `grok models` list (grok-4.6 as of CLI 1.0.3). Hook **fails open** — every error path emits deny. |
-| **OpenAI Codex** (`openai-codex`) | Usable | inline `-c mcp_servers…` | no | Upstream has no PreToolUse. Workspace-write sandbox only. |
+| **OpenAI Codex** (`openai-codex`) | Usable | per-launch profile (`--profile`) | no | Workspace-write sandbox only. Its hooks only log; they never approve or deny a call, so there is no rail card. Native web search is off. Signed-in check: `codex login status`. Needs a Codex CLI with profiles (0.134 or later); tested with 0.172.0. |
 | **Muse Code** (`muse-code`) | Preview | **no** | **no** | See [Muse Code](#muse-code) below. |
 | **GitHub Copilot** (`github_copilot`) | Usable | n/a (HTTP) | n/a | Device-flow + Enterprise SSO. Chat completions or Responses per model catalog. HTTP tools; host executes `ce_*` / `create_slideshow`. No shell. |
 
@@ -43,8 +43,8 @@ Bay can record differs by CLI:
 | CLI | Switch Bay tool calls | The CLI's own tools (shell, file edits, web) |
 |---|---|---|
 | Grok Build | Recorded. A retry gets the earlier result instead of running the call again. | Not recorded |
-| Claude Code | Recorded, same as Grok Build | Not recorded |
-| Codex | Recorded, same as Grok Build | Not recorded |
+| Claude Code | Recorded, same as Grok Build | Logged through a hook: tool, arguments and whether it worked. A retry is told about them but they are not skipped. |
+| Codex | Recorded, same as Grok Build | Logged through hooks: tool and arguments, and the result. Codex does not say whether a shell command failed, so the log shows it as returned. Hosted web search is not logged (it is off). Not logged while you have hooks of your own for Codex. A retry is told about them but they are not skipped. |
 | Muse Code | None: Muse Code has no MCP support, so it has no Switch Bay tools | Not recorded |
 
 For all four, Switch Bay logs each launch that is part of a run: the
@@ -55,6 +55,22 @@ When the run is retried or resumed, the new launch is told about the
 earlier ones and asked to check the workspace before it redoes a step.
 That lowers the chance of repeated work but does not rule it out: the
 CLI may still redo something its earlier launch already did.
+
+For Claude Code and Codex the note also lists the last 20 calls the earlier
+launches made with the CLI's own tools, oldest first, each with its outcome.
+A call with no outcome was cut off or its result was not seen. The list is a
+log, not a guard: a call that appears in it still runs if the agent makes it
+again. The log keeps each call's arguments (a shell command line, a file
+path) in the workspace's conversation log, cut to 1,000 characters per
+field, and the first 600 characters of the result.
+
+Codex only runs hooks it has been told to trust. Switch Bay passes
+`--dangerously-bypass-hook-trust` for a launch, which covers every hook
+Codex loads for that launch. So Switch Bay adds its logging hooks only when
+no other Codex hooks exist: none in `$CODEX_HOME/hooks.json` or its
+`config.toml`, and none in a `.codex` folder of the workspace or above it. With
+hooks of your own, Codex still runs, and its own tools are not logged.
+Hooks that come from a Codex plugin are not detected.
 
 GitHub Copilot is a subscription too, but Switch Bay calls it over
 HTTP and runs every tool call itself, so all of its calls are recorded.

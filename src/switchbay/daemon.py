@@ -477,6 +477,7 @@ from .httpapi.watch import (
 )
 
 from .httpapi.wiki_health import (
+    _wiki_head,
     _wiki_health_curate_active,
     _wiki_health_pick_provider,
     _wiki_health_model_complete,
@@ -571,6 +572,7 @@ from .httpapi.desk_finish import (
 
 from .httpapi.dispatch_auto import (
     _dispatch_auto,
+    _note_outcome,
 )
 
 from .httpapi.resume import (

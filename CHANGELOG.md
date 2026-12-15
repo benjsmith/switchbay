@@ -3,6 +3,89 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-15 — v0.33.0
+
+**Migration:** none. Wiki health fixes now ask first when no curate usage
+cap is set; turn on **Fix without asking** in Settings › Wiki health to keep
+the old behaviour. Codex needs a CLI with config profiles (0.134 or later).
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Changed
+
+- **Codex launches use a per-launch config profile, not `-c` overrides.**
+  Codex 0.175.0 deprecated `-c` and limited it to a list of old keys, so the
+  MCP servers and the web-search setting no longer go on the command line.
+  Each launch writes `$CODEX_HOME/switchbay-<attempt>-<id>.config.toml` (owner-only),
+  passes `--profile`, and removes the file when Codex exits. Profiles that a
+  killed launch left behind are removed a day later. Native web search stays
+  off.
+- **Claude Code and Codex log the tools they run themselves.** Claude Code
+  gets PostToolUse and PostToolUseFailure hooks and Codex gets PreToolUse and
+  PostToolUse hooks; each writes the tool, its arguments and its result to
+  the workspace log. A retry's note lists the last 20 of them. It is a log,
+  not a guard: such a call still runs if the agent repeats it. Codex's hosted
+  web search is not logged (it is off). Switch Bay adds its Codex hooks, and
+  passes `--dangerously-bypass-hook-trust` for them, only when you have no Codex
+  hooks of your own, because that flag skips Codex's review of every hook in
+  the launch. See [What a retry can repeat](docs/providers.md#what-a-retry-can-repeat).
+- **Claude Code's permission hook answers in the current format.** It sends
+  `hookSpecificOutput.permissionDecision` (allow or deny, with a reason) instead
+  of the deprecated `{"decision": "approve"}`, and a denial also exits with code 2
+  so a CLI that does not read the JSON still blocks the call. Grok Build's
+  hook is unchanged.
+- **Signed-in checks ask the CLIs.** Claude Code is checked with
+  `claude auth status` and Codex with `codex login status` (exit codes) instead of
+  reading `~/.claude.json` and `~/.codex/auth.json`. The answer is kept for 30
+  seconds. The check runs without API keys, so a key in Switch Bay's
+  environment no longer makes a subscription look signed in. The help text now
+  says `claude auth login`.
+- **Spawned CLIs no longer inherit `CODEX_API_KEY`,
+  `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or
+  `CLAUDE_CODE_USE_FOUNDRY`,** alongside the API keys that were already removed.
+- **Claude Code's allowlist.** `Bash(sed:* -n*:*)` never matched (a colon inside a
+  pattern is a literal), and `Bash(xargs:*)` and `Bash(awk:*)` allowed
+  any command. The three are removed; Claude Code's own read-only handling
+  and the rules for the commands `xargs` runs still apply. The sub-agent tool is
+  denied as `Agent` as well as `Task`.
+- **Default models.** Claude Code defaults to the `sonnet` alias instead of
+  `claude-sonnet-4-6`. Codex's fallback is `gpt-6.2-sol` (GPT-5.5 left Codex
+  for ChatGPT sign-ins on 2026-10-14); the CLI's own model list still wins
+  when it exists.
+- **Wiki health fixes ask first by default.** With no curate usage cap, a fix
+  now waits for approval on the rail. **Fix without asking**
+  (`wiki_health_auto_fix`) starts it in the background as before.
+- **A curate counts against the usage cap when it is handed to a model**, not
+  when it finishes, and a curate that never starts is refunded. The cap
+  prompt also appears for a curate that would be the last one the cap
+  allows, not only at 80%.
+
+### Fixed
+
+- The wiki health model check was sent with tools, kept using a provider
+  that was cooling down, and retried every 10 minutes after empty replies. It
+  now has no tools, skips a cooling provider, waits twice as long after each
+  empty reply (up to 6 hours), and shows "unavailable" in Settings after two.
+- A health fix ran on a model hired separately from the one chosen for
+  curating. It now uses the curate model.
+- A folder or vault event rechecked every file under it. It now rechecks
+  what changed.
+- A health fix that failed before changing anything held its findings for 7
+  days. They are freed and the next fix waits for the provider to recover.
+- A curate's commit staged every change in the wiki, including edits made
+  outside it while it ran. It now commits only the pages the curate wrote.
+- A Grok Build project config kept an MCP server from another workspace. The
+  stale server is dropped.
+- A `mode.json` without `tabs` lost its model ladder. It keeps the ladder and gets
+  the default tabs.
+- A provider cooldown was shown in UTC; it is now in local time with the zone
+  name.
+- `ce_figures regen` failed over an empty PNG left in the figure assets. The
+  empty file is removed first.
+- Removed an unreachable `return` in the wiki health decision code.
+
 ## 2026-12-15 — v0.32.0
 
 **Migration:** none. Pi stays opt-in and the rail stays the default.

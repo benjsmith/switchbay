@@ -27,6 +27,20 @@ from switchbay.httpapi._ns import _daemon_ns
 
 log = logging.getLogger("switchbay.daemon")
 
+_OUTCOMES_KEPT = 64
+
+
+def _note_outcome(
+    app: web.Application, run_id: str, *, ok: bool, cancelled: bool, error: str | None,
+) -> None:
+    """How an orchestrated run ended, for callers that only get the run id
+    back (the wiki health fix). The newest _OUTCOMES_KEPT are kept."""
+    outcomes: dict[str, dict[str, Any]] = app.setdefault("run_outcomes", {})
+    outcomes[run_id] = {"ok": bool(ok), "cancelled": bool(cancelled), "error": error}
+    while len(outcomes) > _OUTCOMES_KEPT:
+        outcomes.pop(next(iter(outcomes)))
+
+
 async def _dispatch_auto(
     app: web.Application, ws: web.WebSocketResponse | None, text: str,
     *, preference: float | None = None,
@@ -80,7 +94,9 @@ async def _dispatch_auto(
     decision = orchestration_policy.decide(features, state=state)
     if task_kind:
         decision.reason = f"{task_kind}: {decision.reason}"
-    if lock_provider and provider_override:
+    # A named provider is used as given. A curate always names one: the
+    # pinned hard rung, else the rail picker's pair (see _ce_action_provider).
+    if (lock_provider or task_kind == "curation") and provider_override:
         pid = provider_override
         model = model_override or _daemon_ns._effective_model(pid)
     else:
@@ -373,10 +389,19 @@ async def _dispatch_auto(
                 chief_tools=list(_CHIEF_TOOLS),
                 pi_available=sbk.pi_available(),
             )
-            if hire.accepted:
+            if hire.accepted and not provider_override:
                 curator_provider = hire.provider
                 curator_model = hire.model
                 curator_harness = hire.harness
+            elif provider_override:
+                # The curator is the model the curate was routed to (a
+                # pinned hard rung, else the picker), not a different
+                # model the hire logic would pick for a worker.
+                from switchbay.kernel.harness import pick_harness
+                curator_provider, curator_model = pid, model
+                curator_harness = pick_harness(
+                    sbk.CURATOR_ID, pid, pi_available=sbk.pi_available(),
+                )
             sbk.seat(
                 workspace, sbk.DESK_CURATE,
                 chief_provider=pid,
@@ -577,6 +602,11 @@ async def _dispatch_auto(
             parent_run_id=parent_run_id, default_provider=provider,
             default_model=model, ws=ws,
         )
+        _note_outcome(
+            app, parent_run_id, ok=getattr(result, "ok", True),
+            cancelled=bool(getattr(result, "cancelled", False)),
+            error=getattr(result, "error", None),
+        )
         window_ended = str(
             (result.telemetry or {}).get("stop_reason") or "",
         ) == "curate window ended"
@@ -632,9 +662,11 @@ async def _dispatch_auto(
         ))
         raise
     except llmgateway.ProviderError as e:
+        _note_outcome(app, parent_run_id, ok=False, cancelled=False, error=str(e))
         _daemon_ns._finish_desk(workspace, task_kind, parent_run_id, cancelled=False)
         await _daemon_ns._broadcast(app, protocol.run_error(parent_run_id, e.code, str(e), thread_id))
     except Exception as e:  # noqa: BLE001
+        _note_outcome(app, parent_run_id, ok=False, cancelled=False, error=str(e))
         log.exception("auto orchestration crashed; falling back to single run")
         _daemon_ns._finish_desk(workspace, task_kind, parent_run_id, cancelled=False)
         await _daemon_ns._broadcast(app, protocol.run_error(

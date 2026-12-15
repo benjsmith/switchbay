@@ -98,6 +98,7 @@ import os
 import re
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -476,6 +477,77 @@ def _strip_legacy_mcp_servers(cfg: Path) -> None:
             log.exception("failed to strip legacy MCP server from %s", cfg)
 
 
+_SERVER_HEADER = re.compile(r"^\s*\[\s*mcp_servers\.(?:\"([^\"]+)\"|([A-Za-z0-9_-]+))(?:\.[^\]]*)?\s*\]\s*(?:#.*)?$")
+
+
+def _own_server_names(servers: dict) -> list[str]:
+    return [n for n in servers if n == "switchbay" or str(n).startswith("switchbay_")]
+
+
+def _server_workspace(entry: object) -> str | None:
+    env = entry.get("env") if isinstance(entry, dict) else None
+    ws = env.get("CSWY_WORKSPACE") if isinstance(env, dict) else None
+    return ws if isinstance(ws, str) else None
+
+
+def _same_path(a: str, b: Path) -> bool:
+    try:
+        return Path(a).resolve() == b.resolve()
+    except OSError:
+        return a == str(b)
+
+
+def _drop_stale_own_servers(cfg: Path, workspace: Path) -> None:
+    """Drop switchbay MCP servers in a project config that name another
+    workspace. A workspace copied with its .grok folder carries the
+    original's server entries; grok would expose them next to this
+    workspace's own, and their tools write to the original workspace."""
+    try:
+        txt = cfg.read_text(encoding="utf-8")
+        servers = (tomllib.loads(txt).get("mcp_servers") or {})
+    except (OSError, tomllib.TOMLDecodeError):
+        return
+    stale = {
+        n for n in _own_server_names(servers)
+        if (ws := _server_workspace(servers[n])) is not None and not _same_path(ws, workspace)
+    }
+    if not stale:
+        return
+    out: list[str] = []
+    skipping = False
+    for line in txt.splitlines(keepends=True):
+        m = _SERVER_HEADER.match(line)
+        if m:
+            skipping = (m.group(1) or m.group(2)) in stale
+        elif line.lstrip().startswith("["):
+            skipping = False
+        if not skipping:
+            out.append(line)
+    try:
+        cfg.write_text("".join(out), encoding="utf-8")
+        log.info("dropped stale switchbay MCP servers %s from %s", sorted(stale), cfg)
+    except OSError:
+        log.exception("failed to drop stale MCP servers from %s", cfg)
+
+
+def _own_server_current(cfg: Path, name: str, spec: dict, *, check_allow: bool) -> bool:
+    """The project config already holds this server, for this workspace,
+    with the command and tool allowlist this spawn needs."""
+    try:
+        servers = tomllib.loads(cfg.read_text(encoding="utf-8")).get("mcp_servers") or {}
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    entry = servers.get(name)
+    if not isinstance(entry, dict) or entry.get("command") != spec["command"]:
+        return False
+    env = entry.get("env") if isinstance(entry.get("env"), dict) else {}
+    if env.get("CSWY_WORKSPACE") != spec["env"]["CSWY_WORKSPACE"]:
+        return False
+    if check_allow and env.get("CSWY_ALLOWED_TOOLS", "") != spec["env"].get("CSWY_ALLOWED_TOOLS", ""):
+        return False
+    return True
+
+
 def _toml_quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -522,16 +594,9 @@ async def _ensure_mcp(
     cfg = workspace / ".grok" / "config.toml"
     if cfg.is_file():
         _strip_legacy_mcp_servers(cfg)
-    try:
-        if cfg.is_file():
-            txt = cfg.read_text(encoding="utf-8")
-            table = f"[mcp_servers.{name}]"
-            allow = spec["env"].get("CSWY_ALLOWED_TOOLS", "")
-            if table in txt and spec["command"] in txt:
-                if allowed_tools is None or allow in txt:
-                    return name
-    except OSError:
-        pass
+        _drop_stale_own_servers(cfg, workspace)
+        if _own_server_current(cfg, name, spec, check_allow=allowed_tools is not None):
+            return name
     argv = [grok_binary() or "grok", "mcp", "add", name, spec["command"]]
     for k, v in spec["env"].items():
         argv += ["-e", f"{k}={v}"]

@@ -51,6 +51,8 @@ def _isolate_user_state(tmp_path_factory, monkeypatch):
     # Pin open so a developer with SWITCHBAY_PROFILE=enterprise in the
     # shell doesn't flip the whole suite. Policy tests opt in.
     monkeypatch.setenv("SWITCHBAY_PROFILE", "open")
+    # Codex keeps its login, sessions and per-launch profiles here.
+    monkeypatch.setenv("CODEX_HOME", str(base / "codex-home"))
     monkeypatch.delenv("SWITCHBAY_ADMIN_POLICY", raising=False)
     for key in _KEY_ENV:
         monkeypatch.delenv(key, raising=False)

@@ -23,6 +23,8 @@ import hashlib
 import json
 import logging
 import os
+import shlex
+import subprocess
 import sys
 import threading
 import time
@@ -91,8 +93,11 @@ _BASH_ALLOW = [
     "Bash(stat:*)",
     "Bash(grep:*)",
     "Bash(rg:*)",                    # ripgrep
-    "Bash(awk:*)",
-    "Bash(sed:* -n*:*)",             # only `sed -n` (read-mode); writes still prompt
+    # awk and sed are not here. awk runs programs of its own
+    # (`system()`, `| getline`) and sed has `e` and `w` commands, so a
+    # prefix rule on either allows any command. Claude Code's own
+    # read-only analysis still lets plain `sed -n` and awk reads through
+    # where it can parse them; the rest asks.
     "Bash(tree:*)",
     "Bash(diff:*)",
     "Bash(date)",
@@ -103,9 +108,9 @@ _BASH_ALLOW = [
     "Bash(uniq:*)",
     "Bash(cut:*)",
     "Bash(tr:*)",
-    # xargs alone is fine; chained `find … | xargs` still hits hard-deny
-    # when the find side scans home.
-    "Bash(xargs:*)",
+    # xargs is not here: `Bash(xargs:*)` allowed `xargs rm` or
+    # `xargs sh -c …`. Claude Code approves a flag-less `xargs <cmd>`
+    # when `<cmd>` itself is allowed above, which is the safe subset.
     # Git read-only verbs. These run in the spawn cwd (= the
     # workspace), so they stay workspace-scoped without an explicit
     # path. Write verbs and `git -C <dir>` are NOT here — they come
@@ -182,6 +187,14 @@ def build_settings(workspace: Path, daemon_port: int) -> dict:
     hook script itself lives next to the settings file; see
     `write_permission_hook` below."""
     hook_script = _permission_hook_path(workspace)
+    record = {
+        "matcher": "*",
+        "hooks": [{
+            "type": "command",
+            "command": tool_hook_command(workspace, "claude-code"),
+            "timeout": 20,
+        }],
+    }
     return {
         "permissions": {
             "allow": [
@@ -212,11 +225,13 @@ def build_settings(workspace: Path, daemon_port: int) -> dict:
             ],
         },
         # PreToolUse fires for every tool call before claude-code's own
-        # allowlist verdict. The hook returns `{decision: "approve"}`
-        # or `{decision: "deny"}` (or `{}` to fall through to the
-        # static allowlist). We route the unknowns to switchbay's
-        # rail dialog and let the static `allow` list keep handling
-        # the obviously-safe cases without prompting.
+        # allowlist verdict. The hook answers with
+        # `hookSpecificOutput.permissionDecision` (`allow` or `deny`),
+        # or `{}` to fall through to the static allowlist. We route the
+        # unknowns to switchbay's rail dialog and let the static `allow`
+        # list keep handling the obviously-safe cases without prompting.
+        # PostToolUse and PostToolUseFailure only log what the tool did
+        # (cli_tool_hook); they decide nothing.
         "hooks": {
             "PreToolUse": [
                 {
@@ -224,12 +239,14 @@ def build_settings(workspace: Path, daemon_port: int) -> dict:
                     "hooks": [
                         {
                             "type": "command",
-                            "command": f"{sys.executable} {hook_script} {daemon_port}",
+                            "command": _command_line(sys.executable, hook_script, daemon_port),
                             "timeout": 100,
                         },
                     ],
                 },
             ],
+            "PostToolUse": [record],
+            "PostToolUseFailure": [record],
         },
     }
 
@@ -257,6 +274,7 @@ def _write_internal(workspace: Path, daemon_port: int) -> Path:
     current code. Also (re)writes the PreToolUse hook script so an
     updated daemon port + hook body land on the next spawn."""
     write_permission_hook(workspace)
+    write_tool_hook(workspace)
     p = settings_path(workspace)
     _write_if_changed(
         p, json.dumps(build_settings(workspace, daemon_port), indent=2) + "\n",
@@ -290,7 +308,10 @@ grok, which disagree on both halves of the contract:
                   claude-code                grok
   stdin keys      tool_name / tool_input     toolName / toolInput
                   session_id                 sessionId
-  approve verdict {"decision":"approve"}     {"decision":"allow"}
+  approve verdict hookSpecificOutput:        {"decision":"allow"}
+                  permissionDecision "allow"
+  deny verdict    permissionDecision "deny"  {"decision":"deny"}
+                  plus exit code 2
   on hook error   falls through to the       FAILS OPEN — the tool
                   CLI's static allowlist     call proceeds
 
@@ -334,13 +355,32 @@ provider = os.environ.get("CSWY_HOOK_PROVIDER") or (
 def emit(verdict, reason=""):
     """Print in the caller's dialect and exit. `verdict` is one of
     'approve' | 'deny' | 'passthrough'."""
+    if not grok:
+        # claude-code reads hookSpecificOutput.permissionDecision; the
+        # older top-level {"decision": "approve"|"deny"} is deprecated.
+        # {} = no override, fall through to its static allowlist.
+        if verdict == "passthrough":
+            print("{}")
+            sys.exit(0)
+        why = reason or ("approved by switchbay rail" if verdict == "approve"
+                         else "denied by switchbay rail")
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow" if verdict == "approve" else "deny",
+            "permissionDecisionReason": why,
+        }}))
+        if verdict != "approve":
+            # Exit code 2 blocks the call on its own, for a CLI version
+            # that does not read the JSON; the reason goes to the model.
+            sys.stderr.write(why + "\n")
+            sys.exit(2)
+        sys.exit(0)
     if verdict == "approve":
-        out = {"decision": "allow"} if grok else {"decision": "approve"}
+        out = {"decision": "allow"}
     elif verdict == "passthrough":
-        # claude-code: {} = no override, fall through to its static
-        # allowlist. grok has no such fallthrough and fails open, so
-        # a passthrough there must become an explicit deny.
-        out = {"decision": "deny", "reason": reason} if grok else {}
+        # grok has no fallthrough and fails open, so a passthrough
+        # there must become an explicit deny.
+        out = {"decision": "deny", "reason": reason}
     else:
         out = {"decision": "deny", "reason": reason or "denied by switchbay rail"}
     print(json.dumps(out))
@@ -420,6 +460,62 @@ else:
 def write_permission_hook(workspace: Path) -> Path:
     p = _permission_hook_path(workspace)
     _write_if_changed(p, _PERMISSION_HOOK_BODY)
+    try:
+        p.chmod(0o755)
+    except OSError:
+        pass
+    return p
+
+
+# ── Tool log hook script ───────────────────────────────────────────
+
+
+def _command_line(*argv: object) -> str:
+    """One hook command string: the CLIs run it through a shell."""
+    parts = [str(a) for a in argv]
+    if os.name == "nt":
+        return subprocess.list2cmdline(parts)
+    return shlex.join(parts)
+
+
+def _tool_hook_path(workspace: Path) -> Path:
+    return workspace / ".workbench" / "state" / "cli-tool-hook.py"
+
+
+def tool_hook_command(workspace: Path, provider: str) -> str:
+    """The hook command that logs the CLI's own tool calls for
+    ``provider`` (see ``switchbay.cli_tool_hook``)."""
+    return _command_line(
+        sys.executable, _tool_hook_path(workspace), _mcp_pythonpath(),
+        str(workspace.resolve()), provider,
+    )
+
+
+_TOOL_HOOK_BODY = r'''#!/usr/bin/env python3
+"""Switch Bay tool-call log hook for Claude Code and Codex.
+
+Reads one hook event from stdin and writes a row to the workspace log
+through switchbay.cli_tool_hook. Logging only: it never prints a
+decision and always exits 0.
+
+argv: <switchbay src dir> <workspace> <provider id>
+"""
+import sys
+
+try:
+    sys.path.insert(0, sys.argv[1])
+    from switchbay import cli_tool_hook
+
+    cli_tool_hook.main(sys.argv[3], sys.argv[2], sys.stdin.read())
+except Exception:
+    pass
+sys.exit(0)
+'''
+
+
+def write_tool_hook(workspace: Path) -> Path:
+    p = _tool_hook_path(workspace)
+    _write_if_changed(p, _TOOL_HOOK_BODY)
     try:
         p.chmod(0o755)
     except OSError:

@@ -3,8 +3,9 @@
 One `HealthService` follows the active workspace. After every check it
 stores the report, asks one cheap model call about the findings the
 checker could not settle, and then either starts a targeted curate in
-the background (no curate usage cap set) or puts an approval card on
-the rail (a cap is set). The pure decisions live in
+the background (automatic fixes on and no curate usage cap) or puts an
+approval card on the rail (the default, and always when a cap is set).
+The pure decisions live in
 `switchbay.wiki_health_watch`; this module does the I/O.
 
 Run: python -m switchbay serve --workspace PATH
@@ -15,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import subprocess
 import time
 import uuid
 from pathlib import Path
@@ -23,6 +25,7 @@ from typing import Any
 from aiohttp import web
 
 from switchbay import app_settings, curate_usage, llmgateway, modestore, protocol
+from switchbay.agents import orchestration_health as orch_health
 from switchbay import wiki_health_watch as whw
 from switchbay.httpapi._ns import _daemon_ns
 
@@ -31,6 +34,18 @@ log = logging.getLogger("switchbay.wiki_health")
 TICK_S = 30.0
 VERIFY_TIMEOUT_S = 120.0
 _ALLOWED_CATEGORIES = ("subscription", "local")
+
+
+def _wiki_head(workspace: Path) -> str:
+    """The wiki's current commit, or "" when it has none or is not a git repo."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(Path(workspace) / "wiki"), "rev-parse", "--verify", "-q", "HEAD"],
+            capture_output=True, text=True, timeout=30.0,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
 def _wiki_health_curate_active(app: web.Application, workspace: Path) -> bool:
@@ -84,16 +99,25 @@ def _wiki_health_pick_provider(workspace: Path) -> tuple[str, str | None] | None
                 continue
         except Exception:  # noqa: BLE001
             continue
+        if not orch_health.is_available(pid):
+            continue   # on a cooldown after a failure: not worth a call
         return pid, model
     return None
 
 
+class ModelCheckSkipped(Exception):
+    """No provider to ask right now (none allowed, or all cooling down).
+    Not a failed call: it does not count toward the back-off."""
+
+
 async def _wiki_health_model_complete(workspace: Path, prompt: str) -> str | None:
-    """One completion on the picked provider, or None when there is none
-    allowed or the call fails. Patched in tests."""
+    """One completion on the picked provider. Raises ModelCheckSkipped when
+    there is no provider to ask, and returns None when the call fails.
+    It is a judgement call, so CLI providers run it with no tools (no MCP,
+    hooks, shell or file access). Patched in tests."""
     picked = await asyncio.to_thread(_wiki_health_pick_provider, workspace)
     if picked is None:
-        return None
+        raise ModelCheckSkipped("no allowed provider is available")
     pid, model = picked
     provider = llmgateway.get(pid)
     req = llmgateway.ChatRequest(
@@ -104,6 +128,7 @@ async def _wiki_health_model_complete(workspace: Path, prompt: str) -> str | Non
         temperature=0.0,
         workspace=str(workspace),
         reasoning=False,
+        no_tools=True,
     )
     out = ""
 
@@ -243,6 +268,7 @@ class HealthService:
             curate_active=active,
             last_curate_end=self._curate_seen_at,
             now=now,
+            auto_fix=app_settings.get_wiki_health_auto_fix(),
         )
         if plan.action == "auto":
             await self._start(state, plan.findings, now=now, approved=False)
@@ -262,15 +288,25 @@ class HealthService:
         changed = list(self._changed)
         if not asked and not changed:
             return
-        if now - float(state.get("last_verify_at") or 0.0) < whw.VERIFY_MIN_INTERVAL_S:
+        if now - float(state.get("last_verify_at") or 0.0) < whw.verify_interval(state):
             return
         if not self.monitor.ready:
             return
         prompt = whw.build_verify_prompt(self.workspace, asked, changed)
+        previous = state.get("last_verify_at")
         state["last_verify_at"] = now
-        reply = await _daemon_ns._wiki_health_model_complete(self.workspace, prompt)
-        if reply is None:
+        try:
+            reply = await _daemon_ns._wiki_health_model_complete(self.workspace, prompt)
+        except ModelCheckSkipped as exc:
+            state["last_verify_at"] = previous
+            log.debug("wiki health model check skipped: %s", exc)
             return
+        if reply is None or not reply.strip():
+            state["verify_failures"] = int(state.get("verify_failures") or 0) + 1
+            log.info("wiki health model check returned nothing (%d in a row)",
+                     state["verify_failures"])
+            return
+        state["verify_failures"] = 0
         self._changed = []
         parsed = whw.parse_verify_reply(reply)
         res = whw.apply_verify(self.monitor.index, state, asked, parsed, now=now)
@@ -294,7 +330,7 @@ class HealthService:
         self._record_fix(state, findings, now)
         await asyncio.to_thread(whw.save_state, self.workspace, state)
         summary = whw.summarize(findings)
-        how = "approved" if approved else "no curate usage cap is set"
+        how = "approved" if approved else "automatic fixes are on"
         text = (f"Wiki health: fixing {summary['total']} "
                 f"{'issue' if summary['total'] == 1 else 'issues'} on {summary['pages']} "
                 f"{'page' if summary['pages'] == 1 else 'pages'} in the background ({how}): "
@@ -304,15 +340,45 @@ class HealthService:
         _daemon_ns._log_event(self.app, "wiki_health", text, source="wiki_health",
                               actor="user" if approved else "system",
                               payload={"ids": [f.get("id") for f in findings]})
-        self._fix_task = asyncio.create_task(self._run_fix())
+        self._fix_task = asyncio.create_task(self._run_fix(findings))
 
-    async def _run_fix(self) -> None:
+    async def _run_fix(self, findings: list[dict[str, Any]] | None = None) -> None:
+        head_before = await asyncio.to_thread(_wiki_head, self.workspace)
+        run_id: str | None = None
+        failed = False
         try:
-            await _daemon_ns._wiki_health_start_fix(self.app, self.workspace)
+            run_id = await _daemon_ns._wiki_health_start_fix(self.app, self.workspace)
+            failed = run_id is None
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
             log.exception("wiki health fix failed to start in %s", self.workspace)
+            failed = True
+        if run_id is not None:
+            outcome = (self.app.get("run_outcomes") or {}).pop(run_id, None) or {}
+            failed = outcome.get("ok") is False and not outcome.get("cancelled")
+        if failed and findings:
+            await self._release(findings, head_before)
+
+    async def _release(self, findings: list[dict[str, Any]], head_before: str) -> None:
+        """A fix that failed and left no commit in the wiki did not try
+        its findings: they are offered again once the provider that failed
+        is back, instead of waiting out the week a started fix gets."""
+        head_now = await asyncio.to_thread(_wiki_head, self.workspace)
+        if head_now != head_before:
+            return
+        async with self._lock:
+            state = await asyncio.to_thread(whw.load_state, self.workspace)
+            for f in findings:
+                state["attempted"].pop(str(f.get("id")), None)
+            state["fix"] = None
+            resume = orch_health.earliest_resume_at()
+            if resume is not None:
+                state["fix_not_before"] = resume
+            await asyncio.to_thread(whw.save_state, self.workspace, state)
+        log.info("wiki health fix failed with no wiki commit; its %d findings are open again",
+                 len(findings))
+        self.kick()
 
     async def _ask(self, state: dict[str, Any], findings: list[dict[str, Any]], *, now: float) -> None:
         ids = [str(f.get("id")) for f in findings]
@@ -352,7 +418,6 @@ class HealthService:
             used = curate_usage.runs_today(now=now)
             if cap is not None and used >= cap:
                 return 409, {"error": f"today's curate usage cap is used up ({curate_usage.usage_text(used, cap)})"}
-                return 409, {"error": f"today's curate usage cap of {cap} is used up"}
             if _daemon_ns._wiki_health_curate_active(self.app, self.workspace):
                 return 409, {"error": "a curate is already running in this workspace"}
             by_id = {str(f.get("id")): f for f in whw.open_findings(self._report, state)}
@@ -493,6 +558,7 @@ async def handle_wiki_health_get(request: web.Request) -> web.Response:
     return web.json_response({
         "enabled": app_settings.get_wiki_health_checks(),
         "model_check": app_settings.get_wiki_health_model_check(),
+        "auto_fix": app_settings.get_wiki_health_auto_fix(),
         "curate_usage_cap": app_settings.get_curate_usage_cap(),
         "status": status,
         "findings": findings[:limit],

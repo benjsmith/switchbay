@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -70,7 +71,20 @@ def _types(sent):
     return [m.get("type") for m in sent]
 
 
-async def test_no_cap_fixes_in_background(env):
+async def test_no_cap_asks_first_by_default(env):
+    svc = env["svc"]
+    await _scan(svc)
+    assert env["fixes"] == []
+    cards = [m for m in env["sent"] if m.get("type") == "wiki_health.review"]
+    assert len(cards) == 1 and cards[0]["cap"] is None
+    code, out = await svc.decide(cards[0]["id"], "approve")
+    assert code == 200 and out["status"] == "started"
+    await svc._fix_task
+    assert env["fixes"] == [env["ws"]]
+
+
+async def test_automatic_fixes_start_in_background_with_no_cap(env):
+    app_settings.set_wiki_health_auto_fix(True)
     svc = env["svc"]
     await _scan(svc)
     assert env["fixes"] == [env["ws"]]
@@ -78,7 +92,7 @@ async def test_no_cap_fixes_in_background(env):
     assert st["fix"]["findings"] and curate_usage.runs_today() == 0  # start_fix is mocked
     assert all(f["verdict"] in ("certain", "confirmed") for f in st["fix"]["findings"])
     notices = [m for m in env["sent"] if m.get("type") == "notice"]
-    assert notices and "no curate usage cap is set" in json.dumps(notices[0])
+    assert notices and "automatic fixes are on" in json.dumps(notices[0])
     assert (env["ws"] / ".workbench" / "state" / "wiki-health.json").exists()
     # The same findings are not fixed again, and the cooldown holds.
     await _scan(svc)
@@ -326,3 +340,141 @@ async def test_loop_follows_the_workspace(env, tmp_path, monkeypatch):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
     assert started == [env["ws"]]
+
+
+# model check: no tools, no call while cooling down, back-off ----------
+
+
+async def test_model_check_runs_with_no_tools(env, monkeypatch, tmp_path):
+    """The check is a judgement call. A CLI provider that is handed its
+    MCP server, hooks and built-in tools wanders and times out."""
+    seen: list = []
+
+    class Prov:
+        PROVIDER = {"category": "subscription", "default_model": "m"}
+
+        async def chat_stream(self, req):
+            seen.append(req)
+            yield svcmod.llmgateway.TextChunk(text="{}")
+            yield svcmod.llmgateway.DoneChunk(stop_reason="end_turn")
+
+    monkeypatch.setattr(daemon, "_wiki_health_model_complete", svcmod._wiki_health_model_complete)
+    monkeypatch.setattr(svcmod, "_wiki_health_pick_provider", lambda ws: ("grok_build", "m"))
+    monkeypatch.setattr(svcmod.llmgateway, "get", lambda pid: Prov())
+    out = await svcmod._wiki_health_model_complete(tmp_path, "judge these")
+    assert out == "{}"
+    assert len(seen) == 1 and seen[0].no_tools is True
+
+
+def test_model_check_skips_a_provider_that_is_cooling_down(monkeypatch, tmp_path):
+    from switchbay.agents import orchestration_health as health
+    provs = {"grok_build": _Prov("subscription"), "ollama": _Prov("local")}
+    monkeypatch.setattr(svcmod.llmgateway, "get", lambda pid: provs[pid])
+    monkeypatch.setattr(svcmod.modestore, "resolve_for_difficulty", lambda ws, d: ("grok_build", "m"))
+    monkeypatch.setattr(daemon, "_ce_action_provider", lambda ws: ("grok_build", "m"))
+    monkeypatch.setattr(daemon, "_resolve_default_provider", lambda: "ollama")
+    monkeypatch.setattr(daemon, "_effective_model", lambda pid: "m")
+    assert svcmod._wiki_health_pick_provider(tmp_path) == ("grok_build", "m")
+    health.note_failure("grok_build", "resource-exhausted: The model is currently at capacity")
+    assert svcmod._wiki_health_pick_provider(tmp_path) == ("ollama", "m")
+    health.note_failure("ollama", "resource-exhausted: The model is currently at capacity")
+    assert svcmod._wiki_health_pick_provider(tmp_path) is None
+
+
+async def test_no_provider_is_a_skip_not_a_failed_check(env, monkeypatch):
+    svc = env["svc"]
+    app_settings.set_curate_usage_cap(5)
+    monkeypatch.setattr(daemon, "_wiki_health_model_complete", svcmod._wiki_health_model_complete)
+    monkeypatch.setattr(svcmod, "_wiki_health_pick_provider", lambda ws: None)
+    await svc.monitor.full_scan()
+    await svc.settled()
+    st = whw.load_state(env["ws"])
+    assert st["verify_failures"] == 0 and st["last_verify_at"] == 0.0
+
+
+async def test_empty_replies_back_off_and_mark_the_check_unavailable(env):
+    svc = env["svc"]
+    app_settings.set_curate_usage_cap(5)
+    await svc.monitor.full_scan()
+    await svc.settled()
+    assert len(env["prompts"]) == 1          # the reply was None
+    st = whw.load_state(env["ws"])
+    assert st["verify_failures"] == 1
+    # Ten minutes later the interval is already twenty: no second call.
+    st["last_verify_at"] = time.time() - 11 * 60
+    whw.save_state(env["ws"], st)
+    await svc.evaluate()
+    assert len(env["prompts"]) == 1
+    st["last_verify_at"] = time.time() - 21 * 60
+    whw.save_state(env["ws"], st)
+    await svc.evaluate()
+    assert len(env["prompts"]) == 2
+    st = whw.load_state(env["ws"])
+    assert st["verify_failures"] == 2
+    assert svc.snapshot(st)["model_check"] == "unavailable"
+    # An answer clears it.
+    asked = whw.verify_candidates(whw.load_report(env["ws"]), {"verdicts": {}})
+    env["replies"].append(json.dumps({"verdicts": [
+        {"id": asked[0]["id"], "verdict": "dismiss"}], "missed": []}))
+    st["last_verify_at"] = 0.0
+    whw.save_state(env["ws"], st)
+    await svc.evaluate()
+    st = whw.load_state(env["ws"])
+    assert st["verify_failures"] == 0
+    assert svc.snapshot(st)["model_check"] == "ok"
+
+
+# a failed fix does not lock its findings -----------------------------
+
+
+async def _fix_with_outcome(env, monkeypatch, outcome, *, commit):
+    app_settings.set_wiki_health_auto_fix(True)
+    svc = env["svc"]
+    app = env["app"]
+    heads = iter(["h0", "h1" if commit else "h0"])
+    monkeypatch.setattr(svcmod, "_wiki_head", lambda ws: next(heads, "h1"))
+
+    async def fix(_app, workspace):
+        env["fixes"].append(workspace)
+        app.setdefault("run_outcomes", {})["run-x"] = outcome
+        return "run-x"
+
+    monkeypatch.setattr(daemon, "_wiki_health_start_fix", fix)
+    await _scan(svc)
+    return whw.load_state(env["ws"])
+
+
+async def test_failed_fix_with_no_commit_frees_its_findings(env, monkeypatch):
+    st = await _fix_with_outcome(
+        env, monkeypatch, {"ok": False, "cancelled": False, "error": "capacity"}, commit=False)
+    assert st["attempted"] == {} and st["fix"] is None
+
+
+async def test_failed_fix_after_a_commit_keeps_its_findings_marked(env, monkeypatch):
+    st = await _fix_with_outcome(
+        env, monkeypatch, {"ok": False, "cancelled": False, "error": "late"}, commit=True)
+    assert st["attempted"]
+
+
+async def test_finished_fix_keeps_its_findings_marked(env, monkeypatch):
+    st = await _fix_with_outcome(
+        env, monkeypatch, {"ok": True, "cancelled": False, "error": None}, commit=False)
+    assert st["attempted"], "a fix that ran to the end is not retried for a week"
+
+
+async def test_stopped_fix_keeps_its_findings_marked(env, monkeypatch):
+    st = await _fix_with_outcome(
+        env, monkeypatch, {"ok": False, "cancelled": True, "error": "cancelled"}, commit=False)
+    assert st["attempted"]
+
+
+async def test_failed_fix_waits_for_the_provider_cooldown(env, monkeypatch):
+    from switchbay.agents import orchestration_health as health
+    health.note_failure("grok_build", "resource-exhausted: The model is currently at capacity")
+    st = await _fix_with_outcome(
+        env, monkeypatch, {"ok": False, "cancelled": False, "error": "capacity"}, commit=False)
+    assert st["fix_not_before"] > time.time()
+    n = len(env["fixes"])
+    await env["svc"].evaluate()
+    assert len(env["fixes"]) == n
+

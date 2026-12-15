@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 from switchbay import permissions
@@ -57,12 +58,12 @@ def test_grok_hookless_disallows_web_search():
 
 
 def test_codex_native_search_stays_disabled(tmp_path: Path):
-    argv = openai_codex.web_search_overrides(tmp_path)
-    assert 'web_search="disabled"' in argv
-    assert "tools.web_search=false" in argv
     permissions.add_pattern(tmp_path, permissions.CODEX_WEB_SEARCH_SENTINEL)
-    argv2 = openai_codex.web_search_overrides(tmp_path)
-    assert 'web_search="disabled"' in argv2
-    assert "tools.web_search=false" in argv2
-    assert "tools.web_search=true" not in argv2
-    assert 'web_search="live"' not in argv2
+    launch = openai_codex.prepare_profile(tmp_path)
+    try:
+        profile = tomllib.loads(launch.path.read_text(encoding="utf-8"))
+    finally:
+        launch.cleanup()
+    # Whatever the sentinel says, the profile turns native search off.
+    assert profile["web_search"] == "disabled"
+    assert "live" not in launch.path.name

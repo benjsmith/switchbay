@@ -103,8 +103,18 @@ def test_hook_passes_the_daemon_reason_to_the_cli(tmp_path, dialect, payload, re
     finally:
         srv.shutdown()
     verdict = json.loads(out.stdout)
-    assert verdict["decision"] == "deny"
-    assert verdict["reason"] == reason
+    if dialect == "grok":
+        assert verdict["decision"] == "deny"
+        assert verdict["reason"] == reason
+    else:
+        # Claude Code: hookSpecificOutput, plus exit code 2 and the
+        # reason on stderr for a CLI that does not read the JSON.
+        decided = verdict["hookSpecificOutput"]
+        assert decided["hookEventName"] == "PreToolUse"
+        assert decided["permissionDecision"] == "deny"
+        assert decided["permissionDecisionReason"] == reason
+        assert out.returncode == 2
+        assert reason in out.stderr
 
 
 def test_hook_falls_back_to_a_generic_reason(tmp_path):

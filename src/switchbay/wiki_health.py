@@ -421,6 +421,7 @@ class WikiIndex:
         self.by_name: dict[str, set[str]] = {}   # lowercase name -> rels
         self.by_stem: dict[str, set[str]] = {}   # stem key -> page rels
         self.by_title: dict[str, set[str]] = {}  # title key -> page rels
+        self.sigs: dict[str, tuple[int, int]] = {}   # non-page rel -> (mtime_ns, size)
         self.vault_files: set[str] | None = None
         self.vault_dirs: set[str] = set()
         self.vault_names: dict[str, set[str]] = {}
@@ -479,6 +480,7 @@ class WikiIndex:
             self.dirs.add("/".join(parts[:i]))
 
     def _drop_file(self, rel: str) -> None:
+        self.sigs.pop(rel, None)
         if self.files.pop(rel.lower(), None) is None:
             return
         name = rel.rsplit("/", 1)[-1].lower()
@@ -604,6 +606,8 @@ class WikiIndex:
             rel = self._rel(path, self.wiki)
             if rel and not is_dir:
                 self._add_file(rel)
+                if not self.is_page(rel):
+                    self._note_sig(rel)
             elif rel:
                 self.dirs.add(rel.lower())
         for rel in list(self.files.values()):
@@ -630,7 +634,7 @@ class WikiIndex:
         t0 = time.perf_counter()
         keys: set[str] = set()
         recheck: set[str] = set()
-        vault_prefixes: set[str] = set()
+        vault_touched = False
         tables_changed = False
         for raw in paths:
             p = Path(raw)
@@ -648,7 +652,7 @@ class WikiIndex:
                 continue
             vrel = self._rel(p, self.vault)
             if vrel is not None or p == self.vault:
-                vault_prefixes.add((vrel or "").lower())
+                vault_touched = True
                 continue
             srel = self._rel(p, self.workspace)
             if srel:
@@ -657,17 +661,8 @@ class WikiIndex:
                     if parts[0] in dirs and len(parts) > 1:
                         keys.add(f"special:{kind}:{parts[1].lower()}")
                 keys.add(f"wsfile:{srel.lower()}")
-        if vault_prefixes:
-            had_vault = self.vault_files is not None
-            self._load_vault()
-            if had_vault != (self.vault_files is not None):
-                keys.add("vaultdir:")
-            for rk, pages in self.refs.items():
-                if not rk.startswith("vault:"):
-                    continue
-                path = rk[len("vault:"):]
-                if any(not pre or path == pre or path.startswith(pre + "/") for pre in vault_prefixes):
-                    recheck.update(pages)
+        if vault_touched:
+            self._apply_vault_change(keys)
         if tables_changed:
             self._load_tables_db()
             keys.add("tablesdb:")
@@ -677,6 +672,24 @@ class WikiIndex:
         for rel in recheck:
             self._check_page(rel)
         return {"rechecked": sorted(recheck), "s": round(time.perf_counter() - t0, 4)}
+
+    def _apply_vault_change(self, keys: set[str]) -> None:
+        """Reload the vault listing and queue the lookup keys of what
+        changed in it. A vault folder event names the folder, not the
+        file, so the listing is compared with the one before: a page is
+        checked again only when a path it cites appeared or went away, or
+        when the vault folder itself appeared or was removed."""
+        before_files, before_dirs = self.vault_files, self.vault_dirs
+        self._load_vault()
+        if (before_files is None) != (self.vault_files is None):
+            keys.add("vaultdir:")
+            return
+        changed = (
+            (before_files or set()) ^ (self.vault_files or set())
+        ) | (before_dirs ^ self.vault_dirs)
+        for path in changed:
+            keys.add(f"vault:{path}")
+            keys.add(f"vault:vault/{path}")
 
     def _apply_wiki_path(self, rel: str, keys: set[str], recheck: set[str]) -> None:
         p = self.wiki / rel if rel else self.wiki
@@ -697,9 +710,38 @@ class WikiIndex:
             else:
                 self.dirs = {d for d in self.dirs if not (d == rel.lower() or d.startswith(prefix))}
             for r in dict.fromkeys(known + on_disk):
+                if self._unchanged(r):
+                    continue
                 self._apply_wiki_file(r, keys, recheck)
             return
         self._apply_wiki_file(rel, keys, recheck)
+
+    def _note_sig(self, rel: str) -> None:
+        """Remember a non-page file's size and modification time."""
+        try:
+            st = os.stat(self.wiki / rel)
+        except OSError:
+            self.sigs.pop(rel, None)
+            return
+        self.sigs[rel] = (st.st_mtime_ns, st.st_size)
+
+    def _unchanged(self, rel: str) -> bool:
+        """A file the index already holds, still on disk with the size and
+        modification time it was read with. A folder event can list
+        thousands of files of which none changed; those are not read again."""
+        known = self.files.get(rel.lower())
+        if known != rel:
+            return False
+        try:
+            st = os.stat(self.wiki / rel)
+        except OSError:
+            return False
+        page = self.pages.get(rel)
+        if page is not None:
+            return (page.mtime_ns, page.size) == (st.st_mtime_ns, st.st_size)
+        if self.is_page(rel):
+            return False
+        return self.sigs.get(rel) == (st.st_mtime_ns, st.st_size)
 
     def _apply_wiki_file(self, rel: str, keys: set[str], recheck: set[str]) -> None:
         low = rel.lower()
@@ -719,6 +761,8 @@ class WikiIndex:
             self._unindex_page(rel)
             return
         self._add_file(rel)
+        if not self.is_page(rel):
+            self._note_sig(rel)
         if self.is_page(rel):
             self._unindex_page(rel)
             page = self._read_page(rel)

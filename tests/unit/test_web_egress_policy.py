@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -70,120 +71,35 @@ def test_resolve_ignores_remember_for_protected(tmp_path: Path):
 
 def test_codex_native_search_always_disabled(tmp_path: Path):
     permissions.add_pattern(tmp_path, "_codex:web-search")
-    argv = openai_codex.web_search_overrides(tmp_path)
-    assert "-c" in argv
-    assert 'web_search="disabled"' in argv
-    assert "tools.web_search=false" in argv
-    assert "tools.web_search=true" not in argv
-    assert "web_search=live" not in argv
-    assert 'web_search="live"' not in argv
+    assert openai_codex.web_search_toml() == ['web_search = "disabled"']
+    launch = openai_codex.prepare_profile(tmp_path)
+    try:
+        text = launch.path.read_text(encoding="utf-8")
+    finally:
+        launch.cleanup()
+    assert tomllib.loads(text)["web_search"] == "disabled"
+    assert "live" not in text
 
 
-def test_codex_override_beats_preexisting_live(tmp_path: Path, monkeypatch):
-    """Authoritative `-c web_search="disabled"` must appear so a user's
-    ~/.codex/config.toml `web_search = "live"` cannot win.
-
-    Codex `-c` flags parse as TOML and override the config file
-    (developers.openai.com/codex/config-basic).
-    """
-    import shutil
-    import subprocess
-
+def test_codex_profile_beats_preexisting_live(tmp_path: Path, monkeypatch):
+    """The profile layer sits above the user's config.toml, so a
+    `web_search = "live"` there cannot win. The profile must also be
+    the only place the setting comes from: `-c` overrides are
+    deprecated in Codex and limited to legacy keys."""
     home = tmp_path / "codex-home"
     home.mkdir()
-    cfg = home / "config.toml"
-    cfg.write_text('web_search = "live"\n', encoding="utf-8")
-    argv = openai_codex.web_search_overrides(tmp_path)
-    assert argv.count("-c") >= 1
-    # The disabled override must be present as a TOML assignment.
-    joined = " ".join(argv)
-    assert 'web_search="disabled"' in joined
-    assert 'web_search="live"' not in joined
-    # Later -c wins over an earlier live if both were present.
-    disabled_at = argv.index('web_search="disabled"')
-    assert argv[disabled_at - 1] == "-c"
-    binary = shutil.which("codex")
-    if binary:
-        probe = subprocess.run(
-            [binary, "-c", 'web_search="disabled"', "--help"],
-            capture_output=True, text=True, timeout=20,
-        )
-        text = (probe.stdout or "") + (probe.stderr or "")
-        assert probe.returncode == 0 or "web_search" in text.lower() or "Usage" in text or "usage" in text
-
-
-@pytest.mark.asyncio
-async def test_web_policy_post_targets_originating_workspace(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
-    from switchbay import daemon, workspaces
-
-    a = tmp_path / "alpha"
-    b = tmp_path / "beta"
-    a.mkdir()
-    b.mkdir()
-    monkeypatch.setattr(workspaces, "is_within_home", lambda p: True)
-    monkeypatch.setattr(
-        workspaces, "resolve_path",
-        lambda s, **k: Path(s).expanduser().resolve(),
-    )
-    broadcasts: list[dict] = []
-
-    async def fake_broadcast(_app, msg):
-        broadcasts.append(msg)
-
-    monkeypatch.setattr(daemon, "_broadcast", fake_broadcast)
-    web_policy.save(a, enabled=False)
-    web_policy.save(b, enabled=True)
-
-    class Req:
-        app = {"workspace": b, "ws_clients": set()}
-        rel_url = SimpleNamespace(query={})
-        headers: dict[str, str] = {}
-
-        async def json(self):
-            return {"enabled": True, "workspace": str(a)}
-
-    resp = await daemon.handle_web_policy_post(Req())  # type: ignore[arg-type]
-    body = resp.body
-    import json as _json
-    data = _json.loads(body)
-    assert data["ok"] is True
-    assert data["enabled"] is True
-    assert Path(data["workspace"]).resolve() == a.resolve()
-    assert web_policy.is_enabled(a) is True
-    assert web_policy.is_enabled(b) is True, "POST must not write the newly active workspace"
-
-
-@pytest.mark.asyncio
-async def test_web_policy_get_is_scoped_to_query_workspace(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
-    from switchbay import daemon, workspaces
-
-    a = tmp_path / "alpha"
-    b = tmp_path / "beta"
-    a.mkdir()
-    b.mkdir()
-    monkeypatch.setattr(workspaces, "is_within_home", lambda p: True)
-    monkeypatch.setattr(
-        workspaces, "resolve_path",
-        lambda s, **k: Path(s).expanduser().resolve(),
-    )
-    web_policy.save(a, enabled=False)
-    web_policy.save(b, enabled=True)
-
-    class Req:
-        app = {"workspace": b}
-        rel_url = SimpleNamespace(query={"workspace": str(a)})
-        headers: dict[str, str] = {}
-
-    resp = await daemon.handle_web_policy_get(Req())  # type: ignore[arg-type]
-    import json as _json
-    data = _json.loads(resp.body)
-    assert data["enabled"] is False
-    assert Path(data["workspace"]).resolve() == a.resolve()
-
+    (home / "config.toml").write_text('web_search = "live"\n', encoding="utf-8")
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    launch = openai_codex.prepare_profile(tmp_path)
+    try:
+        assert launch.path.parent == home
+        assert launch.path.name == f"{launch.name}.config.toml"
+        profile = tomllib.loads(launch.path.read_text(encoding="utf-8"))
+        base = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))
+    finally:
+        launch.cleanup()
+    assert base["web_search"] == "live" and profile["web_search"] == "disabled"
+    assert not launch.path.exists()
 
 def test_block_reason_when_off(tmp_path: Path):
     reason = permissions.web_egress_block_reason(

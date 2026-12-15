@@ -50,8 +50,9 @@ ALLOW_FILE = "permission-allow.json"
 # builtin allow floor, never session-cached, never remembered. They
 # hit a once/deny card only when the workspace web policy is on.
 # Grok's internal names are web_search / web_fetch; Claude uses
-# WebSearch / WebFetch. Codex has no PreToolUse: native search is
-# always disabled (the `_codex:web-search` sentinel is ignored).
+# WebSearch / WebFetch. Codex's hosted web search does not go through
+# its hooks, so the rail cannot card it: native search is always
+# disabled (the `_codex:web-search` sentinel is ignored).
 WEB_SEARCH_TOOLS = frozenset({
     "WebSearch", "WebFetch", "web_search", "web_fetch",
 })

@@ -9,8 +9,8 @@ Each started curate is written to a small ledger in the machine-local
 state root, so the count covers every workspace and survives restarts.
 
 A manual curate is checked before it starts (`manual_gate`). When a cap
-is set and today's usage has reached 80% of it, the start waits on a
-rail card: raise the cap and go on, or keep the cap and go on only if
+is set and today's usage has reached 80% of it, or this curate would be
+the last one the cap allows, the start waits on a rail card: raise the cap and go on, or keep the cap and go on only if
 there is room. The same card and the same fields come back from the
 HTTP routes, so an API client can show them.
 """
@@ -77,9 +77,7 @@ def runs_today(*, now: float | None = None) -> int:
     return _count_today(_read(), time.time() if now is None else now)
 
 
-def record_run(workspace: Path | str | None, *, source: str = "manual", now: float | None = None) -> int:
-    """Count one started curate. Returns today's count."""
-    now = time.time() if now is None else now
+def _append(workspace: Path | str | None, source: str, now: float) -> tuple[str, int]:
     with _LOCK:
         data = _read()
         data["runs"] = [
@@ -87,9 +85,36 @@ def record_run(workspace: Path | str | None, *, source: str = "manual", now: flo
             if isinstance(r, dict) and isinstance(r.get("at"), (int, float))
             and now - float(r["at"]) < 2 * 86400
         ]
-        data["runs"].append({"at": now, "workspace": str(workspace or ""), "source": source})
+        run_id = f"cu-{uuid.uuid4().hex[:10]}"
+        data["runs"].append({
+            "id": run_id, "at": now, "workspace": str(workspace or ""), "source": source,
+        })
         _write(data)
-        return _count_today(data, now)
+        return run_id, _count_today(data, now)
+
+
+def record_run(workspace: Path | str | None, *, source: str = "manual", now: float | None = None) -> int:
+    """Count one started curate. Returns today's count."""
+    return _append(workspace, source, time.time() if now is None else now)[1]
+
+
+def start_run(workspace: Path | str | None, *, source: str = "manual", now: float | None = None) -> str:
+    """Count a curate as it is dispatched, not when it ends, so one that
+    is still running is already in the count a second start sees. Returns
+    an id for cancel_run, for a dispatch that turns out not to start."""
+    return _append(workspace, source, time.time() if now is None else now)[0]
+
+
+def cancel_run(run_id: str) -> bool:
+    """Take back the count of a run that did not start."""
+    with _LOCK:
+        data = _read()
+        kept = [r for r in data["runs"] if not (isinstance(r, dict) and r.get("id") == run_id)]
+        if len(kept) == len(data["runs"]):
+            return False
+        data["runs"] = kept
+        _write(data)
+        return True
 
 
 def usage_text(used: int, cap: int | None) -> str:
@@ -110,11 +135,14 @@ def usage(*, now: float | None = None) -> dict[str, Any]:
 
 
 def needs_prompt(used: int, cap: int | None) -> bool:
-    """A cap is set and today's usage has reached 80% of it. A cap of 0
+    """A cap is set and either today's usage has reached 80% of it or
+    this curate would be the last one the cap allows, whichever comes
+    first. For a small cap, 80% rounds up to the cap itself, so the
+    second rule is what asks while there is still room. A cap of 0
     always prompts."""
     if cap is None:
         return False
-    return used >= WARN_FRACTION * cap
+    return used >= WARN_FRACTION * cap or cap - used <= 1
 
 
 def prompt_view(pend: dict[str, Any], *, now: float | None = None) -> dict[str, Any]:

@@ -763,6 +763,25 @@ def _ce_tables(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     return cebridge.run_script("tables.py", [verb, *extra], cwd=workspace, timeout=120.0)
 
 
+def _clear_empty_figure_assets(workspace: Path) -> list[str]:
+    """figures.py regen leaves an image that exists alone, so a zero-byte
+    PNG (a copy or sync that cut it short) is never made again. An empty
+    file holds nothing, so it is removed and regen sees the image as
+    missing."""
+    assets = Path(workspace) / "wiki" / "figures" / "_assets"
+    removed: list[str] = []
+    if not assets.is_dir():
+        return removed
+    for p in assets.glob("*.png"):
+        try:
+            if p.is_file() and p.stat().st_size == 0:
+                p.unlink()
+                removed.append(p.name)
+        except OSError:
+            continue
+    return removed
+
+
 def _ce_figures(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     verb = str(payload.get("verb") or "list").strip()
     extra, err = _safe_args(payload.get("args"))
@@ -771,6 +790,8 @@ def _ce_figures(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     args = [verb, *extra]
     if verb in ("check", "list", "regen") and "wiki" not in args:
         args.append("wiki")
+    if verb == "regen":
+        _clear_empty_figure_assets(workspace)
     return cebridge.run_script("figures.py", args, cwd=workspace, timeout=180.0)
 
 

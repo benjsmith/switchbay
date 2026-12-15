@@ -2087,7 +2087,7 @@ function PermissionsPanel({ open }: { open: boolean }) {
       </div>
       <p className="sy-settings-blurb" style={{ marginTop: 8 }}>
         Native CLI web tools and Switch Bay research_search / research_fetch
-        share this workspace policy. Codex has no per-call hook, so its
+        share this workspace policy. Codex's hooks here only log, so its
         native web_search stays off. Model API traffic is unrelated.
       </p>
       <ExclusionRules />
@@ -2132,6 +2132,7 @@ type SettingsBody = {
   proxied_skill_embeds?: boolean;
   wiki_health_checks?: boolean;
   wiki_health_model_check?: boolean;
+  wiki_health_auto_fix?: boolean;
   curate_usage_cap?: number | null;
   media?: {
     modalities?: Record<string, MediaModalityState>;
@@ -4373,6 +4374,7 @@ function OrchestrationPolicyPanel({ open }: { open: boolean }) {
 type WikiHealthBody = {
   enabled: boolean;
   model_check: boolean;
+  auto_fix?: boolean;
   curate_usage_cap: number | null;
   status: {
     state: "unchecked" | "healthy" | "issues";
@@ -4382,6 +4384,7 @@ type WikiHealthBody = {
     to_confirm?: number;
     pending_approval?: boolean;
     last_fix_at?: number | null;
+    model_check?: "ok" | "unavailable";
     events?: boolean;
     timing?: { kind?: string; index_s?: number; check_s?: number; s?: number };
   };
@@ -4469,7 +4472,9 @@ function WikiHealthPanel({ open }: { open: boolean }) {
       : st.findings + (st.findings === 1 ? " issue" : " issues")
         + (st.to_confirm ? " (" + st.to_confirm + " waiting for the model check)" : "")
         + (st.pending_approval ? "; a fix is waiting for approval on the rail" : "")
-        + ".";
+        + "."
+        + (body.model_check && st.model_check === "unavailable"
+          ? " The model check is unavailable right now; it tries again later." : "");
   return (
     <section className="sy-settings-packs">
       <h3 className="sy-settings-h3">Wiki health</h3>
@@ -4511,6 +4516,15 @@ function WikiHealthPanel({ open }: { open: boolean }) {
           />{" "}
           Model check for unclear findings
         </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={body.auto_fix === true}
+            disabled={busy}
+            onChange={(e) => void post({ wiki_health_auto_fix: e.target.checked })}
+          />{" "}
+          Fix without asking
+        </label>
         <span className="sy-spacer" />
         <button type="button" className="sy-settings-pill" disabled={busy || !body.enabled} onClick={() => void checkNow()}>
           Check now
@@ -4534,10 +4548,11 @@ function WikiHealthPanel({ open }: { open: boolean }) {
         <p className="sy-settings-blurb" style={{ flexBasis: "100%" }}>
           The most curate runs a day, counting every curate: ones you
           start, scheduled ones and wiki health fixes. Empty means no
-          limit, and health fixes then start in the background. With a
-          cap, each health fix asks on the rail first, and a curate you
-          start asks first once 80% of today's cap is used. When the cap
-          is used up, no more curates start that day unless you raise it.
+          limit. A health fix asks on the rail first unless "Fix without
+          asking" is on and there is no cap. With a cap, a curate you
+          start asks first once 80% of today's cap is used, or when it
+          would be the last one of the day. When the cap is used up, no
+          more curates start that day unless you raise it.
           0 means no curate starts without raising it.
         </p>
       </div>

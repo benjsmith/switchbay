@@ -203,7 +203,7 @@ def test_hook_mcp_research_passthrough_native_web_denies(tmp_path: Path):
         "tool_input": {"query": "q"},
         "session_id": "s1", "cwd": str(tmp_path),
     }, port=1)
-    assert native.get("decision") == "deny"
+    assert native["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 def test_unrelated_tool_still_executes(tmp_path: Path):

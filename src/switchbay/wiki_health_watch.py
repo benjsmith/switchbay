@@ -67,6 +67,11 @@ VERIFY_PAGE_CHARS = 2500
 VERIFY_CONTEXT_CHARS = 300
 VERIFY_MAX_TOKENS = 700
 VERIFY_MIN_INTERVAL_S = 10 * 60.0
+# Each call that comes back empty doubles the wait for the next one, up
+# to VERIFY_MAX_INTERVAL_S; from VERIFY_UNAVAILABLE_AFTER empty calls in a
+# row the status says the model check is unavailable.
+VERIFY_MAX_INTERVAL_S = 6 * 3600.0
+VERIFY_UNAVAILABLE_AFTER = 2
 
 _IGNORED_SUFFIXES = (".swp", ".swx", ".tmp", ".part", ".crdownload", "~")
 _IGNORED_NAMES = {".DS_Store", "4913", "Thumbs.db", "desktop.ini"}
@@ -113,6 +118,10 @@ def load_state(workspace: Path) -> dict[str, Any]:
     st.setdefault("pending", None)
     st.setdefault("last_fix_at", 0.0)
     st.setdefault("last_verify_at", 0.0)
+    if not isinstance(st.get("verify_failures"), int):
+        st["verify_failures"] = 0   # model checks in a row that returned nothing
+    if not isinstance(st.get("fix_not_before"), (int, float)):
+        st["fix_not_before"] = 0.0  # no fix starts before this time (a provider cooldown)
     return st
 
 
@@ -433,10 +442,13 @@ def plan_fix(
     curate_active: bool,
     last_curate_end: float,
     now: float,
+    auto_fix: bool = False,
 ) -> Plan:
     """Decide what to do with a fresh report.
 
-    * no cap: start a targeted curate in the background (`auto`);
+    * no cap and automatic fixes on: start a targeted curate in the
+      background (auto);
+    * no cap and automatic fixes off (the default): ask on a rail card (ask);
     * a cap: ask on a rail card (`ask`), or `capped` once today's curate
       runs, manual ones included (`used_today`), reach it;
     * nothing new, a curate running, or inside a cooldown: `none` or
@@ -455,11 +467,26 @@ def plan_fix(
         return Plan("wait", todo, "a curate has just finished")
     if now - float(state.get("last_fix_at") or 0.0) < FIX_COOLDOWN_S:
         return Plan("wait", todo, "a health fix started less than 30 minutes ago")
+    if now < float(state.get("fix_not_before") or 0.0):
+        return Plan("wait", todo, "the last fix failed and its provider is cooling down")
     if cap is None:
-        return Plan("auto", todo, "no curate usage cap is set")
+        if auto_fix:
+            return Plan("auto", todo, "automatic fixes are on and no curate usage cap is set")
+        return Plan("ask", todo, "automatic fixes are off")
     if used_today >= cap:
         return Plan("capped", todo, f"today's curate usage cap of {cap} is used up")
     return Plan("ask", todo, f"a curate usage cap of {cap} a day is set")
+
+
+def verify_interval(state: dict[str, Any]) -> float:
+    """Seconds to wait after the last model check before the next one:
+    the minimum interval, doubled for each empty reply in a row."""
+    fails = max(0, int(state.get("verify_failures") or 0))
+    return min(VERIFY_MAX_INTERVAL_S, VERIFY_MIN_INTERVAL_S * (2 ** min(fails, 10)))
+
+
+def model_check_unavailable(state: dict[str, Any]) -> bool:
+    return int(state.get("verify_failures") or 0) >= VERIFY_UNAVAILABLE_AFTER
 
 
 def summarize(findings: list[dict[str, Any]], *, examples: int = 3) -> dict[str, Any]:
@@ -725,4 +752,5 @@ def status_slice(report: dict[str, Any], state: dict[str, Any]) -> dict[str, Any
         "by_kind": counts["by_kind"],
         "pending_approval": bool(state.get("pending")),
         "last_fix_at": state.get("last_fix_at") or None,
+        "model_check": "unavailable" if model_check_unavailable(state) else "ok",
     }
