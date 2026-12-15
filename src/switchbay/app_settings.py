@@ -17,6 +17,7 @@ Shape (all keys optional; absent → documented default):
     "wiki_health_checks": true,   # background link + asset checks
     "wiki_health_model_check": true,   # cheap model call for unclear findings
     "wiki_health_model_check_allow_api": false,   # paid API key allowed for it
+    "wiki_health_auto_fix": false,   # start health fixes without asking first
     "curate_usage_cap": 3   # all curate runs a day; absent = no cap
   }
 
@@ -201,6 +202,9 @@ def set_proxied_skill_embeds(value: bool) -> None:
 #     checker cannot settle to one short model call. It uses the curate
 #     model on a subscription or local provider; it never uses a paid
 #     API key unless "wiki_health_model_check_allow_api" is true.
+#   * "wiki_health_auto_fix" (default false) - with no curate usage cap,
+#     start a health fix in the background without asking. Off, every
+#     fix waits for approval on a rail card.
 def get_wiki_health_checks() -> bool:
     return bool(load().get("wiki_health_checks", True))
 
@@ -221,15 +225,25 @@ def set_wiki_health_model_check(value: bool) -> None:
     save(data)
 
 
+def get_wiki_health_auto_fix() -> bool:
+    return bool(load().get("wiki_health_auto_fix", False))
+
+
+def set_wiki_health_auto_fix(value: bool) -> None:
+    data = load()
+    data["wiki_health_auto_fix"] = bool(value)
+    save(data)
+
+
 def get_wiki_health_model_check_allow_api() -> bool:
     return bool(load().get("wiki_health_model_check_allow_api", False))
 
 
 # "curate_usage_cap" — the most curate runs Switch Bay starts in one
 # local day, counting every curate: manual, scheduled and wiki health
-# fixes. Unset (the default) means no cap, and a health fix starts in
-# the background on its own. When a cap is set, every fix waits for
-# approval on a rail card, a manual curate asks once today's usage
+# fixes. Unset (the default) means no cap. A health fix waits for
+# approval on a rail card whenever a cap is set, and also with no cap
+# unless "wiki_health_auto_fix" is on. When a cap is set, a manual curate asks once today's usage
 # reaches 80% of the cap, and nothing starts past the cap unless the
 # user raises it.
 def get_curate_usage_cap() -> int | None:

@@ -417,10 +417,36 @@ def _state(**kw):
 NOW = 1_800_000_000.0
 
 
-def test_plan_auto_without_cap():
-    p = whw.plan_fix({"findings": [_f("a")]}, _state(), cap=None, used_today=0, curate_active=False,
-                     last_curate_end=0.0, now=NOW)
+def test_plan_without_cap_asks_unless_automatic_fixes_are_on():
+    kw = dict(cap=None, used_today=0, curate_active=False, last_curate_end=0.0, now=NOW)
+    p = whw.plan_fix({"findings": [_f("a")]}, _state(), **kw)
+    assert p.action == "ask" and [f["id"] for f in p.findings] == ["a"]
+    p = whw.plan_fix({"findings": [_f("a")]}, _state(), auto_fix=True, **kw)
     assert p.action == "auto" and [f["id"] for f in p.findings] == ["a"]
+    # A cap asks whether or not automatic fixes are on.
+    p = whw.plan_fix({"findings": [_f("a")]}, _state(), auto_fix=True,
+                     **{**kw, "cap": 3})
+    assert p.action == "ask"
+
+
+def test_plan_waits_for_a_cooling_provider():
+    kw = dict(cap=None, used_today=0, curate_active=False, last_curate_end=0.0, auto_fix=True)
+    st = _state(fix_not_before=NOW + 600)
+    assert whw.plan_fix({"findings": [_f("a")]}, st, now=NOW, **kw).action == "wait"
+    assert whw.plan_fix({"findings": [_f("a")]}, st, now=NOW + 601, **kw).action == "auto"
+
+
+def test_verify_interval_doubles_per_empty_reply_and_is_capped():
+    base = whw.VERIFY_MIN_INTERVAL_S
+    assert whw.verify_interval({}) == base
+    assert whw.verify_interval({"verify_failures": 1}) == 2 * base
+    assert whw.verify_interval({"verify_failures": 3}) == 8 * base
+    assert whw.verify_interval({"verify_failures": 50}) == whw.VERIFY_MAX_INTERVAL_S
+    assert not whw.model_check_unavailable({"verify_failures": 1})
+    assert whw.model_check_unavailable({"verify_failures": whw.VERIFY_UNAVAILABLE_AFTER})
+    status = whw.status_slice({"checked_at": 1, "findings": []}, _state(verify_failures=5))
+    assert status["model_check"] == "unavailable"
+    assert whw.status_slice({"checked_at": 1, "findings": []}, _state())["model_check"] == "ok"
 
 
 def test_plan_asks_with_cap_then_capped():

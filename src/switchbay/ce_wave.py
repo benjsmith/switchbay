@@ -97,16 +97,76 @@ def head(wiki: Path) -> str:
     return out.stdout if out.ok else ""
 
 
+def _fingerprint(wiki: Path, rel: str) -> str:
+    try:
+        st = (wiki / rel).stat()
+    except OSError:
+        return "gone"
+    return f"{st.st_size}:{st.st_mtime_ns}"
+
+
+def dirty_paths(wiki: Path) -> dict[str, str] | None:
+    """Wiki paths git reports as changed or new, each with a size and
+    modification-time fingerprint ("gone" for a deleted one). None when
+    git cannot say."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(wiki), "status", "--porcelain", "-z", "--untracked-files=all"],
+            capture_output=True, text=True, timeout=60.0, encoding="utf-8", errors="surrogateescape",
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    # Not stripped: an entry begins with a status code that may be a space.
+    entries = proc.stdout.split("\0") if proc.stdout else []
+    paths: dict[str, str] = {}
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        if entry[0] in "RC":
+            i += 1   # the original path of a rename or copy follows
+        rel = entry[3:]
+        paths[rel] = _fingerprint(wiki, rel)
+    return paths
+
+
 def record_start(workspace: Path) -> str:
-    """Store the wiki HEAD at wave start (temp file + rename, so a crash
-    never leaves a half-written start record)."""
-    start = head(workspace / "wiki")
+    """Store the wiki HEAD at wave start, and which paths were already
+    changed then, so the wave's commit leaves them alone (temp file +
+    rename, so a crash never leaves a half-written start record)."""
+    wiki = workspace / "wiki"
+    start = head(wiki)
+    outside = dirty_paths(wiki)
     path = workspace / START_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"head": start}), encoding="utf-8")
+    record: dict[str, Any] = {"head": start}
+    if outside is not None:
+        record["outside"] = outside
+    tmp.write_text(json.dumps(record), encoding="utf-8")
     os.replace(tmp, path)
     return start
+
+
+def untouched_outside(workspace: Path, dirty: dict[str, str] | None = None) -> set[str]:
+    """Paths that were already changed when the wave started and are
+    still exactly as they were: changes made outside the wave, which its
+    commit does not include. Empty when the start record has no list."""
+    try:
+        raw = json.loads((workspace / START_FILE).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return set()
+    before = raw.get("outside") if isinstance(raw, dict) else None
+    if not isinstance(before, dict):
+        return set()
+    now = dirty if dirty is not None else dirty_paths(workspace / "wiki")
+    if now is None:
+        return set()
+    return {p for p, fp in now.items() if before.get(p) == fp}
 
 
 def read_start(workspace: Path) -> str | None:
@@ -124,10 +184,12 @@ def check_finish(workspace: Path) -> FinishState:
     start = read_start(workspace)
     if start is None:
         return NotStarted(kind="not_started")
-    status = git(wiki, "status", "--porcelain", "--untracked-files=all")
-    if not status.ok:
+    now_dirty = dirty_paths(wiki)
+    if now_dirty is None:
+        status = git(wiki, "status", "--porcelain", "--untracked-files=all")
         return GitFailed(kind="git_failed", error=status.stderr[:400])
-    dirty = tuple(line[3:] for line in status.stdout.splitlines() if line.strip())
+    outside = untouched_outside(workspace, now_dirty)
+    dirty = tuple(p for p in now_dirty if p not in outside)
     if dirty:
         return Uncommitted(kind="uncommitted", files=dirty[:20])
     now = head(wiki)

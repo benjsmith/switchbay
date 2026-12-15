@@ -21,18 +21,24 @@ _UNSAFE_MSG = re.compile(r"[;&|`$<>\n\r]|\$\(")
 _HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
 
 
-def _wiki_git(workspace: Path, *git_args: str, timeout: float = 60.0) -> dict[str, Any]:
+def _wiki_git(
+    workspace: Path, *git_args: str, timeout: float = 60.0,
+    stdin: str | None = None, literal_paths: bool = False,
+) -> dict[str, Any]:
     wiki = Path(workspace) / "wiki"
     if not wiki.is_dir():
         return {"ok": False, "error": "no wiki/ directory"}
     git_dir = wiki / ".git"
     if not git_dir.exists():
         return {"ok": False, "error": "wiki/ is not a git repository"}
+    env = None
+    if literal_paths:
+        env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
     try:
         proc = subprocess.run(
             ["git", "-C", str(wiki), *git_args],
             capture_output=True, text=True, timeout=timeout,
-            cwd=str(workspace),
+            cwd=str(workspace), input=stdin, env=env,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"ok": False, "error": f"git -C wiki failed: {e}"}
@@ -62,11 +68,31 @@ def wiki_commit(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "error": "commit message has shell metacharacters"}
     if len(msg) > 200:
         msg = msg[:197] + "..."
-    added = _wiki_git(workspace, "add", "-A")
+    ws = Path(workspace)
+    dirty = ce_wave.dirty_paths(ws / "wiki")
+    outside = ce_wave.untouched_outside(ws, dirty)
+    mine: list[str] | None = None
+    if outside and dirty is not None:
+        # Changes already in the wiki when the wave started (a page deleted
+        # in a terminal, an edit in another editor) are not this wave's:
+        # the commit takes only the paths the wave wrote.
+        mine = [p for p in dirty if p not in outside]
+        if not mine:
+            return {"ok": True, "committed": False, "note": "nothing to commit",
+                    "left_uncommitted": len(outside)}
+    if mine is None:
+        added = _wiki_git(workspace, "add", "-A")
+        paths_arg: tuple[str, ...] = ()
+        stdin = None
+    else:
+        stdin = "\0".join(mine) + "\0"
+        paths_arg = ("--pathspec-from-file=-", "--pathspec-file-nul")
+        added = _wiki_git(workspace, "add", "-A", *paths_arg, stdin=stdin, literal_paths=True)
     if not added.get("ok"):
         return added
-    ident = ce_wave.identity_args(Path(workspace) / "wiki")
-    committed = _wiki_git(workspace, *ident, "commit", "-m", msg)
+    ident = ce_wave.identity_args(ws / "wiki")
+    committed = _wiki_git(workspace, *ident, "commit", "-m", msg, *paths_arg,
+                          stdin=stdin, literal_paths=True)
     if not committed.get("ok"):
         err = str(committed.get("error") or "")
         out = str(committed.get("stdout") or "")
@@ -74,7 +100,10 @@ def wiki_commit(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
             return {"ok": True, "committed": False, "note": "nothing to commit"}
         return committed
     sha = ce_wave.head(Path(workspace) / "wiki")
-    return {"ok": True, "committed": True, "sha": sha, "stdout": committed.get("stdout")}
+    out = {"ok": True, "committed": True, "sha": sha, "stdout": committed.get("stdout")}
+    if outside:
+        out["left_uncommitted"] = len(outside)
+    return out
 
 
 def _file_sha256(path: Path) -> str:

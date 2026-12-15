@@ -61,6 +61,7 @@ async def handle_settings_get(request: web.Request) -> web.Response:
         "ce_graph": cebridge.graph_availability(workspace),
         "wiki_health_checks": app_settings.get_wiki_health_checks(),
         "wiki_health_model_check": app_settings.get_wiki_health_model_check(),
+        "wiki_health_auto_fix": app_settings.get_wiki_health_auto_fix(),
         "curate_usage_cap": app_settings.get_curate_usage_cap(),
     })
 
@@ -107,6 +108,8 @@ async def handle_settings_post(request: web.Request) -> web.Response:
         app_settings.set_wiki_health_checks(bool(body["wiki_health_checks"]))
     if "wiki_health_model_check" in body:
         app_settings.set_wiki_health_model_check(bool(body["wiki_health_model_check"]))
+    if "wiki_health_auto_fix" in body:
+        app_settings.set_wiki_health_auto_fix(bool(body["wiki_health_auto_fix"]))
     if "orchestration_denied_models" in body:
         raw = body["orchestration_denied_models"]
         if raw is None:

@@ -368,6 +368,7 @@ async def _run_curate_desk(
     ce_prompt = _daemon_ns._ce_action_prompt(
         "curate", args, local=is_local, local_rung=lrung,
     ) or _daemon_ns._CURATE_STAFF
+    from switchbay import curate_usage
     extra = await _curate_extra_system(
         workspace, args, local=is_local, local_rung=lrung,
     )
@@ -376,24 +377,29 @@ async def _run_curate_desk(
     if rec is None or rec.state == sbk.STATE_DISMISSED:
         return None
     excerpt = f"[curate · background] {args}".strip()
-    rid = await _daemon_ns._dispatch_auto(
-        app, None, ce_prompt,
-        preference=preference,
-        workspace_override=workspace_override,
-        provider_override=pid,
-        model_override=model,
-        input_excerpt=excerpt,
-        extra_system=extra or None,
-        command="curate",
-        task_kind="curation",
-        constrained=_curate_constrained(local=is_local, text=args),
-        lock_provider=lock_provider,
-    )
-    if rid:
-        # Every started curate counts toward the daily cap.
-        from switchbay import curate_usage
-        source = "health" if (args or "").strip().lower() == "health" else "curate"
-        await asyncio.to_thread(curate_usage.record_run, workspace, source=source)
+    # Every started curate counts toward the daily cap, from the moment it
+    # is dispatched: a long curate is then in the count while it runs.
+    # A dispatch that does not start (no rid) gives the count back.
+    source = "health" if (args or "").strip().lower() == "health" else "curate"
+    counted = await asyncio.to_thread(curate_usage.start_run, workspace, source=source)
+    rid: str | None = None
+    try:
+        rid = await _daemon_ns._dispatch_auto(
+            app, None, ce_prompt,
+            preference=preference,
+            workspace_override=workspace_override,
+            provider_override=pid,
+            model_override=model,
+            input_excerpt=excerpt,
+            extra_system=extra or None,
+            command="curate",
+            task_kind="curation",
+            constrained=_curate_constrained(local=is_local, text=args),
+            lock_provider=lock_provider,
+        )
+    finally:
+        if not rid:
+            await asyncio.to_thread(curate_usage.cancel_run, counted)
     return rid
 
 async def _run_desk(

@@ -91,8 +91,12 @@ def load(workspace: Path) -> dict[str, Any]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return DEFAULT_MODE
-    if not isinstance(data, dict) or "tabs" not in data:
+    if not isinstance(data, dict):
         return DEFAULT_MODE
+    if "tabs" not in data:
+        # A file that names only a ladder (or a name) keeps what it names
+        # and takes the default tabs.
+        data = {**DEFAULT_MODE, **data}
     # Older mode.json files may predate the ladder; fill the field so
     # consumers can read it unconditionally.
     data.setdefault("model_ladder", {})

@@ -369,7 +369,7 @@ def cooling_records(*, now: float | None = None) -> list[dict[str, Any]]:
 
 def _fmt_until(until: float) -> str:
     try:
-        return datetime.fromtimestamp(until, tz=timezone.utc).strftime("%b %d %H:%M UTC")
+        return datetime.fromtimestamp(until).astimezone().strftime("%b %d %H:%M %Z")
     except (OSError, OverflowError, ValueError):
         return "later"
 
