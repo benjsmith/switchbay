@@ -5,6 +5,7 @@ script), real workspace database."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
@@ -72,10 +73,24 @@ def cli(tmp_path, monkeypatch):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     log = tmp_path / "calls.jsonl"
+    script = bindir / "fake_cli.py"
+    script.write_text(FAKE.replace("PYTHON", sys.executable), encoding="utf-8")
     for name in ("grok", "claude", "codex", "muse"):
         p = bindir / name
         p.write_text(FAKE.replace("PYTHON", sys.executable), encoding="utf-8")
         p.chmod(p.stat().st_mode | stat.S_IXUSR)
+
+    # Start the stand-in through the Python interpreter, so it also runs
+    # where #! scripts cannot be executed (Windows). The provider still
+    # starts a real child process with the argv and env it built.
+    real_exec = asyncio.create_subprocess_exec
+
+    async def exec_fake(program, *args, **kwargs):
+        if Path(str(program)).name in ("grok", "claude", "codex", "muse"):
+            return await real_exec(sys.executable, str(script), *args, **kwargs)
+        return await real_exec(program, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", exec_fake)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setenv("FAKE_LOG", str(log))
     monkeypatch.setenv("CSWY_RUN_ID", "stale-run")  # never inherited
