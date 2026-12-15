@@ -102,7 +102,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from .. import ce_toolscope, workspaces
-from . import base
+from . import base, cli_record
 
 log = logging.getLogger("switchbay.llm.grok_build")
 
@@ -714,7 +714,15 @@ def reasoning_options(model: str | None = None) -> list[dict]:
     return opts
 
 
-async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
+def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
+    # Launch log and retry note: see cli_record. Returned as is (not
+    # re-yielded) so closing the stream closes the CLI's own stream too.
+    return cli_record.recorded(ID, req, _chat_stream)
+
+
+async def _chat_stream(
+    req: base.ChatRequest, inv: "cli_record.Invocation | None",
+) -> AsyncIterator[base.ChunkEvent]:
     binary = grok_binary()
     if not binary:
         raise base.ProviderError(
@@ -832,6 +840,8 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
     env = cebridge.inject_skill_env(env)
 
     log.info("spawning grok in cwd=%s", workspace)
+    if inv is not None:
+        await inv.started(argv, prompt=prompt, system=req.system)
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -889,6 +899,8 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
         raise
     finally:
         await base.reap_cli_process(proc)
+        if inv is not None:
+            inv.returncode = proc.returncode
 
     if proc.returncode and proc.returncode != 0:
         err = (await proc.stderr.read() if proc.stderr else b"").decode(errors="replace")

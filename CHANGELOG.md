@@ -3,6 +3,42 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-15 — v0.32.0
+
+**Migration:** none. Pi stays opt-in and the rail stays the default.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Changed
+
+- **Every subscription CLI launch in a run is logged, and a retry is told
+  about it.** For Grok Build, Claude Code, Codex and Muse Code, Switch Bay
+  now writes the command line (with the prompt left out) when it starts the
+  CLI and how it ended: finished, failed with its exit code, or stopped. A
+  launch with no recorded end was cut off while it ran. When the run is
+  retried or a node is resumed, the new launch gets a note listing the
+  earlier launches and asking it to check the workspace before it redoes a
+  step. The CLIs' own tools (shell, file edits, web) are still not
+  recorded, so a retry can still repeat that work; see
+  [What a retry can repeat](docs/providers.md#what-a-retry-can-repeat).
+- **Claude Code gets the run and attempt ids in its MCP config.** Before,
+  the ids reached Switch Bay's tool bridge only if Claude Code passed its
+  environment on to the MCP server. Each launch in a run now gets its own
+  MCP config file with the ids, removed when the launch ends.
+- Muse Code has no MCP support, so it has no Switch Bay tools to record.
+  It now drops any run ids from Switch Bay's own environment instead of
+  passing them on.
+
+### Fixed
+
+- Closing a Codex stream now stops the `codex` process straight away.
+  Before, the process was left to Python's garbage collector.
+- A CLI that closed its output and was exiting on its own is now left to
+  exit, so its own exit code is kept. Before, Switch Bay could terminate
+  it first; on Windows a normal finish was then reported as "exited 1".
+
 ## 2026-12-15 — v0.31.0
 
 **Migration:** none. Pi stays opt-in and the rail stays the default.

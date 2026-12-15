@@ -37,16 +37,33 @@ chat-only (`tools: false`) and cannot curate.
 
 ### What a retry can repeat
 
-With a subscription CLI, the CLI runs its own agent loop. Switch Bay
-records each call the CLI makes to a Switch Bay tool, and a retry skips
-a call that an earlier attempt already made. Switch Bay cannot see the
-CLI's built-in tools (its own shell, file edits, web fetches), so it
-records only that the CLI was run and how the run ended. If the run is
-retried, the CLI may redo that work.
+With a subscription CLI, the CLI runs its own agent loop. What Switch
+Bay can record differs by CLI:
 
-If you need every tool call recorded and safe to retry, use a hosted
-API provider or a local model. Switch Bay then runs every tool call
-itself.
+| CLI | Switch Bay tool calls | The CLI's own tools (shell, file edits, web) |
+|---|---|---|
+| Grok Build | Recorded. A retry gets the earlier result instead of running the call again. | Not recorded |
+| Claude Code | Recorded, same as Grok Build | Not recorded |
+| Codex | Recorded, same as Grok Build | Not recorded |
+| Muse Code | None: Muse Code has no MCP support, so it has no Switch Bay tools | Not recorded |
+
+For all four, Switch Bay logs each launch that is part of a run: the
+command line (with the prompt left out) and how it ended (finished,
+failed with its exit code, or stopped). A launch with no recorded end
+was cut off while it ran, for example when Switch Bay itself stopped.
+When the run is retried or resumed, the new launch is told about the
+earlier ones and asked to check the workspace before it redoes a step.
+That lowers the chance of repeated work but does not rule it out: the
+CLI may still redo something its earlier launch already did.
+
+GitHub Copilot is a subscription too, but Switch Bay calls it over
+HTTP and runs every tool call itself, so all of its calls are recorded.
+Switch Bay has no Cursor launcher. okstratr can run Cursor's CLI as a
+worker; see its documentation for what it logs.
+
+If you need every tool call recorded and safe to retry, use GitHub
+Copilot, a hosted API provider or a local model. Switch Bay then runs
+every tool call itself.
 
 ## Hosted APIs (BYOK)
 
