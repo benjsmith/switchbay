@@ -206,9 +206,97 @@ def test_relevant_paths(tmp_path):
           ws / ".curator/tables.db-wal", ws / "wiki/figures/_assets/f.png"]
     bad = [ws / "wiki/.git/index", ws / "wiki/a.md.swp", ws / "wiki/.a.md.tmp", ws / ".workbench/state/x.json",
            ws / "wiki/4913", ws / "wiki/.DS_Store", ws / "src/main.py", ws / ".curator/vault.db",
+           ws / ".grok", ws / ".grok/config.toml", ws / ".grok/hooks/switchbay-permission.json",
+           ws / ".workbench", ws / ".curator", ws / ".curator/.wave-start.json",
            tmp_path.parent / "elsewhere.md"]
     assert all(whw.relevant(ws, str(p)) for p in ok)
     assert not any(whw.relevant(ws, str(p)) for p in bad)
+
+
+def _count_reads(idx, monkeypatch):
+    reads: list[str] = []
+    real = idx._read_page
+
+    def counting(rel):
+        reads.append(rel)
+        return real(rel)
+
+    monkeypatch.setattr(idx, "_read_page", counting)
+    return reads
+
+
+def test_folder_event_with_no_change_reads_and_rechecks_nothing(corpus, monkeypatch):
+    # A folder event (the wiki root, a subfolder) lists every file below it,
+    # but nothing in the index has to be read again when none changed.
+    root, _ = corpus
+    idx, _rep = wh.check_workspace(root)
+    before = _fullset(idx.report())
+    reads = _count_reads(idx, monkeypatch)
+    for folder in (root / "wiki", root / "wiki" / "concepts", root / "wiki" / "figures"):
+        res = idx.apply_changes([folder])
+        assert res["rechecked"] == [], folder
+    assert reads == []
+    assert _fullset(idx.report()) == before
+
+
+def test_folder_event_still_finds_what_changed_below_it(corpus, monkeypatch):
+    # Folder events can arrive with no event for the files inside; the
+    # changed files are still found, and only they are read again.
+    root, _ = corpus
+    idx, _rep = wh.check_workspace(root)
+    gone = root / "wiki" / "concepts" / "real-page.md"
+    gone.unlink()
+    edited = root / "wiki" / "concepts" / "good.md"
+    edited.write_text(edited.read_text(encoding="utf-8") + "\nSee [[a-page-that-is-not-there]].\n",
+                      encoding="utf-8")
+    new = root / "wiki" / "concepts" / "brand-new.md"
+    new.write_text("# new\n[[also-not-there]]\n", encoding="utf-8")
+    reads = _count_reads(idx, monkeypatch)
+    res = idx.apply_changes([root / "wiki"])
+    assert sorted(reads) == ["concepts/brand-new.md", "concepts/good.md"]
+    assert "concepts/good.md" in res["rechecked"] and "concepts/brand-new.md" in res["rechecked"]
+    assert len(res["rechecked"]) < len(idx.pages)
+    _fresh, full = wh.check_workspace(root)
+    assert _fullset(idx.report()) == _fullset(full)
+
+
+def test_folder_event_notices_a_changed_asset_of_the_same_size(corpus):
+    root, _ = corpus
+    idx, _rep = wh.check_workspace(root)
+    asset = next((root / "wiki" / "figures" / "_assets").glob("*.png"))
+    idx.apply_changes([root / "wiki" / "figures"])   # records the asset's signature
+    size = asset.stat().st_size
+    asset.write_bytes(b"x" * size)
+    import os
+    st = asset.stat()
+    os.utime(asset, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+    res = idx.apply_changes([root / "wiki" / "figures"])
+    assert any(f["kind"] == "figure_asset_unreadable" for f in idx.report()["findings"])
+    assert res["rechecked"], "the figure page citing the asset is checked again"
+
+
+def test_vault_folder_event_rechecks_only_pages_citing_what_changed(corpus):
+    root, _ = corpus
+    idx, _rep = wh.check_workspace(root)
+    vault = root / "vault"
+    assert idx.vault_files is not None
+    # The folder is reported but its listing is the same.
+    assert idx.apply_changes([vault])["rechecked"] == []
+    # A file a page cites appears: that page, and no other, is checked again.
+    (vault / "missing.pdf.extracted.md").write_text("now here\n", encoding="utf-8")
+    res = idx.apply_changes([vault])
+    assert res["rechecked"] == ["analyses/bad.md"]
+    targets = {f["target"] for f in idx.report()["findings"] if f["kind"] == "missing_vault_file"}
+    assert "missing.pdf.extracted.md" not in targets and "vault/also-missing.md" in targets
+    # An unrelated file does not touch any page.
+    (vault / "unrelated-notes.txt").write_text("x\n", encoding="utf-8")
+    assert idx.apply_changes([vault / "unrelated-notes.txt"])["rechecked"] == []
+    # Removing the whole vault folder is seen by every page that cites it.
+    shutil.rmtree(vault)
+    res = idx.apply_changes([vault])
+    assert "analyses/bad.md" in res["rechecked"]
+    _fresh, full = wh.check_workspace(root)
+    assert _fullset(idx.report()) == _fullset(full)
 
 
 def _monitor(ws, got, **kw):
