@@ -2087,7 +2087,7 @@ function PermissionsPanel({ open }: { open: boolean }) {
       </div>
       <p className="sy-settings-blurb" style={{ marginTop: 8 }}>
         Native CLI web tools and Switch Bay research_search / research_fetch
-        share this workspace policy. Codex has no per-call hook, so its
+        share this workspace policy. Codex's hooks here only log, so its
         native web_search stays off. Model API traffic is unrelated.
       </p>
       <ExclusionRules />
