@@ -38,6 +38,9 @@ class RailHarness:
             session_id=req.session_id,
             allowed_tools=allowed or None,
             package_writes=pkg.writes if pkg else None,
+            run_id=req.run_id,
+            attempt_id=req.attempt_id,
+            record_thread=req.thread_id,
         )
         parts: list[str] = []
         tools: list[str] = []

@@ -880,3 +880,22 @@ def test_curator_package_offers_wave_finish():
     pack = (PACK_ROOT / "curator" / "index.ts").read_text(encoding="utf-8")
     assert 'name: "ce_wave_finish"' in pack
 
+
+
+def test_spawn_env_carries_the_tool_call_record(tmp_path: Path, monkeypatch):
+    from switchbay.kernel.harness_pi import spawn_env
+    monkeypatch.setenv("CSWY_ATTEMPT_ID", "stale")
+    req = NodeRequest(
+        package_id=CURATOR_ID, system="", user="x", tools=[],
+        provider_id="xai", model="grok-4.5", workspace=tmp_path,
+        run_id="orch-1-w0", attempt_id="att-9", thread_id="th",
+    )
+    env = spawn_env(req)
+    assert env["CSWY_RUN_ID"] == "orch-1-w0"
+    assert env["CSWY_ATTEMPT_ID"] == "att-9"
+    assert env["CSWY_RECORD_THREAD"] == "th"
+    bare = spawn_env(NodeRequest(
+        package_id=CURATOR_ID, system="", user="x", tools=[],
+        provider_id="xai", model="grok-4.5", workspace=tmp_path,
+    ))
+    assert "CSWY_ATTEMPT_ID" not in bare

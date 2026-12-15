@@ -822,6 +822,10 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
     # Subscription login only. XAI_API_KEY would outrank the OAuth
     # session inside the CLI, so it is removed before spawn.
     env = subscription_env()
+    from .. import tool_calls as _tool_calls
+    for _k in (_tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV):
+        env.pop(_k, None)
+    env.update(_tool_calls.record_env(req.run_id, req.attempt_id, req.record_thread))
     if req.allowed_tools is not None:
         env["CSWY_ALLOWED_TOOLS"] = ",".join(req.allowed_tools)
     from .. import cebridge

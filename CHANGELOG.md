@@ -3,6 +3,37 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-15 — v0.31.0
+
+**Migration:** none. Pi stays opt-in and the rail stays the default.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.4.0.
+
+### Changed
+
+- **A retry no longer repeats Switch Bay tool calls made by a subscription
+  CLI or a Pi node.** Since v0.19.0 a retry or a resumed node skipped a tool
+  call that an earlier attempt of the same run had already made, but only
+  when Switch Bay ran the agent loop itself. Grok Build, Claude Code and
+  Codex call Switch Bay tools through its MCP bridge, and Pi nodes call them
+  through Pi's tool server; neither kept the record, so a retry ran those
+  calls again. Both now record each call before it runs and, on a retry,
+  return the earlier result instead of running it again. A call that
+  started but has no result says so and asks the agent to check its effect.
+  Outside a Switch Bay run (for example the bridge used by another MCP
+  client) nothing is recorded, as before.
+- **The rail agent and execute nodes are told to log the other agents they run.**
+  A subscription CLI's built-in tools (its own shell, file edits) and any
+  agent run headless through a subscription (`grok -p`, `claude -p`,
+  `codex exec`) are outside the record, so a retry can repeat that work.
+  Their instructions now ask them to write the exact command to the
+  workspace log before running another agent, write its outcome after, and
+  check the log before running the same command again. If you need every tool call recorded,
+  use a hosted API provider or a local model; see
+  [What a retry can repeat](docs/providers.md#what-a-retry-can-repeat).
+
 ## 2026-12-14 — v0.30.1
 
 **Migration:** none. Pi stays opt-in and the rail stays the default.

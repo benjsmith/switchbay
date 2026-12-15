@@ -134,3 +134,13 @@ test("renderResult shows only the tool result and flags errors", () => {
   );
   assert.equal(renderResult({ kind: "unavailable", reason: "x" }).isError, true);
 });
+
+test("renderResult passes a skipped call's recorded result through as a non-error", () => {
+  assert.deepEqual(
+    renderResult({
+      kind: "answered", outcome: "skipped",
+      result: { text: "run_command already ran with these arguments" }, error: "",
+    }),
+    { text: "run_command already ran with these arguments", isError: false },
+  );
+});

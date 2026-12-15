@@ -35,6 +35,19 @@ chat-only (`tools: false`) and cannot curate.
 | **Muse Code** (`muse-code`) | Preview | **no** | **no** | See [Muse Code](#muse-code) below. |
 | **GitHub Copilot** (`github_copilot`) | Usable | n/a (HTTP) | n/a | Device-flow + Enterprise SSO. Chat completions or Responses per model catalog. HTTP tools; host executes `ce_*` / `create_slideshow`. No shell. |
 
+### What a retry can repeat
+
+With a subscription CLI, the CLI runs its own agent loop. Switch Bay
+records each call the CLI makes to a Switch Bay tool, and a retry skips
+a call that an earlier attempt already made. Switch Bay cannot see the
+CLI's built-in tools (its own shell, file edits, web fetches), so it
+records only that the CLI was run and how the run ended. If the run is
+retried, the CLI may redo that work.
+
+If you need every tool call recorded and safe to retry, use a hosted
+API provider or a local model. Switch Bay then runs every tool call
+itself.
+
 ## Hosted APIs (BYOK)
 
 | Provider | Status | Tools | Live model list | Notes |

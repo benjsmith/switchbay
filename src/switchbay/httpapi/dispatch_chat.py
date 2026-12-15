@@ -529,6 +529,9 @@ async def _dispatch_chat(
                     else None
                 ),
                 origin_thread=thread_id,
+                run_id=run_id,
+                attempt_id=ledger.attempt,
+                record_thread=thread_id,
                 # Same loop serves interactive rail chat and micro-edits
                 # (the latter arrives with provider/model overridden), so
                 # the lane follows which one this turn actually is.

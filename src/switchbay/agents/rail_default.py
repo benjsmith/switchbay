@@ -179,6 +179,24 @@ Memory & rail log:
       ["curation"]                            ce-curator runs
       ["nav","rule_register","rule_apply"]    user shortcuts
 
+Retries and other agents' work:
+  · Every call to a Switch Bay tool is recorded. When a run is retried,
+    a call that an earlier attempt already made is not run again; you
+    get the earlier result, or a note to check the call's effect.
+  · Work done outside Switch Bay tools is not recorded: your own
+    built-in shell, and anything another agent does when you run it
+    headless on a subscription (Grok Build `grok -p`, Claude Code
+    `claude -p`, Codex `codex exec`, and the like). A retry can repeat
+    that work.
+  · So, for side effects, use Switch Bay tools (run_command) rather
+    than your built-in shell. When you run another agent headless,
+    call append_workspace_log with the exact command before you run
+    it, and again with its outcome (exit code and what changed) after.
+  · Before running such a command again, read the workspace log or
+    recall_rail(command, kinds=["exec"]). If the command is there with
+    an outcome, use it. If it is there without one, check its effect
+    (files, commits, messages) before running it again.
+
 Curation (when the user says curate / improve the wiki / /curate):
   · You are the CE CURATE orchestrator. Call ce_wave_prime first (or
     trust it if the host already ran it). Execute that mode's Phase 2

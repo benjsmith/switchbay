@@ -230,3 +230,38 @@ async def test_package_nodes_cannot_read_user_skills(tmp_path, monkeypatch, pack
         assert not wanted & set(denied)
     else:
         assert wanted <= set(denied)
+
+
+@pytest.mark.asyncio
+async def test_spawn_passes_the_tool_call_record_to_the_mcp_bridge(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSWY_RUN_ID", "stale-run")  # never inherited
+    monkeypatch.setattr(grok_build, "grok_binary", lambda: "/usr/bin/grok")
+    monkeypatch.setattr(grok_build, "_verify_workspace", lambda raw: tmp_path)
+
+    async def _mcp(workspace, *, allowed_tools=None):
+        return "switchbay"
+
+    monkeypatch.setattr(grok_build, "_ensure_mcp", _mcp)
+    monkeypatch.setattr(grok_build, "_ensure_hooks_ok", lambda workspace, port: True)
+    monkeypatch.setattr(grok_build.ce_toolscope, "all_rules", lambda workspace: [])
+    seen: dict = {}
+
+    async def fake_exec(*argv, **kwargs):
+        seen["env"] = dict(kwargs.get("env") or {})
+        return _Proc([json.dumps({"type": "end", "stopReason": "EndTurn"}).encode() + b"\n"])
+
+    monkeypatch.setattr(grok_build.asyncio, "create_subprocess_exec", fake_exec)
+
+    req = base.ChatRequest(
+        messages=[{"role": "user", "content": "hi"}], workspace=str(tmp_path),
+        run_id="run-7", attempt_id="att-3", record_thread="th-1",
+    )
+    _ = [e async for e in grok_build.chat_stream(req)]
+    assert seen["env"]["CSWY_RUN_ID"] == "run-7"
+    assert seen["env"]["CSWY_ATTEMPT_ID"] == "att-3"
+    assert seen["env"]["CSWY_RECORD_THREAD"] == "th-1"
+
+    seen.clear()
+    req = base.ChatRequest(messages=[{"role": "user", "content": "hi"}], workspace=str(tmp_path))
+    _ = [e async for e in grok_build.chat_stream(req)]
+    assert "CSWY_RUN_ID" not in seen["env"]

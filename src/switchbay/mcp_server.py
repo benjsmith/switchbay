@@ -209,15 +209,46 @@ def _request_web_approval(
     return str(payload.get("decision") or "deny")
 
 
+_RECORD: Any = None
+_RECORD_LOADED = False
+
+
+def _bridge_record(workspace: Path) -> Any:
+    """The run's tool-call record, when the spawn passed the run in
+    CSWY_RUN_ID / CSWY_ATTEMPT_ID / CSWY_RECORD_THREAD. None otherwise (an
+    MCP client outside Switchbay): tools then run unrecorded."""
+    global _RECORD, _RECORD_LOADED
+    if not _RECORD_LOADED:
+        from .tool_calls import BridgeRecord
+        _RECORD = BridgeRecord.from_env(workspace, os.environ)
+        _RECORD_LOADED = True
+    return _RECORD
+
+
 def _call_tool(workspace: Path, name: str, args: dict[str, Any]) -> dict[str, Any]:
     """Execute a registry tool and shape the result into MCP's
     content-block contract. Errors come back with isError=True so the
-    calling agent sees them as tool failures, not protocol errors."""
+    calling agent sees them as tool failures, not protocol errors.
+
+    Inside a Switchbay run the call is recorded first, and a call an
+    earlier attempt of the run already made is not run again."""
     from . import tools  # lazy import
+    from .tool_calls import skipped_content
 
     write_mcp_activity(workspace, name, args or {})
+    record = _bridge_record(workspace)
     try:
-        result = tools.execute(name, workspace, args or {})
+        if record is None:
+            result = tools.execute(name, workspace, args or {})
+        else:
+            result, taken = record.call(
+                name, args or {}, lambda: tools.execute(name, workspace, args or {}),
+            )
+            if taken is not None:
+                return {
+                    "content": [{"type": "text", "text": skipped_content(name, taken)}],
+                    "isError": False,
+                }
     except KeyError:
         return {
             "content": [{"type": "text", "text": f"unknown tool: {name}"}],

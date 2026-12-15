@@ -24,6 +24,11 @@ class NodeRequest:
     workspace: Path
     session_id: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    # Tool-call record: the node's run id, this attempt, and the thread
+    # the rows go to. Passed to the harness's tool bridge.
+    run_id: str | None = None
+    attempt_id: str | None = None
+    thread_id: str | None = None
 
 
 @dataclass

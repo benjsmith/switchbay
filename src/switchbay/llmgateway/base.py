@@ -223,6 +223,13 @@ class ChatRequest:
     thread. Unset for headless/background/external callers — their
     permission cards land in the rail's "other approvals" strip
     instead of any thread transcript."""
+    run_id: str | None = None
+    attempt_id: str | None = None
+    record_thread: str | None = None
+    """Run, attempt and thread for the tool-call record. CLI providers
+    export them (``tool_calls.record_env``) so Switchbay tools they call
+    through the MCP bridge are recorded and not run twice on a retry.
+    Their own built-in tools stay outside the record."""
     reasoning: bool | None = None
     """Per-request reasoning override for local models (llamacpp/Ornith).
     None = use the global Settings default (ON). Set False for one-shot

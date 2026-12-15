@@ -152,3 +152,107 @@ async def test_provider_retry_keeps_run_id_and_does_not_rerun_tool(tmp_path: Pat
         r for r in conversations.run_tool_rows(ws, run_id) if r["kind"] == tool_calls.CALLED
     ]
     assert len(called) == 1
+
+
+class _BridgeProvider:
+    """A CLI-style provider: it runs the tool itself through Switchbay's
+    MCP bridge (a real `switchbay.mcp_server` process spawned with the
+    env the request carries) and reports a final answer, as Grok Build
+    does. The first instance fails after its tool call."""
+
+    PROVIDER = {"default_model": "fake"}
+
+    def __init__(self, pid: str, fail: bool, argv: list[str], seen: list) -> None:
+        self.ID = pid
+        self.LABEL = pid
+        self.fail = fail
+        self.argv = argv
+        self.seen = seen
+
+    def has_key(self) -> bool:
+        return True
+
+    async def chat_stream(self, req):
+        import json
+        import os
+        import subprocess
+
+        from switchbay import llmgateway
+        from switchbay.llmgateway import base
+
+        self.seen.append((req.run_id, req.attempt_id, req.record_thread))
+        if req.run_id is None:
+            yield base.TextChunk(text="title")
+            yield base.DoneChunk(stop_reason="end_turn", input_tokens=1, output_tokens=1)
+            return
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CSWY_")}
+        env.update(tool_calls.record_env(req.run_id, req.attempt_id, req.record_thread))
+        env["CSWY_WORKSPACE"] = str(req.workspace)
+        env["CSWY_ALLOWED_TOOLS"] = "run_command"
+        env["PYTHONPATH"] = str(Path(tool_calls.__file__).resolve().parents[1])
+        msgs = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+             "params": {"name": "run_command", "arguments": {"argv": self.argv}}},
+        ]
+        proc = await asyncio.to_thread(
+            subprocess.run, [sys.executable, "-m", "switchbay.mcp_server"],
+            input="".join(json.dumps(m) + "\n" for m in msgs),
+            capture_output=True, text=True, env=env, timeout=120,
+        )
+        assert proc.returncode == 0, proc.stderr
+        if self.fail:
+            raise llmgateway.ProviderError("injected timeout", code="timeout", retryable=True)
+        yield base.TextChunk(text="done")
+        yield base.DoneChunk(stop_reason="end_turn", input_tokens=1, output_tokens=1)
+
+
+@pytest.mark.asyncio
+async def test_provider_retry_through_the_mcp_bridge_does_not_rerun_tool(tmp_path: Path, monkeypatch):
+    from switchbay import daemon, llmgateway
+    from switchbay.httpapi.reports_http import handle_provider_retry_decide
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    argv = [sys.executable, "-c", "open('calls.log', 'a').write('CALL\\n')"]
+    seen: list = []
+    providers = {
+        "openai": _BridgeProvider("openai", True, argv, seen),
+        "anthropic": _BridgeProvider("anthropic", False, argv, seen),
+    }
+    monkeypatch.setattr(llmgateway, "PROVIDERS", providers)
+    monkeypatch.setattr(llmgateway, "get", lambda pid=None, *_a, **_k: providers[pid or "openai"])
+    app = daemon.build_app(ws)
+
+    class Req:
+        def __init__(self, body):
+            self.app = app
+            self._body = body
+
+        async def json(self):
+            return self._body
+
+    run_id = "run-bridge-retry"
+    await daemon._dispatch_chat(
+        app, None, "append", run_id=run_id,
+        workspace_override=ws, provider_override="openai",
+    )
+    offers = dict(app.get("provider_retries") or {})
+    rid, rec = next(iter(offers.items()))
+    assert rec["run_id"] == run_id
+    await handle_provider_retry_decide(Req({"id": rid, "provider": "anthropic"}))
+    tasks = [
+        t for t in asyncio.all_tasks()
+        if t is not asyncio.current_task() and "_dispatch_chat" in repr(t.get_coro())
+    ]
+    await asyncio.wait(tasks, timeout=60)
+    # Side calls (thread naming) carry no run; the chat turns do.
+    turns = [s for s in seen if s[0] is not None]
+    assert len(turns) == 2
+    assert turns[0][0] == turns[1][0] == run_id
+    assert turns[0][1] and turns[1][1] and turns[0][1] != turns[1][1]
+    assert (ws / "calls.log").read_text().splitlines() == ["CALL"]
+    called = [
+        r for r in conversations.run_tool_rows(ws, run_id) if r["kind"] == tool_calls.CALLED
+    ]
+    assert len(called) == 1
