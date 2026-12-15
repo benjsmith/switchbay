@@ -35,6 +35,9 @@ Works with curiosity-engine v1.11.1
 
 - Closing a Codex stream now stops the `codex` process straight away.
   Before, the process was left to Python's garbage collector.
+- A CLI that closed its output and was exiting on its own is now left to
+  exit, so its own exit code is kept. Before, Switch Bay could terminate
+  it first; on Windows a normal finish was then reported as "exited 1".
 
 ## 2026-12-15 — v0.31.0
 

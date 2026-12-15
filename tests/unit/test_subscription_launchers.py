@@ -304,3 +304,16 @@ def test_agent_guidance_names_every_headless_launcher():
             assert cmd in text, cmd
     assert "logs\n    the launch and how it ended" in rail_default.SYSTEM_PROMPT
     assert "earlier launches" in orchestration.EXECUTE_SYSTEM
+
+
+@pytest.mark.asyncio
+async def test_reaping_a_cli_that_closed_its_output_keeps_its_exit_code():
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", "import sys; print('done'); sys.exit(5)",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    assert proc.stdout is not None
+    async for _ in proc.stdout:
+        pass
+    await base.reap_cli_process(proc)
+    assert proc.returncode == 5

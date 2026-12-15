@@ -107,6 +107,23 @@ async def reap_cli_process(proc: Any) -> None:
     """
     if proc is None or getattr(proc, "returncode", None) is not None:
         return
+    stdout = getattr(proc, "stdout", None)
+    at_eof = getattr(stdout, "at_eof", None)
+    if callable(at_eof) and at_eof():
+        # The CLI closed its output, so it is exiting on its own. Let it,
+        # so its own exit code is kept. Terminating it here could replace
+        # that code (on Windows the process ends with 1).
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=2.0)
+            return
+        except asyncio.TimeoutError:
+            pass
+        except asyncio.CancelledError:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            raise
     try:
         proc.terminate()
     except ProcessLookupError:
