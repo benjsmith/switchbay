@@ -258,7 +258,11 @@ async def _stream_codex(
     # ~/.codex/config.toml, and `-c` lets us add one inline without
     # touching the user's file. `-c` is accepted by both `exec` and
     # `exec resume`, so both paths see the identical tool surface.
-    argv.extend(_mcp_overrides(workspace, allowed_tools=req.allowed_tools))
+    from .. import tool_calls as _tc
+    argv.extend(_mcp_overrides(
+        workspace, allowed_tools=req.allowed_tools,
+        record_env=_tc.record_env(req.run_id, req.attempt_id, req.record_thread),
+    ))
     argv.extend(web_search_overrides(workspace))
     if req.model:
         argv.extend(["--model", req.model])
@@ -276,6 +280,10 @@ async def _stream_codex(
             "PYTHONPATH",
         }
     }
+    from .. import tool_calls as _tool_calls
+    for _k in (_tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV):
+        env.pop(_k, None)
+    env.update(_tool_calls.record_env(req.run_id, req.attempt_id, req.record_thread))
     from .. import cebridge
     env = cebridge.inject_skill_env(env)
 
@@ -428,6 +436,7 @@ def web_search_overrides(workspace: Path) -> list[str]:
 
 def _mcp_overrides(
     workspace: Path, *, allowed_tools: list[str] | None = None,
+    record_env: dict[str, str] | None = None,
 ) -> list[str]:
     """Build the `-c mcp_servers.<name>.…` argv flags that register
     the switchbay MCP server with the codex CLI for this spawn.
@@ -449,7 +458,11 @@ def _mcp_overrides(
     spec = claude_code_settings.mcp_server_spec(
         workspace, allowed_tools=allowed_tools,
     )
-    flags = _server_flags(name, spec["command"], spec["args"], spec["env"])
+    # Codex starts MCP servers with the env given here, so the run's
+    # tool-call record variables travel in this table.
+    flags = _server_flags(
+        name, spec["command"], spec["args"], {**spec["env"], **(record_env or {})},
+    )
     # User-registered MCP servers. Codex's `-c` overrides here are the
     # stdio shape (command, args, env). HTTP servers are not added to
     # a Codex launch. Claude Code receives them, and Grok receives them

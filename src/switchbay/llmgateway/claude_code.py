@@ -311,6 +311,10 @@ async def chat_stream(req: base.ChatRequest) -> AsyncIterator[base.ChunkEvent]:
     # it unset and their cards render in the "other approvals" strip.
     if req.origin_thread:
         env["CSWY_THREAD_ID"] = req.origin_thread
+    from .. import tool_calls as _tool_calls
+    for _k in (_tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV):
+        env.pop(_k, None)
+    env.update(_tool_calls.record_env(req.run_id, req.attempt_id, req.record_thread))
     from .. import cebridge
     env = cebridge.inject_skill_env(env)
 

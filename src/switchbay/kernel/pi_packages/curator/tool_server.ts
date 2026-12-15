@@ -11,7 +11,7 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
-export type Outcome = "ok" | "tool_error" | "refused" | "bad_request" | "crashed";
+export type Outcome = "ok" | "tool_error" | "skipped" | "refused" | "bad_request" | "crashed";
 
 export type CallResult =
   | { kind: "answered"; outcome: Outcome; result: unknown; error: string }
@@ -182,6 +182,12 @@ export class ToolServer {
 export function renderResult(r: CallResult): { text: string; isError: boolean } {
   switch (r.kind) {
     case "answered": {
+      if (r.outcome === "skipped") {
+        // An earlier attempt of this run already made the call; the
+        // server sends the recorded result instead of running it again.
+        const res = r.result as { text?: unknown } | null;
+        return { text: typeof res?.text === "string" ? res.text : JSON.stringify(r.result ?? null), isError: false };
+      }
       const body = r.outcome === "ok" || r.outcome === "tool_error"
         ? JSON.stringify(r.result ?? null)
         : r.error;

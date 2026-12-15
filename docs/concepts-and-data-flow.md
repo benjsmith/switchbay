@@ -402,7 +402,11 @@ crash or daemon restart can **resume** the DAG and skip finished nodes.
 A node that was running when the process stopped, including a stop by
 SIGTERM, runs again from its start. A tool call it had already made is
 not run again: the resumed node gets the recorded result. The same holds
-for a provider retry, which keeps the failed run's id. A user cancel is stored as cancelled and is not
+for a provider retry, which keeps the failed run's id. With a subscription
+CLI (Grok Build, Claude Code, Codex) this covers only calls to Switch Bay
+tools; the CLI's built-in tools are not recorded and may run again (see
+[What a retry can repeat](providers.md#what-a-retry-can-repeat)). A user
+cancel is stored as cancelled and is not
 auto-resumed. The parent
 Run is the **chief of staff** and is **not** capped at 15 minutes: it
 keeps spawning investigators / verifiers / synthesizers until the

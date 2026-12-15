@@ -345,7 +345,16 @@ EXECUTE_SYSTEM = (
     "`extraction: snippet`, the index is a prefix — keep the original "
     "in cache and say so. Report what you ran, the "
     "raw result, and a findings JSON with provenance kind=compute. "
-    "If the parent did not grant an execution tool, say so and stop.\n\n"
+    "If the parent did not grant an execution tool, say so and stop. "
+    "Switch Bay records its own tool calls, so a retry skips a call "
+    "an earlier attempt made. It does not see inside another agent "
+    "run headless on a subscription (grok -p, claude -p, codex exec) "
+    "or inside your built-in shell, so a retry can repeat that work. "
+    "Run side effects through Switch Bay tools. When you run another "
+    "agent headless, log the exact command with append_workspace_log "
+    "(if granted) before running it and its outcome after; before "
+    "running it again, check the log, and if the command has no "
+    "outcome, check its effect first.\n\n"
     "Reply with ONLY a JSON object in the investigator findings schema."
 )
 
@@ -2594,6 +2603,11 @@ async def _run_pi_package_node(
         provider_id=str(pid),
         model=str(model_s) if model_s != "?" else None,
         workspace=workspace,
+        # A resumed node keeps run_id, so Pi's tool server skips calls
+        # an earlier attempt of this node already made.
+        run_id=run_id,
+        attempt_id=tool_calls.new_attempt(),
+        thread_id=thread_id,
     )
     before_snap = None
     try:
@@ -2721,6 +2735,7 @@ async def _run_agent_node(
     # Tool-call key: the node run id is stable across resume, so a
     # restarted node does not run a tool its earlier attempt ran.
     ledger: tool_calls.Ledger | None = None
+    node_attempt = tool_calls.new_attempt()
 
     def _persist(kind: str, summary: str, **kw: Any) -> None:
         payload = kw.get("payload")
@@ -2875,6 +2890,9 @@ async def _run_agent_node(
         req = llmgateway.ChatRequest(
             messages=messages,
             model=model,
+            run_id=run_id,
+            attempt_id=node_attempt,
+            record_thread=thread_id,
             system=_system_for(
                 node,
                 preference=plan.preference if plan is not None else None,
@@ -3111,7 +3129,7 @@ async def _run_agent_node(
                     if ledger is None:
                         ledger = await asyncio.to_thread(
                             tool_calls.Ledger, workspace, run_id,
-                            tool_calls.new_attempt(),
+                            node_attempt,
                         )
                     taken = ledger.take(tname, tinput)
                     if taken is not None:
