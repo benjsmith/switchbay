@@ -289,6 +289,9 @@ async def _stream_codex(
 
     from .. import tool_calls as _tc
     record = _tc.record_env(req.run_id, req.attempt_id, req.record_thread)
+    turn = req.turn_id or req.run_id
+    if turn:
+        record = {**record, "CSWY_TURN_ID": turn}
     # Per-launch profile: the Switch Bay MCP server, the user's own MCP
     # servers, the web-search setting and the tool-log hooks.
     launch = await asyncio.to_thread(
@@ -342,6 +345,8 @@ async def _stream_codex(
             env["CSWY_THREAD_ID"] = thread
         if req.run_id:
             env["CSWY_RUN_ID"] = req.run_id
+        if turn:
+            env["CSWY_TURN_ID"] = turn
         from .. import cebridge
         env = cebridge.inject_skill_env(env)
 

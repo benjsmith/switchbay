@@ -264,6 +264,7 @@ async def _dispatch_chat(
     from switchbay import thread_modes
     mode_token = thread_modes.bind(thread_id)
     turn_token = thread_modes.bind_turn(run_id)
+    _permissions.note_run_started(workspace, thread_id, run_id)
 
     def _end_this_turn() -> None:
         _permissions.end_turn(workspace, thread_id, run_id)

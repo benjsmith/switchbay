@@ -708,7 +708,7 @@ def purge_threads(workspace: Path, thread_ids: list[str]) -> dict[str, int]:
         from . import permissions, thread_modes
         thread_modes.forget_threads(workspace, list(thread_ids))
         permissions.forget_thread_grants(workspace, list(thread_ids))
-    except Exception:  # noqa: BLE001
+    except OSError:
         log.exception("could not drop permissions for purged threads")
     return {"threads": cur.rowcount, "events": len(event_ids)}
 

@@ -166,4 +166,4 @@ def test_a_turn_grant_ends_when_the_next_run_asks(tmp_path: Path):
     assert not permissions.is_pre_approved(
         tmp_path, "Bash(ls*)", thread_id="thread-a", run_id="run-next",
     )
-    assert permissions.list_turn_grants(tmp_path, "thread-a", None) == []
+    assert permissions.list_turn_grants(tmp_path, "thread-a") == []

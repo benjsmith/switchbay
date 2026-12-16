@@ -1683,6 +1683,10 @@ a.sy-source-cite { color: var(--accent-text); }
   margin-top: 12px;
   padding: 8px 10px;
 }
+.sy-settings-perm-row--new-threads {
+  margin-top: 0;
+  margin-bottom: 12px;
+}
 .sy-settings-perm-pat {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
@@ -5891,6 +5895,10 @@ a.sy-source-cite { color: var(--accent-text); }
 .sy-zen-composer .sy-perm-menu-panel {
   top: auto;
   bottom: calc(100% + 4px);
+  /* The button sits at the right of the composer. Grow left so a
+     320px window does not push the switches off the screen. */
+  left: auto;
+  right: 0;
 }
 .sy-rail-reset {
   flex: 0 0 auto;

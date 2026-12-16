@@ -68,8 +68,13 @@ def current_turn() -> str | None:
     if bound:
         return bound
     import os
-    env = str(os.environ.get("CSWY_RUN_ID") or "").strip()
-    return env or None
+    # CSWY_TURN_ID is the parent run when a node CLI has its own
+    # CSWY_RUN_ID for the tool-call record. Chat sets them the same.
+    for key in ("CSWY_TURN_ID", "CSWY_RUN_ID"):
+        env = str(os.environ.get(key) or "").strip()
+        if env:
+            return env
+    return None
 
 
 def _lock_for(workspace: Path) -> threading.RLock:

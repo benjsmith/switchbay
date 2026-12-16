@@ -478,17 +478,28 @@ def _set_turn_bucket(workspace: Path, thread_id: str, bucket: _TurnGrants | None
     by_thread[thread_id] = bucket
 
 
-def list_turn_grants(
-    workspace: Path, thread_id: str | None, run_id: str | None = None,
-) -> list[str]:
+def list_turn_grants(workspace: Path, thread_id: str | None) -> list[str]:
     """Turn grants for this thread. Reading the list does not delete them."""
-    del run_id
     if not thread_id:
         return []
     bucket = _turn_bucket(workspace, thread_id)
     if bucket is None:
         return []
     return list(bucket.patterns)
+
+
+def note_run_started(workspace: Path, thread_id: str | None, run_id: str | None) -> None:
+    """Bind an idle turn grant to the top-level run that just started.
+
+    A quiet run uses the grant up. It does not wait for a later
+    permission check, and a child node does not get its own turn.
+    """
+    if not thread_id or not run_id:
+        return
+    bucket = _turn_bucket(workspace, thread_id)
+    if bucket is None or bucket.bound is not None:
+        return
+    bucket.bound = run_id
 
 
 def end_turn(workspace: Path, thread_id: str | None, run_id: str | None) -> None:
@@ -694,7 +705,7 @@ def scope_listing(
         "thread_id": thread_id,
         "turn": [
             {"pattern": p, "session": False}
-            for p in list_turn_grants(workspace, thread_id, run_id)
+            for p in list_turn_grants(workspace, thread_id)
         ],
         "thread": [
             {"pattern": p, "session": False}

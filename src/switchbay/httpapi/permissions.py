@@ -193,15 +193,25 @@ async def handle_permission_decide(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 def _active_run_id(app: web.Application, thread_id: str | None) -> str | None:
+    """The top-level run on this thread.
+
+    Orchestration nodes carry ``parent_run_id``. The turn is the parent,
+    so a demote is not bound to whichever child happens to be first.
+    """
     if not thread_id:
         return None
     busy = set(_daemon_ns._ORCH_BUSY_STATUSES)
+    parent: str | None = None
     for rec in (app.get("runs") or {}).values():
-        if rec.get("thread_id") == thread_id and rec.get("status") in busy:
-            rid = rec.get("run_id")
-            if isinstance(rid, str) and rid:
-                return rid
-    return None
+        if rec.get("thread_id") != thread_id or rec.get("status") not in busy:
+            continue
+        if rec.get("parent_run_id"):
+            continue
+        rid = rec.get("run_id")
+        if isinstance(rid, str) and rid:
+            parent = rid
+            break
+    return parent
 
 
 def _request_thread_id(request: web.Request, body: dict | None = None) -> str | None:

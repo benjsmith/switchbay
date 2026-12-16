@@ -2172,7 +2172,7 @@ function PermissionsPanel({ open }: { open: boolean }) {
   return (
     <section className="sy-settings-packs">
       <h3 className="sy-settings-h3" id="sy-permissions">Permissions</h3>
-      <div className="sy-settings-perm-row sy-settings-perm-row--codex">
+      <div className="sy-settings-perm-row sy-settings-perm-row--codex sy-settings-perm-row--new-threads">
         <span>
           <strong>New threads:</strong>{" "}
           Web, Browser use, and Computer use start off, or follow the

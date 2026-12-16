@@ -16,6 +16,7 @@ from switchbay.llmgateway import claude_code_settings
 def test_hook_sends_the_daemon_run_id_as_the_turn(tmp_path: Path):
     body = claude_code_settings._PERMISSION_HOOK_BODY
     assert '"run_id": session' in body
+    assert 'os.environ.get("CSWY_TURN_ID")' in body
     assert 'os.environ.get("CSWY_RUN_ID")' in body
     assert '"turn_id"' in body
     written = claude_code_settings.write_permission_hook(tmp_path)
@@ -24,8 +25,7 @@ def test_hook_sends_the_daemon_run_id_as_the_turn(tmp_path: Path):
 
 def test_listing_a_turn_grant_does_not_delete_it(tmp_path: Path):
     permissions._add_turn_grant(tmp_path, "thread-a", "Bash(ls*)", "run-9")
-    assert permissions.list_turn_grants(tmp_path, "thread-a", "claude-session") == ["Bash(ls*)"]
-    assert permissions.list_turn_grants(tmp_path, "thread-a", None) == ["Bash(ls*)"]
+    assert permissions.list_turn_grants(tmp_path, "thread-a") == ["Bash(ls*)"]
     assert permissions.is_pre_approved(
         tmp_path, "Bash(ls*)", thread_id="thread-a", run_id=None,
     ) is False
@@ -63,6 +63,76 @@ def test_idle_demote_applies_to_the_next_daemon_run_only(tmp_path: Path):
         tmp_path, "Bash(ls*)", thread_id="thread-a", run_id="run-2",
     ) is False
     assert permissions.list_turn_grants(tmp_path, "thread-a") == []
+
+
+def test_two_nodes_share_the_parent_turn(tmp_path: Path):
+    """n1 and n2 are one user turn. Their ids are not the turn id."""
+    parent = "run-abc12345"
+    permissions._add_turn_grant(tmp_path, "thread-a", "Bash(ls*)", None)
+    permissions.note_run_started(tmp_path, "thread-a", parent)
+    for node in (f"{parent}-n1", f"{parent}-n2"):
+        assert permissions.is_pre_approved(
+            tmp_path, "Bash(ls*)", thread_id="thread-a", run_id=parent,
+        ), node
+        assert permissions.list_turn_grants(tmp_path, "thread-a") == ["Bash(ls*)"]
+    # A node id is a different turn and must not be what the hook sends.
+    # Sending it would end the grant; the spawn exports the parent instead.
+    assert permissions.is_pre_approved(
+        tmp_path, "Bash(ls*)", thread_id="thread-a", run_id=f"{parent}-n1",
+    ) is False
+    assert permissions.list_turn_grants(tmp_path, "thread-a") == []
+
+
+def test_active_run_id_is_the_parent(tmp_path: Path):
+    from switchbay.httpapi.permissions import _active_run_id
+    app = {
+        "runs": {
+            "child": {
+                "thread_id": "thread-a",
+                "run_id": "run-abc12345-n1",
+                "parent_run_id": "run-abc12345",
+                "status": "running",
+            },
+            "parent": {
+                "thread_id": "thread-a",
+                "run_id": "run-abc12345",
+                "status": "running",
+            },
+        },
+    }
+    assert _active_run_id(app, "thread-a") == "run-abc12345"  # type: ignore[arg-type]
+    del tmp_path
+
+
+def test_idle_grant_binds_when_the_next_run_starts(tmp_path: Path):
+    permissions._add_turn_grant(tmp_path, "thread-a", "Bash(ls*)", None)
+    permissions.note_run_started(tmp_path, "thread-a", "run-quiet")
+    assert permissions.is_pre_approved(
+        tmp_path, "Bash(ls*)", thread_id="thread-a", run_id="run-quiet",
+    )
+    permissions.end_turn(tmp_path, "thread-a", "run-quiet")
+    assert permissions.list_turn_grants(tmp_path, "thread-a") == []
+    assert permissions.is_pre_approved(
+        tmp_path, "Bash(ls*)", thread_id="thread-a", run_id="run-later",
+    ) is False
+
+
+def test_pi_env_exports_the_parent_turn(tmp_path: Path):
+    env = spawn_env(NodeRequest(
+        package_id="curator",
+        system="",
+        user="",
+        tools=[],
+        provider_id="anthropic",
+        model="claude",
+        workspace=tmp_path,
+        run_id="run-abc12345-n1",
+        attempt_id="a1",
+        thread_id="thread-a",
+        turn_id="run-abc12345",
+    ))
+    assert env["CSWY_RUN_ID"] == "run-abc12345-n1"
+    assert env["CSWY_TURN_ID"] == "run-abc12345"
 
 
 def test_ending_the_run_drops_its_turn_grant(tmp_path: Path):

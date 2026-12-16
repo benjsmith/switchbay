@@ -396,7 +396,7 @@ req_body = json.dumps({
     "tool": tool,
     "input": tool_input,
     "run_id": session,
-    "turn_id": os.environ.get("CSWY_RUN_ID") or "",
+    "turn_id": os.environ.get("CSWY_TURN_ID") or os.environ.get("CSWY_RUN_ID") or "",
     "cwd": str(payload.get("cwd") or payload.get("workspaceRoot") or ""),
     "origin_thread": os.environ.get("CSWY_THREAD_ID") or "",
 }).encode()

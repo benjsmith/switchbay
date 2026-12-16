@@ -158,6 +158,9 @@ def spawn_env(req: NodeRequest) -> dict[str, str]:
         env["CSWY_THREAD_ID"] = req.thread_id
     if req.run_id:
         env["CSWY_RUN_ID"] = req.run_id
+    turn = req.turn_id or req.run_id
+    if turn:
+        env["CSWY_TURN_ID"] = turn
     # The pack shows the model how much of the budget is left.
     budget = RunBudget.from_extra(req.extra or {})
     env["SWITCHBAY_PI_MAX_TOOL_CALLS"] = str(budget.max_tool_calls)
