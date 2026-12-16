@@ -28,8 +28,9 @@ import type { TerminalWsApi } from "./rail/PtyThreadSurface";
 import type { ActiveRun } from "./center/activeRun";
 import { installKeyRegistry, registerChord, registerCombo } from "./keys";
 import { RailSocket, type Mode, type Selection, type ServerMessage, type TabSpec, type WikiHealthReview, type CurateCapReview, type Workspaces } from "./ws";
-import { applyActPolicy, bindActPolicy } from "./lib/actPolicy";
+import { applyActPolicy, bindActPolicy, loadActPolicy } from "./lib/actPolicy";
 import { applyWebPolicy, bindWebPolicy, loadWebPolicy } from "./lib/webPolicy";
+import { setFocusedThreadId } from "./lib/focusedThread";
 import { SelectionProvider } from "./selection/SelectionContext";
 import "./palette.css";    // theme vars + wiki-type palette + shared markdown view
 import { useCeGraph } from "./widgets/embed/useProxiedSkillEmbeds";
@@ -248,6 +249,12 @@ export default function App() {
   // stream to their own transcript only (dashboard's business).
   // Mirrored into a ref for the once-mounted socket handler.
   const [focusedThread, setFocusedThread] = useState<string | null>(null);
+  useEffect(() => {
+    setFocusedThreadId(focusedThread);
+    window.dispatchEvent(new CustomEvent("sy:permissions-changed"));
+    void loadActPolicy().catch(() => undefined);
+    void loadWebPolicy().catch(() => undefined);
+  }, [focusedThread]);
   const focusedThreadRef = useRef<string | null>(null);
   // The focused thread's kind decides the rail surface: transcript +
   // composer ('structured-agent') vs xterm ('interactive-pty').
@@ -1397,6 +1404,7 @@ export default function App() {
             setOtherPerms((prev) => prev.filter((e) => e.req_id !== msg.req_id));
           }, 2500);
         }
+        window.dispatchEvent(new CustomEvent("sy:permissions-changed"));
       } else if (msg.type === "sql.run") {
         // `!sql` — stash so cold Table tab drains on mount (only the
         // active tab is rendered).

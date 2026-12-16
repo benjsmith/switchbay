@@ -260,6 +260,8 @@ async def _dispatch_chat(
         else:
             await _daemon_ns._broadcast(app, notice)
         return None
+    from switchbay import thread_modes
+    mode_token = thread_modes.bind(thread_id)
     await _daemon_ns._broadcast(app, protocol.run_started(
         thread_id, run_id, pid, model, str(workspace),
     ))
@@ -451,6 +453,7 @@ async def _dispatch_chat(
                 and micro_meta is None
                 and (not command or bool(command_template))
             ),
+            thread_id=thread_id,
         )
     except Exception:  # noqa: BLE001
         log.exception("act policy prompt skipped")
@@ -1203,6 +1206,10 @@ async def _dispatch_chat(
         log.exception("chat stream crashed")
         await _daemon_ns._broadcast(app, protocol.run_error(run_id, "server", str(e), thread_id))
     finally:
+        # Bound after the thread id is final, and before this try.
+        if "mode_token" in locals() and mode_token is not None:
+            from switchbay import thread_modes
+            thread_modes.unbind(mode_token)
         if desk_id:
             from switchbay import kernel as sbk
             try:

@@ -1653,6 +1653,9 @@ a.sy-source-cite { color: var(--accent-text); }
 .sy-settings-pack--registry { background: var(--bg); }
 
 /* ── Permissions panel (Settings) ──────────────────────────────── */
+.sy-settings-perm-scope {
+  margin-top: 14px;
+}
 .sy-settings-perm-list {
   list-style: none;
   padding: 0;
@@ -1664,11 +1667,17 @@ a.sy-source-cite { color: var(--accent-text); }
 .sy-settings-perm-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 6px 10px;
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--bg-soft);
+}
+.sy-settings-perm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 .sy-settings-perm-row--codex {
   margin-top: 12px;

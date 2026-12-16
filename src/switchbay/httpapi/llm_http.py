@@ -188,6 +188,7 @@ async def handle_llm_providers(request: web.Request) -> web.Response:
     try:
         routing = routing_status.compute(
             request.app["workspace"], current, default_model,
+            thread_id=request.app.get("thread_id"),
         )
     except Exception:  # noqa: BLE001
         log.exception("routing_status.compute failed")

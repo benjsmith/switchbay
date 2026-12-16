@@ -378,6 +378,11 @@ def new_thread(
             "VALUES (?, ?, ?, ?, ?)",
             (tid, now, now, title, kind),
         )
+    try:
+        from . import thread_modes
+        thread_modes.stamp_new_thread(workspace, tid)
+    except Exception:  # noqa: BLE001
+        log.exception("could not store this thread's Web, Browser use, and Computer use")
     return tid
 
 

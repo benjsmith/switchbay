@@ -369,6 +369,286 @@ def revoke_session(workspace: Path, pattern: str) -> None:
         _SESSION_ALLOW.pop(str(workspace), None)
 
 
+# Codex's spawn reads this sentinel from the remembered list. It is the
+# sandbox control, not a pattern you promote or demote.
+CODEX_FULL_ACCESS = "_codex:full-access"
+SCOPE_FILE = "permission-scopes.json"
+
+
+class ScopeError(ValueError):
+    """The review page asked for a scope change that cannot be done."""
+
+
+@dataclass
+class _TurnGrants:
+    patterns: list[str]
+    bound: str | None
+
+
+# Turn grants are in memory. A grant bound to a run lasts for that run.
+# An unbound grant waits for the next run, then lasts for that run only.
+# Restarting the daemon drops them.
+_TURN: dict[str, dict[str, _TurnGrants]] = {}
+
+
+def _scope_path(workspace: Path) -> Path:
+    return workspace / ".workbench" / "state" / SCOPE_FILE
+
+
+def _load_thread_grants(workspace: Path) -> dict[str, list[str]]:
+    p = _scope_path(workspace)
+    if not p.is_file():
+        return {}
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    threads = raw.get("threads") if isinstance(raw, dict) else None
+    if not isinstance(threads, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for tid, pats in threads.items():
+        if not isinstance(tid, str) or not tid or not isinstance(pats, list):
+            continue
+        out[tid] = [str(x) for x in pats if isinstance(x, str) and x]
+    return out
+
+
+def _save_thread_grants(workspace: Path, threads: dict[str, list[str]]) -> None:
+    p = _scope_path(workspace)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    clean = {tid: pats for tid, pats in threads.items() if pats}
+    atomicio.write_json_atomic(p, {"threads": clean})
+
+
+def list_thread_grants(workspace: Path, thread_id: str | None) -> list[str]:
+    if not thread_id:
+        return []
+    return list(_load_thread_grants(workspace).get(thread_id, []))
+
+
+def _add_thread_grant(workspace: Path, thread_id: str, pattern: str) -> None:
+    threads = _load_thread_grants(workspace)
+    cur = list(threads.get(thread_id, []))
+    if pattern not in cur:
+        cur.append(pattern)
+    threads[thread_id] = cur
+    _save_thread_grants(workspace, threads)
+
+
+def _drop_thread_grant(workspace: Path, thread_id: str, pattern: str) -> bool:
+    threads = _load_thread_grants(workspace)
+    cur = list(threads.get(thread_id, []))
+    if pattern not in cur:
+        return False
+    threads[thread_id] = [p for p in cur if p != pattern]
+    _save_thread_grants(workspace, threads)
+    return True
+
+
+def _turn_bucket(workspace: Path, thread_id: str) -> _TurnGrants | None:
+    return _TURN.get(str(workspace), {}).get(thread_id)
+
+
+def _set_turn_bucket(workspace: Path, thread_id: str, bucket: _TurnGrants | None) -> None:
+    ws = str(workspace)
+    by_thread = _TURN.setdefault(ws, {})
+    if bucket is None or not bucket.patterns:
+        by_thread.pop(thread_id, None)
+        if not by_thread:
+            _TURN.pop(ws, None)
+        return
+    by_thread[thread_id] = bucket
+
+
+def _expire_turn(workspace: Path, thread_id: str, run_id: str | None) -> _TurnGrants | None:
+    """Drop a turn grant whose run has ended. An unbound grant stays."""
+    bucket = _turn_bucket(workspace, thread_id)
+    if bucket is None:
+        return None
+    if bucket.bound and (not run_id or bucket.bound != run_id):
+        _set_turn_bucket(workspace, thread_id, None)
+        return None
+    return bucket
+
+
+def list_turn_grants(
+    workspace: Path, thread_id: str | None, run_id: str | None,
+) -> list[str]:
+    if not thread_id:
+        return []
+    bucket = _expire_turn(workspace, thread_id, run_id)
+    if bucket is None:
+        return []
+    return list(bucket.patterns)
+
+
+def _add_turn_grant(
+    workspace: Path, thread_id: str, pattern: str, run_id: str | None,
+) -> None:
+    bucket = _expire_turn(workspace, thread_id, run_id) or _TurnGrants([], None)
+    if run_id and bucket.bound is None:
+        bucket.bound = run_id
+    if pattern not in bucket.patterns:
+        bucket.patterns.append(pattern)
+    _set_turn_bucket(workspace, thread_id, bucket)
+
+
+def _drop_turn_grant(workspace: Path, thread_id: str, pattern: str) -> bool:
+    bucket = _turn_bucket(workspace, thread_id)
+    if bucket is None or pattern not in bucket.patterns:
+        return False
+    bucket.patterns = [p for p in bucket.patterns if p != pattern]
+    _set_turn_bucket(workspace, thread_id, bucket)
+    return True
+
+
+def _bind_turn(workspace: Path, thread_id: str, run_id: str | None) -> list[str]:
+    """Patterns for this turn. The first run that asks binds an unbound grant."""
+    if not thread_id:
+        return []
+    bucket = _expire_turn(workspace, thread_id, run_id)
+    if bucket is None:
+        return []
+    if run_id and bucket.bound is None:
+        bucket.bound = run_id
+    return list(bucket.patterns)
+
+
+def _require_pattern(pattern: str) -> str:
+    pat = str(pattern or "").strip()
+    if not pat:
+        raise ScopeError("pattern required")
+    if pat == CODEX_FULL_ACCESS:
+        raise ScopeError("the Codex sandbox stays on its own control")
+    if is_protected_pattern(pat):
+        raise ScopeError("web egress cannot be granted as a pattern")
+    return pat
+
+
+def _has_workspace_grant(workspace: Path, pattern: str, *, session: bool) -> bool:
+    if session:
+        return pattern in _SESSION_ALLOW.get(str(workspace), ())
+    return pattern in _load_allow(workspace)
+
+
+def change_scope(
+    workspace: Path,
+    *,
+    pattern: str,
+    scope: str,
+    action: str,
+    thread_id: str | None,
+    run_id: str | None = None,
+    session: bool = False,
+) -> None:
+    """Promote, demote, or rescind one grant.
+
+    Promote widens one step: turn → thread → workspace. A session
+    grant is already workspace-wide; promoting it keeps the pattern
+    after the daemon restarts. Demote narrows one step onto the
+    visible thread, then onto that thread's current turn. Rescind
+    removes the grant.
+    """
+    pat = _require_pattern(pattern)
+    if scope not in ("turn", "thread", "workspace"):
+        raise ScopeError("scope must be turn, thread, or workspace")
+    if action not in ("promote", "demote", "rescind"):
+        raise ScopeError("action must be promote, demote, or rescind")
+    if scope in ("turn", "thread") and not thread_id:
+        raise ScopeError("open a thread first")
+
+    if action == "rescind":
+        if scope == "turn":
+            if not _drop_turn_grant(workspace, thread_id or "", pat):
+                raise ScopeError("that turn grant is not listed")
+            return
+        if scope == "thread":
+            if not _drop_thread_grant(workspace, thread_id or "", pat):
+                raise ScopeError("that thread grant is not listed")
+            return
+        if not _has_workspace_grant(workspace, pat, session=session):
+            raise ScopeError("that workspace grant is not listed")
+        if session:
+            revoke_session(workspace, pat)
+        else:
+            revoke(workspace, pat)
+        return
+
+    if action == "promote":
+        if scope == "workspace":
+            if not session:
+                raise ScopeError("already the widest scope")
+            if not _has_workspace_grant(workspace, pat, session=True):
+                raise ScopeError("that session grant is not listed")
+            revoke_session(workspace, pat)
+            add_pattern(workspace, pat)
+            return
+        if scope == "turn":
+            if not _drop_turn_grant(workspace, thread_id or "", pat):
+                raise ScopeError("that turn grant is not listed")
+            _add_thread_grant(workspace, thread_id or "", pat)
+            return
+        if pat not in list_thread_grants(workspace, thread_id):
+            raise ScopeError("that thread grant is not listed")
+        _drop_thread_grant(workspace, thread_id or "", pat)
+        add_pattern(workspace, pat)
+        return
+
+    # demote
+    if scope == "turn":
+        raise ScopeError("already the narrowest scope")
+    if not thread_id:
+        raise ScopeError("open a thread first")
+    if scope == "thread":
+        if not _drop_thread_grant(workspace, thread_id, pat):
+            raise ScopeError("that thread grant is not listed")
+        _add_turn_grant(workspace, thread_id, pat, run_id)
+        return
+    if not _has_workspace_grant(workspace, pat, session=session):
+        raise ScopeError("that workspace grant is not listed")
+    if session:
+        revoke_session(workspace, pat)
+    else:
+        revoke(workspace, pat)
+    _add_thread_grant(workspace, thread_id, pat)
+
+
+def scope_listing(
+    workspace: Path,
+    *,
+    thread_id: str | None,
+    run_id: str | None,
+) -> dict[str, Any]:
+    """The three review sections, plus the lists the older clients read.
+
+    ``patterns`` is the remembered file, including the Codex sentinel.
+    ``session`` lasts until the daemon restarts. The sections below
+    are what Settings → Permissions shows.
+    """
+    remembered = [
+        p for p in list_allowed(workspace) if p != CODEX_FULL_ACCESS
+    ]
+    session = list_session_allowed(workspace)
+    return {
+        "patterns": list_allowed(workspace),
+        "session": session,
+        "thread_id": thread_id,
+        "turn": [
+            {"pattern": p, "session": False}
+            for p in list_turn_grants(workspace, thread_id, run_id)
+        ],
+        "thread": [
+            {"pattern": p, "session": False}
+            for p in list_thread_grants(workspace, thread_id)
+        ],
+        "workspace": [
+            *[{"pattern": p, "session": False} for p in remembered],
+            *[{"pattern": p, "session": True} for p in session],
+        ],
+    }
+
+
 def add_pattern(workspace: Path, pattern: str) -> list[str]:
     """Append a pattern to the workspace's allow list without going
     through the request/decide dance. Used by Settings UI controls
@@ -594,6 +874,8 @@ def is_pre_approved(
     *,
     tool: str | None = None,
     tool_input: dict[str, Any] | None = None,
+    thread_id: str | None = None,
+    run_id: str | None = None,
 ) -> bool:
     """True iff the pattern matches a built-in safe default, one of
     the workspace's remembered approvals (persisted), or a
@@ -632,6 +914,9 @@ def is_pre_approved(
     allows = _builtin_allow(workspace)
     allows.extend(_load_allow(workspace))
     allows.extend(_SESSION_ALLOW.get(str(workspace), ()))
+    if thread_id:
+        allows.extend(list_thread_grants(workspace, thread_id))
+        allows.extend(_bind_turn(workspace, thread_id, run_id))
     for allow in allows:
         if is_protected_pattern(allow):
             continue
@@ -893,7 +1178,9 @@ async def mediate_protected_call(
     once/deny card (never remembered).
     """
     from . import protocol
-    blocked = web_egress_block_reason(workspace, tool, tool_input)
+    blocked = web_egress_block_reason(
+        workspace, tool, tool_input, thread_id=thread_id,
+    )
     if blocked:
         return "deny", blocked
     rec = register(
@@ -912,7 +1199,9 @@ async def mediate_protected_call(
     if decision != "approve":
         return "deny", "web egress denied"
     # Toggle-off while the card was pending must still fail closed.
-    blocked = web_egress_block_reason(workspace, tool, tool_input)
+    blocked = web_egress_block_reason(
+        workspace, tool, tool_input, thread_id=thread_id,
+    )
     if blocked:
         return "deny", blocked
     return "approve", ""
@@ -922,17 +1211,22 @@ def web_egress_block_reason(
     workspace: Path,
     tool: str,
     tool_input: dict[str, Any] | None = None,
+    *,
+    thread_id: str | None = None,
 ) -> str | None:
     """Deny reason when web egress must fail closed without a card.
 
     None means the call may proceed to a once/deny card (policy on).
     """
-    from . import web_policy
+    from . import thread_modes, web_policy
     if not needs_web_consent(tool, tool_input):
         return None
     if not web_policy.admin_allows():
         return "web egress is disabled by admin policy"
-    if not web_policy.is_enabled(workspace):
+    tid = thread_id if thread_id is not None else thread_modes.current()
+    if not web_policy.enabled_for(workspace, tid):
+        if tid:
+            return "web egress is off for this thread"
         return "web egress is off for this workspace"
     payload = tool_input or {}
     url = str(payload.get("url") or payload.get("href") or "").strip()

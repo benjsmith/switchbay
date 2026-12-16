@@ -3802,6 +3802,7 @@ async def _ask_orchestration_permission(
     pattern = permissions.pattern_for(tool, tool_input)
     if permissions.is_pre_approved(
         workspace, pattern, tool=tool, tool_input=tool_input,
+        thread_id=thread_id, run_id=run_id,
     ):
         return True
     rec = permissions.register(
