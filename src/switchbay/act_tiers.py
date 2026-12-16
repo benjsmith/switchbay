@@ -10,6 +10,7 @@ Tiers: 0 observe, 1 move, 2 reversible change, 3 commit, 4 never.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -55,7 +56,10 @@ _SECRET_URL = re.compile(
     r"|^(?:about:preferences|about:logins)\b",
     re.IGNORECASE,
 )
-_CAPTCHA_FRAME = re.compile(r"recaptcha|hcaptcha", re.IGNORECASE)
+_CAPTCHA_FRAME = re.compile(
+    r"recaptcha|hcaptcha|challenges\.cloudflare\.com",
+    re.IGNORECASE,
+)
 
 OBSERVE_VERBS = frozenset({"scroll", "hover", "wait_for", "wait"})
 MOVE_VERBS = frozenset({"navigate", "focus", "type", "select", "press"})
@@ -105,6 +109,35 @@ def _secret_url(url: str) -> bool:
     return bool(url and _SECRET_URL.search(url.strip()))
 
 
+def _own_daemon(url: str) -> bool:
+    """The daemon's own origin. An agent there could approve its own cards."""
+    port = (os.environ.get("CSWY_DAEMON_PORT") or "").strip()
+    if not port or not url:
+        return False
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    if host not in {"localhost", "127.0.0.1", "::1"}:
+        return False
+    return str(parsed.port or "") == port
+
+
+def bad_navigation(url: str) -> str | None:
+    """A navigation that must be refused before any approval card.
+
+    Password settings and this daemon's own origin are tier 4 and are
+    not rejected here. ``javascript:`` and ``file:`` are.
+    """
+    raw = (url or "").strip()
+    if _secret_url(raw) or _own_daemon(raw):
+        return None
+    if re.match(r"https?://", raw, re.IGNORECASE):
+        return None
+    return "navigation must be an http or https URL"
+
+
 def step_never_reason(step: dict[str, Any] | None) -> str | None:
     """Hard-deny reason for an Act step, or None.
 
@@ -115,7 +148,12 @@ def step_never_reason(step: dict[str, Any] | None) -> str | None:
     target = data.get("target") if isinstance(data.get("target"), dict) else {}
     verb = str(data.get("verb") or "").strip().lower()
     for raw in (data.get("url"), target.get("href"), target.get("frame")):
-        if _secret_url(str(raw or "")):
+        text = str(raw or "")
+        if _own_daemon(text):
+            return (
+                "Blocked: opening Switch Bay itself is not allowed from an agent."
+            )
+        if _secret_url(text):
             return (
                 "Blocked: opening password or browser settings "
                 "is not allowed from an agent."
@@ -155,6 +193,8 @@ def _rule_tier(step: dict[str, Any], target: dict[str, Any], page_url: str) -> t
         url = str(target.get("href") or "")
     if verb in OBSERVE_VERBS:
         return TIER_OBSERVE, False, [f"verb:{verb}"]
+    if target.get("unresolved") and verb == "click":
+        return TIER_COMMIT, False, ["rule:unresolved-pixel"]
     if step.get("files") or verb == "upload":
         return TIER_COMMIT, False, ["rule:upload"]
     if _payment_frame(target):

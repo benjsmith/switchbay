@@ -1,6 +1,8 @@
 """The long-lived Playwright process for one workspace.
 
-Node is its own session, so stopping it also stops Chromium.
+Playwright starts Chromium in its own session, so stopping Node's
+process group does not reach it. The driver records the browser pid
+and signals that process, and any children still listed under Node.
 """
 
 from __future__ import annotations
@@ -108,32 +110,135 @@ class ScriptTransport:
         self.proc = None
         if proc is None:
             return
-        if proc.poll() is None:
-            _stop_process(proc)
-        else:
-            _stop_process(proc)
+        _stop_process(proc, self.workspace)
+        _stop_recorded_browser(self.workspace)
 
 
-def _stop_process(proc: subprocess.Popen[str]) -> None:
-    """Stop Node and the Chromium it started. They share a process group."""
-    if proc.poll() is not None:
+def _descendants(pid: int) -> list[int]:
+    """Child processes, including Chromium when it has its own group.
+
+    Playwright starts the browser in a new session, so killing Node's
+    group does not reach it. The parent link still does, while Node
+    is alive.
+    """
+    root = Path("/proc")
+    if not pid or not root.is_dir():
+        return []
+    children: dict[int, list[int]] = {}
+    for entry in root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        cut = stat.rfind(")")
+        if cut < 0:
+            continue
+        fields = stat[cut + 2:].split()
+        if len(fields) < 2:
+            continue
+        try:
+            ppid = int(fields[1])
+        except ValueError:
+            continue
+        children.setdefault(ppid, []).append(int(entry.name))
+    out: list[int] = []
+    stack = list(children.get(pid, []))
+    while stack:
+        cur = stack.pop()
+        out.append(cur)
+        stack.extend(children.get(cur, []))
+    return out
+
+
+def _signal_pid(pid: int, sig: int) -> None:
+    try:
+        os.kill(pid, sig)
+    except OSError:
+        pass
+
+
+def _profile_pids(workspace: Path) -> list[int]:
+    """Chromium processes launched against this workspace's profile.
+
+    Playwright does not put them in Node's process group, and
+    ``browser.process()`` is not available on a persistent context in
+    Playwright 1.65.1. The profile path is on Chromium's command line.
+    """
+    profile = str(workspace / ".workbench" / "act" / "profile")
+    root = Path("/proc")
+    if not root.is_dir():
+        return []
+    needle = profile.encode()
+    found: list[int] = []
+    for entry in root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            raw = (entry / "cmdline").read_bytes()
+        except OSError:
+            continue
+        if needle in raw:
+            found.append(int(entry.name))
+    recorded = _browser_pid(workspace)
+    if recorded and recorded not in found:
+        found.append(recorded)
+    return found
+
+
+def _browser_pid(workspace: Path) -> int:
+    path = workspace / ".workbench" / "act" / "profile" / "browser.pid"
+    try:
+        return int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def _stop_recorded_browser(workspace: Path) -> None:
+    """Stop Chromium for this profile, whatever process group it is in."""
+    pids = _profile_pids(workspace)
+    if not pids:
         return
-    if proc.stdin is not None:
+    extra: list[int] = []
+    for pid in pids:
+        extra.extend(_descendants(pid))
+    for item in [*pids, *extra]:
+        _signal_pid(item, signal.SIGTERM)
+    for item in [*pids, *extra]:
+        _signal_pid(item, signal.SIGKILL)
+    try:
+        (workspace / ".workbench" / "act" / "profile" / "browser.pid").unlink()
+    except OSError:
+        pass
+
+
+def _stop_process(proc: subprocess.Popen[str], workspace: Path | None = None) -> None:
+    """Stop Node and the Chromium processes it started."""
+    kids = _descendants(proc.pid or 0)
+    if workspace is not None:
+        for recorded in _profile_pids(workspace):
+            if recorded not in kids and recorded != proc.pid:
+                kids.append(recorded)
+                kids.extend(pid for pid in _descendants(recorded) if pid not in kids)
+    if proc.poll() is None and proc.stdin is not None:
         try:
             proc.stdin.write(json.dumps({"id": 0, "op": "stop"}) + "\n")
             proc.stdin.flush()
         except OSError:
             pass
-    try:
-        proc.wait(timeout=2)
-        return
-    except subprocess.TimeoutExpired:
-        pass
-    _signal_group(proc, signal.SIGTERM)
-    try:
-        proc.wait(timeout=2)
-    except subprocess.TimeoutExpired:
-        _signal_group(proc, signal.SIGKILL)
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            _signal_group(proc, signal.SIGTERM)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                _signal_group(proc, signal.SIGKILL)
+    for pid in kids:
+        _signal_pid(pid, signal.SIGTERM)
+    for pid in kids:
+        _signal_pid(pid, signal.SIGKILL)
 
 
 def _signal_group(proc: subprocess.Popen[str], sig: int) -> None:
@@ -158,8 +263,8 @@ class Host:
         self.workspace = workspace
         self.transport = transport
         self.grants: dict[str, set[str]] = {}
-        self.model_refs: dict[str, tuple[str, str, int, str]] = {}
-        self.bound = False
+        self.model_refs: dict[str, dict[str, tuple[str, str, int, str]]] = {}
+        self.bound: set[str] = set()
         self.step_n = 0
         self.lock = threading.Lock()
         self.stopped = False
@@ -181,19 +286,19 @@ class Host:
         self.stopped = True
         self.grants.clear()
         self.model_refs.clear()
-        self.bound = False
+        self.bound.clear()
         closer = getattr(self.transport, "close", None)
         if closer is not None:
             closer()
 
-    def remember(self, tree: list[dict[str, Any]]) -> None:
-        """The refs just shown to the model. Later snapshots must not reuse them."""
-        self.model_refs = {
+    def remember(self, tree: list[dict[str, Any]], seat: str) -> None:
+        """Refs just shown to this seat. Another seat keeps its own."""
+        self.model_refs[seat] = {
             str(node.get("ref")): _identity(node)
             for node in tree
             if node.get("ref")
         }
-        self.bound = True
+        self.bound.add(seat)
 
 
 def _identity(node: dict[str, Any]) -> tuple[str, str, int, str]:
@@ -205,18 +310,21 @@ def _identity(node: dict[str, Any]) -> tuple[str, str, int, str]:
     )
 
 
-def _resolve_ref(host: Host, tree: list[dict[str, Any]], ref: str) -> tuple[dict[str, Any], str]:
-    """The element the model named, on the current tree.
+def _resolve_ref(
+    host: Host, tree: list[dict[str, Any]], ref: str, seat: str,
+) -> tuple[dict[str, Any], str]:
+    """The element this seat named, on the current tree.
 
     Refs are renumbered on every snapshot. The binding is role, name,
-    sibling and form from when the model was shown the ref. Zero matches
-    or more than one means the control changed, and the step must not run.
+    sibling and form from when this seat was shown the ref. Another
+    seat's observe does not replace it. Zero matches or more than one
+    means the control changed, and the step must not run.
     """
     if not ref:
         return {}, ""
-    if not host.bound:
-        host.remember(tree)
-    ident = host.model_refs.get(ref)
+    if seat not in host.bound:
+        host.remember(tree, seat)
+    ident = host.model_refs.get(seat, {}).get(ref)
     if ident is None:
         return {}, "ref is not in the latest snapshot"
     matches = [node for node in tree if _identity(node) == ident]

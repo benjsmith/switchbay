@@ -1,6 +1,7 @@
 """Act browser driver: tiers, the gate, and an inert switch.
 
-The browser process is a fake. Nothing here starts Node or Playwright.
+Most tests use a fake browser. One test drives the Node script with a
+Playwright stub. Nothing here downloads a browser.
 """
 
 from __future__ import annotations
@@ -51,6 +52,8 @@ class Fake:
             if payload.get("verb") == "navigate" and payload.get("url"):
                 self.url = str(payload["url"])
             return {"ok": True}
+        if op == "hit":
+            return dict(getattr(self, "hit", {"ok": True, "found": False}))
         if op == "tabs":
             return {"ok": True, "tabs": [{"index": 0, "url": self.url, "active": True}]}
         if op == "stop":
@@ -88,6 +91,7 @@ def browser(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(act_browser, "request_card", card)
     box["cards"] = cards
     yield box
+    act_browser.arm_cancel(None)
     act_browser.stop_all()
     act_browser._steps.clear()
     act_browser._turn.set(None)
@@ -323,7 +327,7 @@ def test_settings_and_captcha_frames_do_not_run(tmp_path: Path, browser):
         "sibling": 0, "frame": "https://www.google.com/recaptcha/api2",
     }]
     host = act_browser._host(tmp_path)
-    host.bound = False
+    host.bound = set()
     host.model_refs = {}
     captcha = _run(tmp_path, [{"verb": "click", "intent": "continue", "ref": "e1"}])
     assert captcha["steps"][0]["tier"] == act_tiers.TIER_NEVER
@@ -420,7 +424,7 @@ def test_stable_key_ignores_the_ref(tmp_path: Path, browser):
         for node in TREE
     ]
     rebound = act_browser._host(tmp_path)
-    rebound.bound = False
+    rebound.bound = set()
     rebound.model_refs = {}
     act_browser.bind_turn(run_id="run-1", attempt="a2", thread_id="th", seat="s")
     second = _run(tmp_path, [{"verb": "type", "intent": "write a note", "ref": "e99", "text": "hi"}])
@@ -579,11 +583,234 @@ def test_a_later_step_keeps_the_element_the_model_named(tmp_path: Path, browser,
     assert [payload["ref"] for payload in shifting.acts()] == ["e1", "e3"]
 
 
+def test_bad_schemes_are_refused_before_a_card(tmp_path: Path, browser):
+    _on(tmp_path)
+    for url in ("javascript:alert(1)", "file:///etc/passwd"):
+        browser["cards"].clear()
+        out = _run(tmp_path, [{"verb": "navigate", "intent": "open", "url": url}])
+        assert out["steps"][0]["ok"] is False
+        assert browser["cards"] == []
+        assert browser["fake"].acts() == []
+
+
+def test_the_daemons_own_origin_is_never(tmp_path: Path, browser, monkeypatch):
+    _on(tmp_path)
+    monkeypatch.setenv("CSWY_DAEMON_PORT", "8765")
+    out = _run(tmp_path, [{
+        "verb": "navigate", "intent": "open the app",
+        "url": "http://127.0.0.1:8765/",
+    }])
+    assert out["steps"][0]["tier"] == act_tiers.TIER_NEVER
+    assert browser["cards"] == []
+
+
+def test_a_pixel_click_on_a_captcha_frame_is_never(tmp_path: Path, browser, monkeypatch):
+    _on(tmp_path)
+    (tmp_path / ".workbench" / "act").mkdir(parents=True)
+    (tmp_path / ".workbench" / "act" / "allowed-domains.json").write_text(
+        json.dumps({"hosts": ["shop.example"]}), encoding="utf-8",
+    )
+
+    class Hit(Fake):
+        hit = {
+            "ok": True, "found": True,
+            "src": "https://www.google.com/recaptcha/api2/anchor.html",
+        }
+
+    hit = Hit()
+    monkeypatch.setattr(act_transport, "open_transport", lambda _ws: hit)
+    out = _run(tmp_path, [{"verb": "click", "intent": "tick the box", "x": 12, "y": 12}])
+    assert out["steps"][0]["tier"] == act_tiers.TIER_NEVER
+    assert hit.acts() == []
+    assert browser["cards"] == []
+
+
+def test_a_disconnected_seat_does_not_reach_the_card(tmp_path: Path, browser):
+    _on(tmp_path)
+    flag = __import__("threading").Event()
+    flag.set()
+    act_browser.arm_cancel(flag)
+    out = _run(tmp_path, [{"verb": "click", "intent": "send it", "ref": "e1"}])
+    assert "disconnected" in out["steps"][0]["error"]
+    assert browser["cards"] == []
+
+
+def test_seats_do_not_share_ref_bindings(tmp_path: Path, browser):
+    _on(tmp_path)
+    act_browser._observe(tmp_path, {})
+    host = act_browser._host(tmp_path)
+    act_browser.bind_turn(seat="seat-a")
+    host.remember([
+        {"ref": "e1", "role": "button", "name": "Add", "sibling": 0, "form": ""},
+    ], "seat-a")
+    act_browser.bind_turn(seat="seat-b")
+    host.remember([
+        {"ref": "e1", "role": "button", "name": "Remove item", "sibling": 0, "form": ""},
+    ], "seat-b")
+    tree = [
+        {"ref": "e9", "role": "button", "name": "Add", "sibling": 0, "form": ""},
+        {"ref": "e8", "role": "button", "name": "Remove item", "sibling": 0, "form": ""},
+    ]
+    node, err = act_transport._resolve_ref(host, tree, "e1", "seat-a")
+    assert err == "" and node["name"] == "Add" and node["ref"] == "e9"
+
+
 def test_act_stop_closes_a_running_browser(tmp_path: Path, browser):
     _on(tmp_path)
     act_browser._observe(tmp_path, {})
     assert act_browser._stop(tmp_path, {})["ok"] is True
     assert browser["fake"].closed is True
+
+
+def test_aria_yaml_keeps_text_and_hides_a_password_value():
+    script = Path(act_browser.__file__).resolve().parent / "helpers" / "act_browser.js"
+    code = r"""
+const m = require(process.argv[1]);
+const yaml = [
+  '- paragraph: next clicked',
+  '- textbox "Email": a@b.c',
+  '- textbox "PIN": "1234"',
+  '- link "Basket":',
+  '  - /url: /checkout',
+].join("\n");
+const nodes = m.parseAriaYaml(yaml, "https://shop.example/cart");
+const by = Object.fromEntries(nodes.map((n) => [n.name, n]));
+if (by["next clicked"] === undefined && !nodes.some((n) => (n.name || "").includes("next clicked"))) {
+  process.exit(2);
+}
+if (!by.Email || by.Email.value !== "a@b.c") process.exit(3);
+if (!by.PIN || by.PIN.value !== "1234") process.exit(4);
+const labels = new Set(["pin"]);
+for (const node of nodes) {
+  const key = String(node.name || "").trim().toLowerCase();
+  if (labels.has(key)) { node.password = true; node.value = ""; }
+}
+if (by.PIN.value !== "" || by.PIN.password !== true) process.exit(5);
+if (!by.Basket.href.endsWith("/checkout")) process.exit(6);
+"""
+    proc = subprocess.run(
+        ["node", "-e", code, str(script)],
+        capture_output=True, text=True, timeout=10,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.asyncio
+async def test_a_forwarded_run_records_under_the_seat_thread(tmp_path: Path, monkeypatch):
+    from aiohttp import web
+
+    from switchbay.httpapi.act_call import handle_act_call
+
+    _on(tmp_path)
+    thread_id = conversations.new_thread(tmp_path, title="seat")
+    fake = Fake()
+    monkeypatch.setattr(act_transport, "open_transport", lambda _ws: fake)
+    app = web.Application()
+    app["workspace"] = tmp_path
+    app.router.add_post("/api/act", handle_act_call)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    body = json.dumps({
+        "op": "act_run",
+        "workspace": str(tmp_path),
+        "payload": {"steps": [{
+            "verb": "type", "intent": "write a note", "ref": "e3", "text": "hi",
+        }]},
+        "turn": {
+            "run_id": "run-fwd",
+            "attempt": "att-1",
+            "thread_id": thread_id,
+            "provider": "grok-build",
+            "model": "grok-4.7",
+            "seat": "seat-1",
+        },
+    }).encode()
+    import aiohttp
+    async with aiohttp.ClientSession() as session:
+        async with session.post(
+            f"http://127.0.0.1:{port}/api/act",
+            data=body,
+            headers={"Content-Type": "application/json"},
+        ) as resp:
+            data = await resp.json()
+    await runner.cleanup()
+    assert data["ok"] is True
+    recorded = tmp_path / ".workbench" / "act" / "recordings" / thread_id
+    assert recorded.is_dir() and any(recorded.glob("*.json"))
+    rows = conversations.run_tool_rows(tmp_path, "run-fwd")
+    assert any(
+        (row.get("payload") or {}).get("key") and row.get("kind") == "tool_called"
+        for row in rows
+    )
+
+
+def test_stopping_reaches_a_child_outside_nodes_group():
+    proc = subprocess.Popen(
+        ["bash", "-c", "setsid sleep 60 & wait"],
+        stdin=subprocess.PIPE, text=True, start_new_session=True,
+    )
+    try:
+        deadline = time.time() + 2
+        kids: list[int] = []
+        while time.time() < deadline:
+            kids = act_transport._descendants(proc.pid or 0)
+            if kids:
+                break
+            time.sleep(0.05)
+        assert kids
+        act_transport._stop_process(proc)
+        gone = time.time() + 3
+        while time.time() < gone and any(_alive(pid) for pid in kids):
+            time.sleep(0.05)
+        assert not any(_alive(pid) for pid in kids)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+def test_a_profile_process_outside_the_group_is_stopped(tmp_path: Path):
+    import sys
+    profile = tmp_path / ".workbench" / "act" / "profile"
+    profile.mkdir(parents=True)
+    script = profile / "hold.py"
+    script.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    child = subprocess.Popen([sys.executable, str(script)], start_new_session=True)
+    node = subprocess.Popen(["true"])
+    node.wait(timeout=5)
+    try:
+        act_transport._stop_process(node, tmp_path)
+        child.wait(timeout=3)
+        assert child.returncode is not None
+    finally:
+        if child.poll() is None:
+            child.kill()
+
+
+def test_a_recorded_browser_pid_is_stopped_after_node_exits(tmp_path: Path):
+    child = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    profile = tmp_path / ".workbench" / "act" / "profile"
+    profile.mkdir(parents=True)
+    (profile / "browser.pid").write_text(str(child.pid), encoding="utf-8")
+    node = subprocess.Popen(["true"])
+    node.wait(timeout=5)
+    try:
+        act_transport._stop_process(node, tmp_path)
+        child.wait(timeout=3)
+        assert child.returncode is not None
+    finally:
+        if child.poll() is None:
+            child.kill()
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
 
 
 def test_node_driver_masks_a_password_and_stops(tmp_path: Path):
@@ -599,6 +826,9 @@ def test_node_driver_masks_a_password_and_stops(tmp_path: Path):
           locator(sel) {
             if (sel === "body") {
               return { ariaSnapshot: async () => [
+                '- paragraph: next clicked',
+                '- textbox "Email": a@b.c',
+                '- textbox "PIN": "1234"',
                 '- link "Elsewhere":',
                 "  - /url: http://other.test:8099/x",
                 '- link "Basket":',
@@ -606,6 +836,20 @@ def test_node_driver_masks_a_password_and_stops(tmp_path: Path):
                 '- textbox "Password"',
                 '- button "Send"',
               ].join("\\n") };
+            }
+            if (sel === "input[type='password']") {
+              return {
+                count: async () => 1,
+                nth() {
+                  return {
+                    evaluate: async (fn) => fn({
+                      getAttribute: (name) => (name === "aria-label" ? "PIN" : name === "name" ? "pin" : ""),
+                      labels: [],
+                    }),
+                    getAttribute: async (name) => (name === "aria-label" ? "PIN" : name === "name" ? "pin" : null),
+                  };
+                },
+              };
             }
             return { count: async () => 0, nth() { return { getAttribute: async () => null }; } };
           }
@@ -644,7 +888,12 @@ def test_node_driver_masks_a_password_and_stops(tmp_path: Path):
     snap = next(line for line in lines if line["id"] == 1)
     blob = json.dumps(snap)
     assert "hunter2" not in blob
+    assert "1234" not in blob
     names = {node["name"]: node for node in snap["tree"]}
+    assert names["next clicked"]["role"] == "paragraph"
+    assert names["Email"]["value"] == "a@b.c"
+    assert names["PIN"]["password"] is True
+    assert names["PIN"]["value"] == ""
     assert names["Password"]["password"] is True
     assert names["Password"]["value"] == ""
     assert "other.test:8099" in names["Elsewhere"]["href"]

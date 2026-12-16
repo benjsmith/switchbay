@@ -276,6 +276,8 @@ from .httpapi.permissions import (
     handle_packs_pip_install,
 )
 
+from .httpapi.act_call import handle_act_call, _turn_from
+
 from .httpapi.chrome import (
     handle_user_tabs_list,
     handle_user_tabs_toggle,
@@ -1398,7 +1400,6 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/web-policy", handle_web_policy_post)
     app.router.add_get("/api/act-policy", handle_act_policy_get)
     app.router.add_post("/api/act-policy", handle_act_policy_post)
-    from .httpapi.act_call import handle_act_call
     app.router.add_post("/api/act", handle_act_call)
     app.router.add_get(
         "/api/packs/{name}/files/{path:.*}", handle_pack_file,

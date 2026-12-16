@@ -10,6 +10,7 @@
 "use strict";
 
 const fs = require("fs");
+const path = require("path");
 const readline = require("readline");
 
 const playwrightPath = process.env.ACT_PLAYWRIGHT_MODULE || "";
@@ -39,6 +40,17 @@ function loadPlaywright() {
   return playwright;
 }
 
+function noteBrowserPid() {
+  // Chromium is not in Node's process group. Record its pid so the
+  // driver can stop it even after Node has gone.
+  try {
+    const browser = context && context.browser && context.browser();
+    const proc = browser && typeof browser.process === "function" ? browser.process() : null;
+    const pid = proc && proc.pid ? String(proc.pid) : "";
+    if (pid && profileDir) fs.writeFileSync(path.join(profileDir, "browser.pid"), pid);
+  } catch (_err) { /* no pid yet */ }
+}
+
 async function ensureContext() {
   if (context) return context;
   if (!profileDir) throw new Error("Act profile directory is not set");
@@ -55,6 +67,7 @@ async function ensureContext() {
     downloadsPath: downloadsDir || undefined,
     args: ["--disable-extensions"],
   });
+  noteBrowserPid();
   const pages = context.pages();
   active = pages.length ? pages[0] : await context.newPage();
   return context;
@@ -111,6 +124,12 @@ function resolveHref(href, pageUrl) {
 
 // Playwright 1.65.1 aria snapshots put a link's destination on the next
 // line: `  - /url: https://example.test/checkout`.
+function unquote(text) {
+  const raw = String(text || "").trim();
+  const quoted = /^"(.*)"$/.exec(raw);
+  return quoted ? quoted[1] : raw;
+}
+
 function parseAriaYaml(yaml, pageUrl) {
   const nodes = [];
   seq = 0;
@@ -121,16 +140,20 @@ function parseAriaYaml(yaml, pageUrl) {
       if (nodes.length) nodes[nodes.length - 1].href = resolveHref(urlLine[1], pageUrl);
       continue;
     }
-    const match = /^(\s*)-\s+([A-Za-z][\w-]*)(?:\s+"([^"]*)")?(.*)$/.exec(line);
+    // `- paragraph: next clicked`, `- textbox "Email": a@b.c`, `- link "Elsewhere":`
+    const match = /^(\s*)-\s+([A-Za-z][\w-]*)(?:\s+"([^"]*)")?\s*(?::\s*(.*))?$/.exec(line);
     if (!match) continue;
     const depth = Math.floor(match[1].length / 2);
     const role = match[2].toLowerCase();
-    const name = match[3] || "";
-    const rest = match[4] || "";
-    if (role === "text" && !name) continue;
+    let name = match[3] || "";
+    const inline = unquote(match[4] || "");
+    let value = "";
+    if (name && inline) value = inline;
+    else if (!name && inline) name = inline;
+    if (!name && !value) continue;
     nodes.push(nodeFromAria(role, name, depth, {
-      password: /password/i.test(rest),
-      popup: /haspopup/i.test(rest),
+      value: value,
+      password: PASSWORD_NAME.test(name),
     }));
   }
   return assignSiblings(nodes);
@@ -166,27 +189,39 @@ function controlFacts(el) {
   };
 }
 
-async function passwordNameSet(current) {
-  const names = new Set();
+async function passwordLabels(current) {
+  const labels = new Set();
   try {
     const loc = current.locator("input[type='password']");
     const count = await loc.count();
     for (let i = 0; i < count; i += 1) {
       const item = loc.nth(i);
-      const aria = await item.getAttribute("aria-label");
-      const labelled = await item.getAttribute("name");
-      if (aria) names.add(aria);
-      if (labelled) names.add(labelled);
+      let accessible = "";
+      if (typeof item.evaluate === "function") {
+        accessible = await item.evaluate((el) => {
+          const aria = el.getAttribute("aria-label");
+          if (aria) return aria;
+          if (el.labels && el.labels.length) return el.labels[0].innerText || "";
+          return el.getAttribute("name") || "";
+        });
+      }
+      const nameAttr = typeof item.getAttribute === "function" ? await item.getAttribute("name") : "";
+      const aria = typeof item.getAttribute === "function" ? await item.getAttribute("aria-label") : "";
+      for (const part of [accessible, nameAttr, aria]) {
+        const key = String(part || "").trim().toLowerCase();
+        if (key) labels.add(key);
+      }
     }
   } catch (_err) {
     // A page without the locator API (a test stub) just skips this.
   }
-  return names;
+  return labels;
 }
 
-function maskPasswords(nodes, names) {
+function maskPasswords(nodes, labels) {
   for (const node of nodes) {
-    if (node.password || names.has(node.name) || PASSWORD_NAME.test(node.name)) {
+    const key = String(node.name || "").trim().toLowerCase();
+    if (node.password || labels.has(key) || PASSWORD_NAME.test(node.name || "")) {
       node.password = true;
       node.value = "";
     }
@@ -203,8 +238,8 @@ async function snapshot(current, depth) {
     const yaml = await current.locator("body").ariaSnapshot();
     nodes = parseAriaYaml(yaml, pageUrl);
   }
-  const names = await passwordNameSet(current);
-  maskPasswords(nodes, names);
+  const labels = await passwordLabels(current);
+  maskPasswords(nodes, labels);
   const cap = depth && depth > 0 ? depth : 8;
   const limited = nodes.filter((node) => node.depth < cap).slice(0, 400);
   refs = new Map();
@@ -384,6 +419,9 @@ async function handle(msg) {
       context = null;
       active = null;
     }
+    try {
+      if (profileDir) fs.unlinkSync(path.join(profileDir, "browser.pid"));
+    } catch (_err) { /* already gone */ }
     reply(id, { ok: true });
     return "stop";
   }
@@ -391,6 +429,24 @@ async function handle(msg) {
   const current = page();
   if (!current && op !== "tabs") {
     fail(id, "no browser tab");
+    return "";
+  }
+  if (op === "hit") {
+    let found = { found: false };
+    if (typeof current.evaluate === "function") {
+      found = await current.evaluate((pt) => {
+        const el = document.elementFromPoint(pt.x, pt.y);
+        if (!el) return { found: false };
+        const frameEl = el.tagName === "IFRAME" ? el : (el.closest ? el.closest("iframe") : null);
+        return {
+          found: true,
+          tag: el.tagName || "",
+          src: (frameEl && frameEl.src) || "",
+          name: el.getAttribute("aria-label") || el.getAttribute("title") || "",
+        };
+      }, { x: Number(msg.x), y: Number(msg.y) });
+    }
+    reply(id, { ok: true, ...(found || { found: false }) });
     return "";
   }
   if (op === "snapshot") {
