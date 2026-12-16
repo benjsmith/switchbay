@@ -964,6 +964,10 @@ export default function App() {
           ]);
         }
       } else if (msg.type === "RUN_FINISHED") {
+        const finished = runMetaRef.current.get(msg.runId);
+        if (!finished?.threadId || finished.threadId === focusedThreadRef.current) {
+          window.dispatchEvent(new CustomEvent("sy:permissions-changed"));
+        }
         const meta = runMetaRef.current.get(msg.runId);
         const wasForeign = foreignRunsRef.current.delete(msg.runId);
         const otherThread = meta?.threadId !== focusedThreadRef.current;
@@ -993,6 +997,10 @@ export default function App() {
           return prev;
         });
       } else if (msg.type === "RUN_ERROR") {
+        const failed = runMetaRef.current.get(msg.runId);
+        if (!failed?.threadId || failed.threadId === focusedThreadRef.current) {
+          window.dispatchEvent(new CustomEvent("sy:permissions-changed"));
+        }
         const meta = runMetaRef.current.get(msg.runId);
         const wasForeign = foreignRunsRef.current.delete(msg.runId);
         if (wasForeign || meta?.threadId !== focusedThreadRef.current) {

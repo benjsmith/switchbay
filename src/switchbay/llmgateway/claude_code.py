@@ -363,6 +363,10 @@ async def _chat_stream(
     for _k in (_tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV):
         env.pop(_k, None)
     env.update(record)
+    # The hook and any child that does not get ``record`` still need
+    # the daemon run id. It is the turn identity, not the CLI session.
+    if req.run_id:
+        env["CSWY_RUN_ID"] = req.run_id
     from .. import cebridge
     env = cebridge.inject_skill_env(env)
 

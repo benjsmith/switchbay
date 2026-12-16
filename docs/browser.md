@@ -82,9 +82,8 @@ Settings → Permissions lists approvals in three sections: **Turn**,
 **Thread**, and **Workspace**. Promote widens one step. Demote narrows
 one step. Rescind removes the approval. Approvals you remembered
 (Approve + remember) are workspace-wide. Allow all this session is
-listed under Workspace and lasts until the daemon restarts. Both new
-switches start off. You can turn on either or both. The rail header
-stays one row. Type `/permissions` in the rail to open that list.
+listed under Workspace and lasts until the daemon restarts. The rail
+header stays one row. Type `/permissions` in the rail to open that list.
 
 While a switch is on, the assistant is asked to use that mode only
 when it is the best way to meet your request. It is told to prefer an

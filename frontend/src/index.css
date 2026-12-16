@@ -5854,14 +5854,19 @@ a.sy-source-cite { color: var(--accent-text); }
 .sy-perm-menu-panel {
   position: absolute;
   top: calc(100% + 4px);
-  right: 0;
+  /* Grow to the right of the button. right:0 grew left, out of the
+     rail, and .sy-rail { overflow: hidden } cut the link off. */
+  left: 0;
+  right: auto;
   z-index: 30;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: stretch;
   gap: 8px;
   padding: 8px 10px;
-  min-width: 220px;
+  width: max-content;
+  max-width: min(240px, calc(100vw - 16px));
+  box-sizing: border-box;
   text-transform: none;
   letter-spacing: 0;
   font-weight: 400;
@@ -5878,6 +5883,8 @@ a.sy-source-cite { color: var(--accent-text); }
   cursor: pointer;
   font: inherit;
   font-size: var(--fs-xs);
+  text-align: right;
+  white-space: normal;
   text-decoration: underline;
   text-underline-offset: 2px;
 }

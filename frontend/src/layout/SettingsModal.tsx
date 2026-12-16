@@ -2172,6 +2172,34 @@ function PermissionsPanel({ open }: { open: boolean }) {
   return (
     <section className="sy-settings-packs">
       <h3 className="sy-settings-h3" id="sy-permissions">Permissions</h3>
+      <div className="sy-settings-perm-row sy-settings-perm-row--codex">
+        <span>
+          <strong>New threads:</strong>{" "}
+          Web, Browser use, and Computer use start off, or follow the
+          last thread where you set them.
+        </span>
+        <span className="sy-spacer" />
+        <span className="sy-act-policy" role="group" aria-label="New thread permissions">
+          <button
+            type="button"
+            className={"sy-settings-pill" + (startOff ? " sy-settings-pill--on" : "")}
+            aria-pressed={startOff}
+            onClick={() => void setStartOff(true)}
+            title="New threads start with Web, Browser use, and Computer use off"
+          >
+            off
+          </button>
+          <button
+            type="button"
+            className={"sy-settings-pill" + (!startOff ? " sy-settings-pill--on" : "")}
+            aria-pressed={!startOff}
+            onClick={() => void setStartOff(false)}
+            title="New threads start with the three switches from the last thread where you set them"
+          >
+            last thread
+          </button>
+        </span>
+      </div>
       <p className="sy-settings-blurb">
         Tool-call approvals, in three scopes. Promote widens one step
         (turn, then thread, then workspace). Demote narrows one step,
@@ -2240,34 +2268,6 @@ function PermissionsPanel({ open }: { open: boolean }) {
         >
           {codexFullAccess ? "elevated" : "default"}
         </button>
-      </div>
-      <div className="sy-settings-perm-row sy-settings-perm-row--codex">
-        <span>
-          <strong>New threads:</strong>{" "}
-          Web, Browser use, and Computer use start off, or follow the
-          last thread where you set them.
-        </span>
-        <span className="sy-spacer" />
-        <span className="sy-act-policy" role="group" aria-label="New thread permissions">
-          <button
-            type="button"
-            className={"sy-settings-pill" + (startOff ? " sy-settings-pill--on" : "")}
-            aria-pressed={startOff}
-            onClick={() => void setStartOff(true)}
-            title="New threads start with Web, Browser use, and Computer use off"
-          >
-            off
-          </button>
-          <button
-            type="button"
-            className={"sy-settings-pill" + (!startOff ? " sy-settings-pill--on" : "")}
-            aria-pressed={!startOff}
-            onClick={() => void setStartOff(false)}
-            title="New threads start with the three switches from the last thread where you set them"
-          >
-            last thread
-          </button>
-        </span>
       </div>
       <div className="sy-settings-perm-row sy-settings-perm-row--codex">
         <span>

@@ -396,6 +396,7 @@ req_body = json.dumps({
     "tool": tool,
     "input": tool_input,
     "run_id": session,
+    "turn_id": os.environ.get("CSWY_RUN_ID") or "",
     "cwd": str(payload.get("cwd") or payload.get("workspaceRoot") or ""),
     "origin_thread": os.environ.get("CSWY_THREAD_ID") or "",
 }).encode()
@@ -584,6 +585,11 @@ def mcp_server_spec(
     # (``tool_calls.record_env``). Set in the spec itself so the bridge
     # gets them whether or not the CLI passes its own environment on.
     env.update(record_env or {})
+    # The tool process does not inherit the CLI's CSWY_THREAD_ID.
+    # The record names the thread CSWY_RECORD_THREAD; copy it across.
+    thread = (record_env or {}).get("CSWY_RECORD_THREAD") or ""
+    if thread:
+        env["CSWY_THREAD_ID"] = thread
     return {
         "command": sys.executable,
         "args": ["-m", "switchbay.mcp_server"],

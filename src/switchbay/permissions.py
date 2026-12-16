@@ -38,7 +38,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from . import atomicio, ce_toolscope
 
 log = logging.getLogger("switchbay.permissions")
@@ -230,12 +230,14 @@ def request_protected_sync_with_reason(
 
     port = os.environ.get("CSWY_DAEMON_PORT") or "8765"
     wait = float(timeout if timeout is not None else min(REQUEST_TIMEOUT_S, 120.0))
+    from . import thread_modes
     body = json.dumps({
         "provider": "registry",
         "tool": tool,
         "input": tool_input or {},
         "cwd": str(workspace),
-        "origin_thread": os.environ.get("CSWY_THREAD_ID") or "",
+        "origin_thread": thread_modes.current() or "",
+        "turn_id": thread_modes.current_turn() or "",
     }).encode()
     try:
         req = urllib.request.Request(
@@ -427,6 +429,21 @@ def list_thread_grants(workspace: Path, thread_id: str | None) -> list[str]:
     return list(_load_thread_grants(workspace).get(thread_id, []))
 
 
+def forget_thread_grants(workspace: Path, thread_ids: list[str]) -> None:
+    """Drop thread and turn grants for threads that have been purged."""
+    if not thread_ids:
+        return
+    threads = _load_thread_grants(workspace)
+    changed = False
+    for tid in thread_ids:
+        if tid in threads:
+            threads.pop(tid, None)
+            changed = True
+        _set_turn_bucket(workspace, tid, None)
+    if changed:
+        _save_thread_grants(workspace, threads)
+
+
 def _add_thread_grant(workspace: Path, thread_id: str, pattern: str) -> None:
     threads = _load_thread_grants(workspace)
     cur = list(threads.get(thread_id, []))
@@ -461,37 +478,63 @@ def _set_turn_bucket(workspace: Path, thread_id: str, bucket: _TurnGrants | None
     by_thread[thread_id] = bucket
 
 
-def _expire_turn(workspace: Path, thread_id: str, run_id: str | None) -> _TurnGrants | None:
-    """Drop a turn grant whose run has ended. An unbound grant stays."""
-    bucket = _turn_bucket(workspace, thread_id)
-    if bucket is None:
-        return None
-    if bucket.bound and (not run_id or bucket.bound != run_id):
-        _set_turn_bucket(workspace, thread_id, None)
-        return None
-    return bucket
-
-
 def list_turn_grants(
-    workspace: Path, thread_id: str | None, run_id: str | None,
+    workspace: Path, thread_id: str | None, run_id: str | None = None,
 ) -> list[str]:
+    """Turn grants for this thread. Reading the list does not delete them."""
+    del run_id
     if not thread_id:
         return []
-    bucket = _expire_turn(workspace, thread_id, run_id)
+    bucket = _turn_bucket(workspace, thread_id)
     if bucket is None:
         return []
     return list(bucket.patterns)
 
 
+def end_turn(workspace: Path, thread_id: str | None, run_id: str | None) -> None:
+    """Drop turn grants that were bound to this daemon run.
+
+    An unbound grant is still waiting for the next turn, so it stays.
+    """
+    if not thread_id or not run_id:
+        return
+    bucket = _turn_bucket(workspace, thread_id)
+    if bucket is None or bucket.bound != run_id:
+        return
+    _set_turn_bucket(workspace, thread_id, None)
+
+
 def _add_turn_grant(
     workspace: Path, thread_id: str, pattern: str, run_id: str | None,
 ) -> None:
-    bucket = _expire_turn(workspace, thread_id, run_id) or _TurnGrants([], None)
-    if run_id and bucket.bound is None:
-        bucket.bound = run_id
-    if pattern not in bucket.patterns:
-        bucket.patterns.append(pattern)
-    _set_turn_bucket(workspace, thread_id, bucket)
+    existing = _turn_bucket(workspace, thread_id)
+    if existing is not None and existing.bound and run_id and existing.bound != run_id:
+        existing = None
+    if existing is None:
+        existing = _TurnGrants([], run_id)
+    if run_id and existing.bound is None:
+        existing.bound = run_id
+    if pattern not in existing.patterns:
+        existing.patterns.append(pattern)
+    _set_turn_bucket(workspace, thread_id, existing)
+
+
+def _match_turn(workspace: Path, thread_id: str, turn_id: str | None) -> list[str]:
+    """Patterns for this daemon run.
+
+    No turn id does not match and does not delete. A different id means
+    the previous turn ended, so that grant is dropped and does not apply.
+    """
+    bucket = _turn_bucket(workspace, thread_id)
+    if bucket is None or not turn_id:
+        return []
+    if bucket.bound is None:
+        bucket.bound = turn_id
+        return list(bucket.patterns)
+    if bucket.bound == turn_id:
+        return list(bucket.patterns)
+    _set_turn_bucket(workspace, thread_id, None)
+    return []
 
 
 def _drop_turn_grant(workspace: Path, thread_id: str, pattern: str) -> bool:
@@ -501,18 +544,6 @@ def _drop_turn_grant(workspace: Path, thread_id: str, pattern: str) -> bool:
     bucket.patterns = [p for p in bucket.patterns if p != pattern]
     _set_turn_bucket(workspace, thread_id, bucket)
     return True
-
-
-def _bind_turn(workspace: Path, thread_id: str, run_id: str | None) -> list[str]:
-    """Patterns for this turn. The first run that asks binds an unbound grant."""
-    if not thread_id:
-        return []
-    bucket = _expire_turn(workspace, thread_id, run_id)
-    if bucket is None:
-        return []
-    if run_id and bucket.bound is None:
-        bucket.bound = run_id
-    return list(bucket.patterns)
 
 
 def _require_pattern(pattern: str) -> str:
@@ -532,12 +563,89 @@ def _has_workspace_grant(workspace: Path, pattern: str, *, session: bool) -> boo
     return pattern in _load_allow(workspace)
 
 
+ScopeName = Literal["turn", "thread", "workspace"]
+ScopeAction = Literal["promote", "demote", "rescind"]
+
+
+def _need_thread(thread_id: str | None) -> str:
+    if not thread_id:
+        raise ScopeError("open a thread first")
+    return thread_id
+
+
+def _rescind(
+    workspace: Path, pattern: str, scope: ScopeName,
+    thread_id: str | None, *, session: bool,
+) -> None:
+    if scope == "turn":
+        tid = _need_thread(thread_id)
+        if not _drop_turn_grant(workspace, tid, pattern):
+            raise ScopeError("that turn grant is not listed")
+        return
+    if scope == "thread":
+        tid = _need_thread(thread_id)
+        if not _drop_thread_grant(workspace, tid, pattern):
+            raise ScopeError("that thread grant is not listed")
+        return
+    if not _has_workspace_grant(workspace, pattern, session=session):
+        raise ScopeError("that workspace grant is not listed")
+    if session:
+        revoke_session(workspace, pattern)
+    else:
+        revoke(workspace, pattern)
+
+
+def _promote(
+    workspace: Path, pattern: str, scope: ScopeName,
+    thread_id: str | None, *, session: bool,
+) -> None:
+    if scope == "workspace":
+        if not session:
+            raise ScopeError("already the widest scope")
+        if not _has_workspace_grant(workspace, pattern, session=True):
+            raise ScopeError("that session grant is not listed")
+        revoke_session(workspace, pattern)
+        add_pattern(workspace, pattern)
+        return
+    tid = _need_thread(thread_id)
+    if scope == "turn":
+        if not _drop_turn_grant(workspace, tid, pattern):
+            raise ScopeError("that turn grant is not listed")
+        _add_thread_grant(workspace, tid, pattern)
+        return
+    if pattern not in list_thread_grants(workspace, tid):
+        raise ScopeError("that thread grant is not listed")
+    _drop_thread_grant(workspace, tid, pattern)
+    add_pattern(workspace, pattern)
+
+
+def _demote(
+    workspace: Path, pattern: str, scope: ScopeName,
+    thread_id: str | None, run_id: str | None, *, session: bool,
+) -> None:
+    if scope == "turn":
+        raise ScopeError("already the narrowest scope")
+    tid = _need_thread(thread_id)
+    if scope == "thread":
+        if not _drop_thread_grant(workspace, tid, pattern):
+            raise ScopeError("that thread grant is not listed")
+        _add_turn_grant(workspace, tid, pattern, run_id)
+        return
+    if not _has_workspace_grant(workspace, pattern, session=session):
+        raise ScopeError("that workspace grant is not listed")
+    if session:
+        revoke_session(workspace, pattern)
+    else:
+        revoke(workspace, pattern)
+    _add_thread_grant(workspace, tid, pattern)
+
+
 def change_scope(
     workspace: Path,
     *,
     pattern: str,
-    scope: str,
-    action: str,
+    scope: ScopeName,
+    action: ScopeAction,
     thread_id: str | None,
     run_id: str | None = None,
     session: bool = False,
@@ -547,71 +655,21 @@ def change_scope(
     Promote widens one step: turn → thread → workspace. A session
     grant is already workspace-wide; promoting it keeps the pattern
     after the daemon restarts. Demote narrows one step onto the
-    visible thread, then onto that thread's current turn. Rescind
-    removes the grant.
+    visible thread, then onto that thread's current turn. ``run_id``
+    is the daemon run id for that turn. Rescind removes the grant.
     """
     pat = _require_pattern(pattern)
     if scope not in ("turn", "thread", "workspace"):
         raise ScopeError("scope must be turn, thread, or workspace")
     if action not in ("promote", "demote", "rescind"):
         raise ScopeError("action must be promote, demote, or rescind")
-    if scope in ("turn", "thread") and not thread_id:
-        raise ScopeError("open a thread first")
-
     if action == "rescind":
-        if scope == "turn":
-            if not _drop_turn_grant(workspace, thread_id or "", pat):
-                raise ScopeError("that turn grant is not listed")
-            return
-        if scope == "thread":
-            if not _drop_thread_grant(workspace, thread_id or "", pat):
-                raise ScopeError("that thread grant is not listed")
-            return
-        if not _has_workspace_grant(workspace, pat, session=session):
-            raise ScopeError("that workspace grant is not listed")
-        if session:
-            revoke_session(workspace, pat)
-        else:
-            revoke(workspace, pat)
+        _rescind(workspace, pat, scope, thread_id, session=session)
         return
-
     if action == "promote":
-        if scope == "workspace":
-            if not session:
-                raise ScopeError("already the widest scope")
-            if not _has_workspace_grant(workspace, pat, session=True):
-                raise ScopeError("that session grant is not listed")
-            revoke_session(workspace, pat)
-            add_pattern(workspace, pat)
-            return
-        if scope == "turn":
-            if not _drop_turn_grant(workspace, thread_id or "", pat):
-                raise ScopeError("that turn grant is not listed")
-            _add_thread_grant(workspace, thread_id or "", pat)
-            return
-        if pat not in list_thread_grants(workspace, thread_id):
-            raise ScopeError("that thread grant is not listed")
-        _drop_thread_grant(workspace, thread_id or "", pat)
-        add_pattern(workspace, pat)
+        _promote(workspace, pat, scope, thread_id, session=session)
         return
-
-    # demote
-    if scope == "turn":
-        raise ScopeError("already the narrowest scope")
-    if not thread_id:
-        raise ScopeError("open a thread first")
-    if scope == "thread":
-        if not _drop_thread_grant(workspace, thread_id, pat):
-            raise ScopeError("that thread grant is not listed")
-        _add_turn_grant(workspace, thread_id, pat, run_id)
-        return
-    if not _has_workspace_grant(workspace, pat, session=session):
-        raise ScopeError("that workspace grant is not listed")
-    if session:
-        revoke_session(workspace, pat)
-    else:
-        revoke(workspace, pat)
-    _add_thread_grant(workspace, thread_id, pat)
+    _demote(workspace, pat, scope, thread_id, run_id, session=session)
 
 
 def scope_listing(
@@ -916,7 +974,7 @@ def is_pre_approved(
     allows.extend(_SESSION_ALLOW.get(str(workspace), ()))
     if thread_id:
         allows.extend(list_thread_grants(workspace, thread_id))
-        allows.extend(_bind_turn(workspace, thread_id, run_id))
+        allows.extend(_match_turn(workspace, thread_id, run_id))
     for allow in allows:
         if is_protected_pattern(allow):
             continue

@@ -128,10 +128,12 @@ async def handle_permission_request(request: web.Request) -> web.Response:
         # Policy on: per-call card. Never short-circuit via allow-list.
     else:
         pattern = permissions.pattern_for(tool, tool_input)
+        # ``run_id`` on the hook is the CLI session. The turn is
+        # ``turn_id``, the daemon run id from CSWY_RUN_ID.
+        turn_id = str(body.get("turn_id") or "").strip() or None
         if permissions.is_pre_approved(
             workspace, pattern, tool=tool, tool_input=tool_input,
-            thread_id=thread_id,
-            run_id=str(run_id) if isinstance(run_id, str) else None,
+            thread_id=thread_id, run_id=turn_id,
         ):
             return web.json_response({"decision": "approve", "remember": True, "cached": True})
 
@@ -439,18 +441,10 @@ async def handle_web_policy_post(request: web.Request) -> web.Response:
             **view,
         }, status=403)
     if thread_id:
-        from switchbay import act_policy as act_policy_mod
         from switchbay import thread_modes
-        act = act_policy_mod.load(workspace)
-        owned = thread_modes.get(workspace, thread_id)
-        base = owned or {
-            "web": web_policy_mod.is_enabled(workspace),
-            "browser": bool(act.get("browser")),
-            "computer": bool(act.get("computer")),
-        }
-        thread_modes.put(
-            workspace, thread_id, {**base, "web": want}, update_last=True,
-        )
+        base = thread_modes.effective_triple(workspace, thread_id)
+        base["web"] = want
+        thread_modes.put(workspace, thread_id, base, update_last=True)
     else:
         web_policy_mod.save(workspace, enabled=want)
     view = web_policy_mod.public_view(workspace, thread_id=thread_id)
@@ -510,14 +504,7 @@ async def handle_act_policy_post(request: web.Request) -> web.Response:
         }, status=403)
     if thread_id:
         from switchbay import thread_modes
-        from switchbay import web_policy as web_policy_mod
-        act = act_policy_mod.load(workspace)
-        owned = thread_modes.get(workspace, thread_id)
-        base = owned or {
-            "web": web_policy_mod.is_enabled(workspace),
-            "browser": bool(act.get("browser")),
-            "computer": bool(act.get("computer")),
-        }
+        base = thread_modes.effective_triple(workspace, thread_id)
         if browser is not None:
             base["browser"] = browser
         if computer is not None:

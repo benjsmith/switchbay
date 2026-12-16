@@ -899,6 +899,10 @@ async def _chat_stream(
     for _k in (_tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV):
         env.pop(_k, None)
     env.update(_tool_calls.record_env(req.run_id, req.attempt_id, req.record_thread))
+    if req.record_thread or req.origin_thread:
+        env["CSWY_THREAD_ID"] = req.record_thread or req.origin_thread or ""
+    if req.run_id:
+        env["CSWY_RUN_ID"] = req.run_id
     if req.allowed_tools is not None:
         env["CSWY_ALLOWED_TOOLS"] = ",".join(req.allowed_tools)
     from .. import cebridge

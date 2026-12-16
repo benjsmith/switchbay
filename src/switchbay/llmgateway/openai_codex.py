@@ -337,6 +337,11 @@ async def _stream_codex(
         for _k in (_tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV):
             env.pop(_k, None)
         env.update(record)
+        thread = req.origin_thread or req.record_thread
+        if thread:
+            env["CSWY_THREAD_ID"] = thread
+        if req.run_id:
+            env["CSWY_RUN_ID"] = req.run_id
         from .. import cebridge
         env = cebridge.inject_skill_env(env)
 

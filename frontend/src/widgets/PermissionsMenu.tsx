@@ -54,7 +54,7 @@ export default function PermissionsMenu() {
           <WebPolicyToggle />
           <ActModeToggles />
           <button type="button" className="sy-perm-menu-link" onClick={openList}>
-            Permissions in this workspace
+            All permissions
           </button>
         </div>
       )}
