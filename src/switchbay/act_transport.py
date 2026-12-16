@@ -173,25 +173,39 @@ def _rows_ps() -> list[tuple[int, int, str]]:
     return rows
 
 
+def _windows_text(raw: bytes) -> str:
+    """PowerShell 5 writes UTF-16 when its stdout is a pipe."""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", "replace")
+    if b"\x00" in raw[:80]:
+        return raw.decode("utf-16-le", "replace")
+    return raw.decode("utf-8", "replace")
+
+
 def _rows_windows() -> list[tuple[int, int, str]]:
+    # A single-quoted PowerShell string does not turn `t into a tab,
+    # so the fields are separated by a character the command line will
+    # not contain.
     script = (
         "Get-CimInstance Win32_Process | ForEach-Object { "
-        "Write-Output ('{0}`t{1}`t{2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine) }"
+        "$s = [char]31; "
+        "Write-Output ($_.ProcessId.ToString() + $s + "
+        "$_.ParentProcessId.ToString() + $s + [string]$_.CommandLine) }"
     )
     try:
         out = subprocess.run(
             ["powershell", "-NoProfile", "-Command", script],
-            capture_output=True, text=True, timeout=20, check=False,
+            capture_output=True, timeout=20, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return []
     rows: list[tuple[int, int, str]] = []
-    for line in out.stdout.splitlines():
-        parts = line.split("\t", 2)
+    for line in _windows_text(out.stdout).splitlines():
+        parts = line.split("\x1f", 2)
         if len(parts) < 2:
             continue
         try:
-            pid, ppid = int(parts[0]), int(parts[1])
+            pid, ppid = int(parts[0].strip()), int(parts[1].strip())
         except ValueError:
             continue
         rows.append((pid, ppid, parts[2] if len(parts) > 2 else ""))
