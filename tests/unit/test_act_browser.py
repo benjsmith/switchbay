@@ -35,6 +35,7 @@ TREE = [
 class Fake:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict]] = []
+        self.closed_tabs: list = []
         self.url = "https://shop.example/cart"
         self.tree = [dict(node) for node in TREE]
         self.closed = False
@@ -63,7 +64,13 @@ class Fake:
         if op == "hit":
             return dict(getattr(self, "hit", {"ok": True, "found": False}))
         if op == "tabs":
-            return {"ok": True, "tabs": [{"index": 0, "url": self.url, "active": True}]}
+            if payload.get("action") == "close":
+                self.closed_tabs.append(payload.get("index"))
+                return {"ok": True}
+            listed = getattr(self, "tab_list", None)
+            if listed is None:
+                listed = [{"index": 0, "url": self.url, "active": True}]
+            return {"ok": True, "tabs": listed}
         if op == "stop":
             self.closed = True
             return {"ok": True}
@@ -678,16 +685,68 @@ def test_an_approved_card_does_not_run_after_the_seat_is_gone(tmp_path: Path, br
     assert browser["fake"].acts() == []
 
 
-def test_a_disconnect_withdraws_the_pending_card(tmp_path: Path):
+def test_a_disconnect_withdraws_only_the_waiting_act_card(tmp_path: Path):
     from switchbay import permissions
-    rec = permissions.register(
+    flag = __import__("threading").Event()
+    act_browser.arm_cancel(flag)
+    act_browser.note_waiting("wait-1")
+    act = permissions.register(
         workspace=tmp_path, provider="act", tool="act_commit",
-        tool_input={"verb": "click"}, run_id="run-gone", thread_id="th-gone",
+        tool_input={"verb": "click"}, run_id=None, thread_id="th-gone",
+        wait_id="wait-1",
     )
-    ids = permissions.deny_pending_for("th-gone", "run-gone")
-    assert ids == [rec.req_id]
-    assert rec.decision == "deny"
-    assert permissions.get_pending(rec.req_id) is None
+    other = permissions.register(
+        workspace=tmp_path, provider="claude-code", tool="Bash",
+        tool_input={"command": "ls"}, run_id="run-bash", thread_id="th-gone",
+    )
+    ids = permissions.deny_waiting(act_browser.waiting_id(flag))
+    assert ids == [act.req_id]
+    assert act.decision == "deny"
+    assert act.reason == "the seat disconnected"
+    assert permissions.deny_reason_for_agent(act, "deny") == "the seat disconnected"
+    assert permissions.get_pending(act.req_id) is None
+    assert other.decision is None
+    assert permissions.get_pending(other.req_id) is other
+
+
+def test_a_bad_port_is_refused_without_raising(tmp_path: Path, browser):
+    _on(tmp_path)
+    for url in ("http://example.com:99999/", "http://example.com:80:1/"):
+        browser["cards"].clear()
+        out = _run(tmp_path, [{"verb": "navigate", "intent": "open", "url": url}])
+        assert out["steps"][0]["ok"] is False
+        assert browser["cards"] == []
+        assert browser["fake"].acts() == []
+        act_tiers.classify({"verb": "click", "intent": "open", "url": url})
+
+
+def test_observe_leaves_the_daemons_own_page(tmp_path: Path, browser, monkeypatch):
+    _on(tmp_path)
+    monkeypatch.setenv("CSWY_DAEMON_PORT", "8765")
+    act_browser._host(tmp_path)
+    browser["fake"].url = "http://127.0.0.1:8765/"
+    out = act_browser._observe(tmp_path, {})
+    assert out["ok"] is False
+    assert out["tier"] == act_tiers.TIER_NEVER
+    assert browser["fake"].url == "about:blank"
+    assert not any(op == "snapshot" for op, _payload in browser["fake"].calls)
+    browser["fake"].url = "http://127.0.0.1:8765/"
+    found = act_browser._find(tmp_path, {"text": "Approve"})
+    assert found["ok"] is False
+    assert found["tier"] == act_tiers.TIER_NEVER
+
+
+def test_a_background_daemon_tab_is_closed(tmp_path: Path, browser, monkeypatch):
+    _on(tmp_path)
+    monkeypatch.setenv("CSWY_DAEMON_PORT", "8765")
+    act_browser._host(tmp_path)
+    browser["fake"].tab_list = [
+        {"index": 0, "url": "https://shop.example/cart", "active": True},
+        {"index": 1, "url": "http://127.0.0.1:8765/wiki", "active": False},
+    ]
+    out = act_browser._observe(tmp_path, {})
+    assert out["ok"] is True
+    assert browser["fake"].closed_tabs == [1]
 
 
 def test_the_daemons_own_origin_is_never(tmp_path: Path, browser, monkeypatch):

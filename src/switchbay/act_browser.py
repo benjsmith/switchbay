@@ -19,13 +19,14 @@ import json
 import os
 import re
 import threading
+import uuid
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from . import act_tiers
-from .act_transport import _host, stop_all, stop_workspace
+from .act_transport import _host, clear_daemon_tabs, stop_all, stop_workspace
 from .act_record import (  # re-exported for callers and tests
     COMMIT_CARDS_PER_HOUR,
     COMMITS_PER_SITE_PER_DAY,
@@ -129,6 +130,34 @@ def client_gone() -> bool:
     return bool(flag is not None and flag.is_set())
 
 
+_waiting: dict[int, str] = {}
+_waiting_lock = threading.Lock()
+
+
+def note_waiting(wait_id: str) -> None:
+    """Remember the card id this call is blocked on."""
+    flag = _cancel.get()
+    if flag is None or not wait_id:
+        return
+    with _waiting_lock:
+        _waiting[id(flag)] = wait_id
+
+
+def clear_waiting() -> None:
+    flag = _cancel.get()
+    if flag is None:
+        return
+    with _waiting_lock:
+        _waiting.pop(id(flag), None)
+
+
+def waiting_id(flag: threading.Event | None) -> str:
+    if flag is None:
+        return ""
+    with _waiting_lock:
+        return _waiting.get(id(flag), "")
+
+
 def turn_fields() -> dict[str, str]:
     turn = current_turn()
     return {
@@ -199,12 +228,15 @@ def request_card(workspace: Path, tool: str, payload: dict[str, Any]) -> tuple[s
     from . import permissions
 
     port = os.environ.get("CSWY_DAEMON_PORT") or "8765"
+    wait_id = uuid.uuid4().hex
+    note_waiting(wait_id)
     body = json.dumps({
         "provider": "act",
         "tool": tool,
         "input": payload,
         "cwd": str(workspace),
         "origin_thread": current_turn().thread_id,
+        "wait_id": wait_id,
     }).encode()
     try:
         req = urllib.request.Request(
@@ -217,6 +249,8 @@ def request_card(workspace: Path, tool: str, payload: dict[str, Any]) -> tuple[s
             data = json.loads(resp.read().decode("utf-8") or "{}")
     except (urllib.error.URLError, OSError, json.JSONDecodeError, TimeoutError, ValueError):
         return "deny", "approval unavailable (Switch Bay daemon unreachable)", ""
+    finally:
+        clear_waiting()
     if not isinstance(data, dict):
         return "deny", "approval unavailable (unreadable reply)", ""
     decision = str(data.get("decision") or "deny")
@@ -239,6 +273,13 @@ from .act_steps import (  # noqa: E402  — after request_card, which act_steps 
 # ── Tools ───────────────────────────────────────────────────────────
 
 
+def _own_ui_stop(message: str) -> dict[str, Any]:
+    return {
+        "ok": False, "tier": act_tiers.TIER_NEVER, "decision": "deny",
+        "error": message,
+    }
+
+
 def _observe(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     if not browser_enabled(workspace):
         return _off()
@@ -246,6 +287,9 @@ def _observe(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     if paused is not None:
         return paused
     host = _host(workspace)
+    blocked = clear_daemon_tabs(host)
+    if blocked:
+        return _own_ui_stop(blocked)
     scope = str(payload.get("scope") or "whole")
     depth = int(payload.get("depth") or 0)
     shot = ""
@@ -304,6 +348,9 @@ def _find(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     if paused is not None:
         return paused
     host = _host(workspace)
+    blocked = clear_daemon_tabs(host)
+    if blocked:
+        return _own_ui_stop(blocked)
     data = _snapshot(host)
     host.remember(list(data.get("tree") or []), current_turn().seat or "rail")
     text = str(payload.get("text") or "").lower()

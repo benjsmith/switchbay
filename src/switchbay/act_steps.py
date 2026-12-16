@@ -29,7 +29,7 @@ from .act_record import (
     tree_diff,
     write_recording,
 )
-from .act_transport import Host, _host, _resolve_ref
+from .act_transport import Host, _host, _resolve_ref, clear_daemon_tabs
 from .act_gate import _gate_step
 
 MAX_STEPS = 8
@@ -357,9 +357,7 @@ def _one_step(workspace: Path, host: Host, turn: Any, ledger: Any, index: int, s
 def _resolve_step(
     workspace: Path, host: Host, turn: Any, index: int, verb: str, step: dict[str, Any],
 ) -> StepOutcome | tuple[Any, ...]:
-    landed = _page_url(host)
-    if act_tiers._own_daemon(landed):
-        _leave_own_ui(host)
+    if clear_daemon_tabs(host):
         blocked = act_tiers.Tier(act_tiers.TIER_NEVER, False, "", False, ("rule:own-ui",))
         _log_step(workspace, turn, blocked, "browser", "deny", {}, time.monotonic(), "")
         return _halt("deny", {

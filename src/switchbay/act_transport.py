@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import act_tiers
 from .act_record import _user_hosts
 
 OP_TIMEOUT_S = 25
@@ -335,6 +336,43 @@ def _signal_group(proc: subprocess.Popen[str], sig: int) -> None:
         proc.send_signal(sig)
     except OSError:
         pass
+
+
+def clear_daemon_tabs(host: Any) -> str | None:
+    """Close background tabs on this daemon. Leave if the active tab is there."""
+    try:
+        data = host.call("tabs", {"action": "list"})
+    except RuntimeError:
+        data = {}
+    tabs = data.get("tabs") if isinstance(data, dict) else None
+    if not isinstance(tabs, list):
+        tabs = []
+    active = False
+    for index in range(len(tabs) - 1, -1, -1):
+        tab = tabs[index] if isinstance(tabs[index], dict) else {}
+        if not act_tiers._own_daemon(str(tab.get("url") or "")):
+            continue
+        if tab.get("active"):
+            active = True
+            continue
+        try:
+            host.call("tabs", {"action": "close", "index": index})
+        except RuntimeError:
+            break
+    if not active:
+        try:
+            shown = host.call("url", {})
+        except RuntimeError:
+            shown = {}
+        url = str(shown.get("url") or "") if isinstance(shown, dict) else ""
+        active = act_tiers._own_daemon(url)
+    if not active:
+        return None
+    try:
+        host.call("leave", {})
+    except RuntimeError:
+        pass
+    return act_tiers.OWN_UI
 
 
 def open_transport(workspace: Path) -> ScriptTransport:

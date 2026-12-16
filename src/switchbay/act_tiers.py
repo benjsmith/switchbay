@@ -186,11 +186,24 @@ def _own_daemon(url: str) -> bool:
         return False
     try:
         parsed = urlparse(url.strip())
+        shown = str(parsed.port or "")
     except ValueError:
         return False
-    if str(parsed.port or "") != port:
+    if shown != port:
         return False
     return _loopback_host(parsed.hostname or "")
+
+
+def bad_port(url: str) -> bool:
+    """True when the URL's port is one Python, and the browser, reject."""
+    raw = (url or "").strip()
+    if "://" not in raw:
+        return False
+    try:
+        urlparse(raw).port
+    except ValueError:
+        return True
+    return False
 
 
 def bad_navigation(url: str) -> str | None:
@@ -200,6 +213,8 @@ def bad_navigation(url: str) -> str | None:
     not rejected here. ``javascript:`` and ``file:`` are.
     """
     raw = (url or "").strip()
+    if bad_port(raw):
+        return "navigation must be an http or https URL"
     if _secret_url(raw) or _own_daemon(raw):
         return None
     if re.match(r"https?://", raw, re.IGNORECASE):
@@ -218,6 +233,8 @@ def step_never_reason(step: dict[str, Any] | None) -> str | None:
     verb = str(data.get("verb") or "").strip().lower()
     for raw in (data.get("url"), target.get("href"), target.get("frame")):
         text = str(raw or "")
+        if bad_port(text):
+            return "navigation must be an http or https URL"
         if _own_daemon(text):
             return OWN_UI
         if _secret_url(text):

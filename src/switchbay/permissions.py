@@ -294,6 +294,9 @@ class PendingRequest:
     """Absolute cwd of an external session, when known — lets the UI
     open a shell there to watch it. None for thread-owned requests or
     old hooks that don't forward cwd."""
+    wait_id: str = ""
+    """Set by the Act call that is blocked on this card. A disconnect
+    withdraws that card and no other."""
     event: asyncio.Event = field(default_factory=asyncio.Event)
     decision: str | None = None
     remember: bool = False
@@ -819,7 +822,7 @@ def register(
     *, workspace: Path, provider: str, tool: str,
     tool_input: dict[str, Any], run_id: str | None,
     thread_id: str | None = None, origin: str | None = None,
-    origin_path: str | None = None,
+    origin_path: str | None = None, wait_id: str = "",
 ) -> PendingRequest:
     """Create a new pending request. Caller is responsible for awaiting
     the returned `req.event` and reading `req.decision`."""
@@ -837,6 +840,7 @@ def register(
         thread_id=thread_id,
         origin=origin,
         origin_path=origin_path,
+        wait_id=wait_id,
     )
     _PENDING[req_id] = rec
     return rec
@@ -854,20 +858,18 @@ def list_pending() -> list[PendingRequest]:
     return list(_PENDING.values())
 
 
-def deny_pending_for(thread_id: str = "", run_id: str = "", reason: str = "") -> list[str]:
-    """Deny this turn's unanswered cards. Returns the ids the rail should clear.
+def deny_waiting(wait_id: str, reason: str = "") -> list[str]:
+    """Deny the one Act card this call is waiting on.
 
-    A seat that disconnects while a card is waiting must not leave that
-    card able to approve the action afterwards.
+    Other cards on the same thread, including another provider's, stay
+    pending. The reason is not a decision the user made.
     """
+    if not wait_id:
+        return []
     why = reason or "the seat disconnected"
     ids: list[str] = []
     for rec in list_pending():
-        if rec.decision is not None:
-            continue
-        same_thread = bool(thread_id) and rec.thread_id == thread_id
-        same_run = bool(run_id) and rec.run_id == run_id
-        if not (same_thread or same_run):
+        if rec.decision is not None or rec.wait_id != wait_id or rec.provider != "act":
             continue
         if resolve(rec.req_id, decision="deny", remember=False, reason=why) is not None:
             ids.append(rec.req_id)
@@ -1009,5 +1011,7 @@ def deny_reason_for_agent(rec: PendingRequest, decision: str) -> str:
     if decision == "approve":
         return ""
     if rec.reason:
-        return rec.reason if rec.reason.startswith("no answer") else f"denied by the user: {rec.reason}"
+        if rec.reason.startswith("no answer") or rec.reason == "the seat disconnected":
+            return rec.reason
+        return f"denied by the user: {rec.reason}"
     return "denied by the user in the Switch Bay rail"
