@@ -73,8 +73,9 @@ newer Playwright or `@playwright/cli`.
 These switches are separate from Local browser above. Each workspace
 has **Browser use** and **Computer use**. In the rail header and in
 Zen chat, **Permissions** opens Web, Browser use, and Computer use.
-Settings shows the same switches, and lists the approvals you have
-remembered for the workspace (Approve + remember). Both new switches
+Settings shows the same switches, and lists the approvals in force
+for the workspace: those you remembered (Approve + remember) and those
+that last for this session. Both new switches
 start off. You can turn on either or both. The rail header stays one
 row. Type `/permissions` in the rail to open that list.
 

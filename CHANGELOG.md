@@ -32,6 +32,9 @@ Works with curiosity-engine v1.11.1
   with the mode on. grok-4.7 does not warn, and neither does Claude's
   API, which does receive tools. A local model does. So does Gemini,
   which is not given tools.
+- **Session approvals are listed.** Settings → Permissions shows
+  grants that last for this session, such as Allow all this session,
+  and can revoke them. Remembered approvals are unchanged.
 - **Admin `features.computer_use`.** Allowed in the open profile,
   off in enterprise. When it is off, both workspace switches stay
   off. This is separate from `features.browser_use` (the local

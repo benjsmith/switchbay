@@ -1943,16 +1943,19 @@ function OkstratrHarnessPanel({ open }: { open: boolean }) {
 
 function PermissionsPanel({ open }: { open: boolean }) {
   const [patterns, setPatterns] = useState<string[] | null>(null);
+  const [session, setSession] = useState<string[]>([]);
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const reload = async () => {
     try {
       const r = await fetch("/api/permission/allow");
       if (!r.ok) return;
-      const body = (await r.json()) as { patterns?: string[] };
+      const body = (await r.json()) as { patterns?: string[]; session?: string[] };
       setPatterns(Array.isArray(body.patterns) ? body.patterns : []);
+      setSession(Array.isArray(body.session) ? body.session : []);
     } catch {
       setPatterns([]);
+      setSession([]);
     }
   };
 
@@ -1961,11 +1964,13 @@ function PermissionsPanel({ open }: { open: boolean }) {
     void reload();
   }, [open]);
 
-  const revoke = async (pat: string) => {
-    if (!window.confirm(`Revoke approval for "${pat}"?`)) return;
+  const revoke = async (pat: string, scope?: "session") => {
+    const which = scope === "session" ? "this session's approval" : "this remembered approval";
+    if (!window.confirm(`Revoke ${which} for "${pat}"?`)) return;
+    const q = `pattern=${encodeURIComponent(pat)}` + (scope === "session" ? "&scope=session" : "");
     try {
       const r = await fetch(
-        `/api/permission/allow?pattern=${encodeURIComponent(pat)}`,
+        `/api/permission/allow?${q}`,
         { method: "DELETE" },
       );
       if (!r.ok) {
@@ -2019,9 +2024,11 @@ function PermissionsPanel({ open }: { open: boolean }) {
         When the rail's permission dialog asks you to allow a command
         (e.g. <code>Bash(npm test*)</code>) and you click
         <code> Approve + remember</code>, the pattern lands here.
-        Pattern shape mirrors claude-code's allowlist syntax — wildcards
-        cover the trailing arguments. Revoking drops the approval; the
-        next matching tool call will prompt again.
+        <code> Allow all this session</code> lasts until Switch Bay
+        restarts and is listed separately. Pattern shape mirrors
+        claude-code's allowlist syntax — wildcards cover the trailing
+        arguments. Revoking drops the approval; the next matching tool
+        call will prompt again.
       </p>
       {status && (
         <p className={"sy-settings-status" + (status.ok ? "" : " sy-settings-status--err")}>
@@ -2030,28 +2037,51 @@ function PermissionsPanel({ open }: { open: boolean }) {
       )}
       {patterns === null ? (
         <p className="sy-settings-blurb">Loading…</p>
-      ) : patterns.length === 0 ? (
+      ) : patterns.length === 0 && session.length === 0 ? (
         <p className="sy-settings-blurb">
           <em>No remembered approvals yet.</em> Approvals accumulate as
           you grant agent tool calls in the rail.
         </p>
       ) : (
-        <ul className="sy-settings-perm-list">
-          {patterns.map((pat) => (
-            <li key={pat} className="sy-settings-perm-row">
-              <code className="sy-settings-perm-pat">{pat}</code>
-              <span className="sy-spacer" />
-              <button
-                type="button"
-                className="sy-confirm-btn"
-                onClick={() => void revoke(pat)}
-                title="Drop this approval — the next matching tool call will prompt again"
-              >
-                Revoke
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          {patterns.length > 0 && (
+            <ul className="sy-settings-perm-list">
+              {patterns.map((pat) => (
+                <li key={pat} className="sy-settings-perm-row">
+                  <code className="sy-settings-perm-pat">{pat}</code>
+                  <span className="sy-spacer" />
+                  <button
+                    type="button"
+                    className="sy-confirm-btn"
+                    onClick={() => void revoke(pat)}
+                    title="Drop this approval — the next matching tool call will prompt again"
+                  >
+                    Revoke
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {session.length > 0 && (
+            <ul className="sy-settings-perm-list">
+              {session.map((pat) => (
+                <li key={`session:${pat}`} className="sy-settings-perm-row">
+                  <code className="sy-settings-perm-pat">{pat}</code>
+                  <span className="sy-settings-blurb">this session</span>
+                  <span className="sy-spacer" />
+                  <button
+                    type="button"
+                    className="sy-confirm-btn"
+                    onClick={() => void revoke(pat, "session")}
+                    title="Drop this session approval — it lasts until Switch Bay restarts"
+                  >
+                    Revoke
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
       <div className="sy-settings-perm-row sy-settings-perm-row--codex">
         <span>
