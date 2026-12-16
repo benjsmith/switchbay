@@ -117,6 +117,20 @@ def test_idle_grant_binds_when_the_next_run_starts(tmp_path: Path):
     ) is False
 
 
+def test_pi_spawn_drops_an_inherited_turn_id(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("CSWY_TURN_ID", "from-outside")
+    env = spawn_env(NodeRequest(
+        package_id="curator",
+        system="",
+        user="",
+        tools=[],
+        provider_id="anthropic",
+        model="claude",
+        workspace=tmp_path,
+    ))
+    assert "CSWY_TURN_ID" not in env
+
+
 def test_pi_env_exports_the_parent_turn(tmp_path: Path):
     env = spawn_env(NodeRequest(
         package_id="curator",
@@ -185,15 +199,16 @@ def test_registry_and_mcp_post_the_daemon_run_id(tmp_path: Path, monkeypatch):
         return Resp()
 
     monkeypatch.setattr("urllib.request.urlopen", urlopen)
-    monkeypatch.setenv("CSWY_RUN_ID", "run-9")
+    monkeypatch.setenv("CSWY_RUN_ID", "run-abc12345-n1")
+    monkeypatch.setenv("CSWY_TURN_ID", "run-abc12345")
     monkeypatch.setenv("CSWY_THREAD_ID", "thread-a")
     permissions.request_protected_sync(tmp_path, "Bash", {"command": "ls"})
-    assert captured["body"]["turn_id"] == "run-9"
+    assert captured["body"]["turn_id"] == "run-abc12345"
     assert captured["body"]["origin_thread"] == "thread-a"
 
     from switchbay import mcp_server
     mcp_server._request_web_approval(tmp_path, "research_search", {"query": "x"})
-    assert captured["body"]["turn_id"] == "run-9"
+    assert captured["body"]["turn_id"] == "run-abc12345"
     assert captured["body"]["origin_thread"] == "thread-a"
 
 

@@ -118,6 +118,7 @@ def skipped_content(name: str, taken: dict[str, Any]) -> str:
 RUN_ENV = "CSWY_RUN_ID"
 ATTEMPT_ENV = "CSWY_ATTEMPT_ID"
 THREAD_ENV = "CSWY_RECORD_THREAD"
+TURN_ENV = "CSWY_TURN_ID"
 
 
 def record_env(run_id: str | None, attempt: str | None, thread_id: str | None) -> dict[str, str]:

@@ -337,7 +337,10 @@ async def _stream_codex(
         # user made with `codex login`. Mirrors claude_code.py.
         env = _spawn_env()
         from .. import tool_calls as _tool_calls
-        for _k in (_tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV):
+        for _k in (
+            _tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV,
+            _tool_calls.TURN_ENV,
+        ):
             env.pop(_k, None)
         env.update(record)
         thread = req.origin_thread or req.record_thread

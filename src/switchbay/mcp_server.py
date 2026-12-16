@@ -194,7 +194,9 @@ def _request_web_approval(
         "input": args,
         "cwd": str(workspace),
         "origin_thread": os.environ.get("CSWY_THREAD_ID") or "",
-        "turn_id": os.environ.get("CSWY_RUN_ID") or "",
+        "turn_id": (
+            os.environ.get("CSWY_TURN_ID") or os.environ.get("CSWY_RUN_ID") or ""
+        ),
     }).encode()
     try:
         req = urllib.request.Request(

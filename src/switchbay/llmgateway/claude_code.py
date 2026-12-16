@@ -363,7 +363,10 @@ async def _chat_stream(
     # it unset and their cards render in the "other approvals" strip.
     if req.origin_thread:
         env["CSWY_THREAD_ID"] = req.origin_thread
-    for _k in (_tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV):
+    for _k in (
+        _tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV,
+        _tool_calls.TURN_ENV,
+    ):
         env.pop(_k, None)
     env.update(record)
     # The hook and any child that does not get ``record`` still need

@@ -151,7 +151,10 @@ def spawn_env(req: NodeRequest) -> dict[str, str]:
     env["SWITCHBAY_PACKAGE_TOOLS"] = ",".join(tools)
     # Tool-call record for pi_tool_server (inherits this environment).
     from .. import tool_calls
-    for key in (tool_calls.RUN_ENV, tool_calls.ATTEMPT_ENV, tool_calls.THREAD_ENV):
+    for key in (
+        tool_calls.RUN_ENV, tool_calls.ATTEMPT_ENV, tool_calls.THREAD_ENV,
+        tool_calls.TURN_ENV,
+    ):
         env.pop(key, None)
     env.update(tool_calls.record_env(req.run_id, req.attempt_id, req.thread_id))
     if req.thread_id:
