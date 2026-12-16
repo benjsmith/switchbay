@@ -175,6 +175,8 @@ def _rows_ps() -> list[tuple[int, int, str]]:
 
 def _windows_text(raw: bytes) -> str:
     """PowerShell 5 writes UTF-16 when its stdout is a pipe."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         return raw.decode("utf-16", "replace")
     if b"\x00" in raw[:80]:
@@ -205,7 +207,8 @@ def _rows_windows() -> list[tuple[int, int, str]]:
         if len(parts) < 2:
             continue
         try:
-            pid, ppid = int(parts[0].strip()), int(parts[1].strip())
+            pid = int(parts[0].lstrip("\ufeff").strip())
+            ppid = int(parts[1].strip())
         except ValueError:
             continue
         rows.append((pid, ppid, parts[2] if len(parts) > 2 else ""))
@@ -249,15 +252,22 @@ def _profile_pids(workspace: Path) -> list[int]:
     Playwright does not put them in Node's process group, and
     ``browser.process()`` is not available on a persistent context in
     Playwright 1.65.1. The profile path is on Chromium's command line.
-    A pid the driver recorded is included even when the command line
-    cannot be read.
+    A recorded pid is signalled only when that process still looks
+    like a browser, so a stale file cannot kill an unrelated pid.
     """
     profile = str(workspace / ".workbench" / "act" / "profile")
-    found = [pid for pid, _parent, cmd in _process_rows() if profile in cmd]
+    rows = _process_rows()
+    found = [pid for pid, _parent, cmd in rows if profile in cmd]
     recorded = _browser_pid(workspace)
-    if recorded and recorded not in found:
+    command = next((cmd for pid, _parent, cmd in rows if pid == recorded), "")
+    if recorded and recorded not in found and _browser_command(command):
         found.append(recorded)
     return found
+
+
+def _browser_command(command: str) -> bool:
+    text = command.lower()
+    return any(mark in text for mark in ("chrom", "msedge", "playwright"))
 
 
 def _browser_pid(workspace: Path) -> int:

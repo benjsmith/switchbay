@@ -73,6 +73,30 @@ async function ensureContext() {
   return context;
 }
 
+function pageUrl(current) {
+  try { return current && typeof current.url === "function" ? current.url() : ""; }
+  catch (_err) { return ""; }
+}
+
+async function settledUrl(current) {
+  // A javascript: link changes the page after click() returns.
+  const before = pageUrl(current);
+  try {
+    if (current && typeof current.waitForURL === "function" && before) {
+      await current.waitForURL((url) => String(url) !== before, { timeout: 800 });
+    }
+  } catch (_err) { /* the page stayed */ }
+  return pageUrl(current);
+}
+
+async function leavePage(current) {
+  // The tab is on Switch Bay itself. A blank page cannot click Approve.
+  if (current && typeof current.goto === "function") {
+    try { await current.goto("about:blank"); } catch (_err) { /* already closing */ }
+  }
+  return { ok: true, url: "about:blank" };
+}
+
 function page() {
   if (active && !active.isClosed()) return active;
   const pages = context.pages().filter((p) => !p.isClosed());
@@ -296,7 +320,7 @@ async function act(current, payload) {
       return { ok: false, error: "navigation must be an http or https URL" };
     }
     await current.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 });
-    return { ok: true };
+    return { ok: true, url: pageUrl(current) };
   }
   if (verb === "scroll") {
     const dy = Number(payload.dy) || 400;
@@ -381,8 +405,9 @@ async function tabs(payload) {
     if (payload.url) {
       const opened = await act(created, { verb: "navigate", url: payload.url });
       if (!opened.ok) return opened;
+      return { ok: true, url: pageUrl(created) };
     }
-    return { ok: true };
+    return { ok: true, url: pageUrl(created) };
   }
   if (action === "switch") {
     const pages = context.pages().filter((p) => !p.isClosed());
@@ -431,6 +456,14 @@ async function handle(msg) {
     fail(id, "no browser tab");
     return "";
   }
+  if (op === "url") {
+    reply(id, { ok: true, url: pageUrl(current) });
+    return "";
+  }
+  if (op === "leave") {
+    reply(id, await leavePage(current));
+    return "";
+  }
   if (op === "hit") {
     let found = { found: false };
     if (typeof current.evaluate === "function") {
@@ -461,6 +494,12 @@ async function handle(msg) {
   }
   if (op === "act") {
     const result = await act(current, msg);
+    if (result && typeof result === "object" && result.ok !== false) {
+      const verb = String(msg.verb || "");
+      const currentPage = page() || current;
+      // goto already waited for a redirect. A click can navigate afterwards.
+      result.url = verb === "click" ? await settledUrl(currentPage) : (result.url || pageUrl(currentPage));
+    }
     if (result.ok && msg.screenshot_path) {
       result.screenshot_path = await screenshot(current, msg.screenshot_path);
     }

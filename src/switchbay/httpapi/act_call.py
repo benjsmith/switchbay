@@ -71,6 +71,13 @@ async def handle_act_call(request: web.Request) -> web.Response:
             transport = request.transport
             if transport is None or transport.is_closing():
                 gone.set()
+                from switchbay import permissions, protocol
+                from switchbay.httpapi._ns import _daemon_ns
+                run_id = str(turn.get("run_id") or "")
+                for req_id in permissions.deny_pending_for(thread_id, run_id):
+                    await _daemon_ns._broadcast(
+                        request.app, protocol.permission_resolved(req_id, "deny"),
+                    )
                 return
             await asyncio.sleep(0.2)
 

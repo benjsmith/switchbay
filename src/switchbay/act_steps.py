@@ -11,7 +11,9 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+OutcomeKind = Literal["ran", "expect", "error", "deny", "limit", "recorded"]
 
 from . import act_tiers
 from .act_record import (
@@ -266,14 +268,14 @@ def _parse_steps(payload: dict[str, Any]) -> list[dict[str, Any]] | str:
 class StepOutcome:
     """How one step ended: ran, expect, error, deny, limit, or recorded."""
 
-    kind: str
+    kind: OutcomeKind
     row: dict[str, Any]
     stop: bool
     page_url: str = ""
     diff: list[dict[str, Any]] | None = None
 
 
-def _halt(kind: str, row: dict[str, Any], page_url: str = "") -> StepOutcome:
+def _halt(kind: OutcomeKind, row: dict[str, Any], page_url: str = "") -> StepOutcome:
     return StepOutcome(kind, row, True, page_url)
 
 
@@ -338,6 +340,14 @@ def _one_step(workspace: Path, host: Host, turn: Any, ledger: Any, index: int, s
         kind = str(stop.get("decision") or "deny")
         _log_step(workspace, turn, tier, "browser", kind, key, started, approval)
         return _halt(kind, {"index": index, "verb": verb, **stop}, page_url)
+    if _gone():
+        # The card may have been approved after the seat dropped.
+        # The action has not run, so a retry may ask again.
+        _log_step(workspace, turn, tier, "browser", "error", key, started, approval)
+        return _halt("error", {
+            "index": index, "verb": verb, "ok": False, "tier": tier.level,
+            "error": "the seat disconnected",
+        }, page_url)
     return _act_step(
         workspace, host, turn, ledger, index, verb, step, target, tier, key,
         tree, page_url, started, approval,
@@ -347,6 +357,16 @@ def _one_step(workspace: Path, host: Host, turn: Any, ledger: Any, index: int, s
 def _resolve_step(
     workspace: Path, host: Host, turn: Any, index: int, verb: str, step: dict[str, Any],
 ) -> StepOutcome | tuple[Any, ...]:
+    landed = _page_url(host)
+    if act_tiers._own_daemon(landed):
+        _leave_own_ui(host)
+        blocked = act_tiers.Tier(act_tiers.TIER_NEVER, False, "", False, ("rule:own-ui",))
+        _log_step(workspace, turn, blocked, "browser", "deny", {}, time.monotonic(), "")
+        return _halt("deny", {
+            "index": index, "verb": verb, "ok": False,
+            "tier": act_tiers.TIER_NEVER, "decision": "deny",
+            "error": act_tiers.OWN_UI,
+        })
     before = _snapshot(host)
     if before.get("ok") is False and before.get("error"):
         return _halt("error", {"index": index, "ok": False, "error": before.get("error")})
@@ -438,6 +458,11 @@ def _act_step(
     files = step.get("files") if isinstance(step.get("files"), list) else []
     ref = _record_step(ledger, key) if tier.level >= act_tiers.TIER_MOVE else ""
     acted, rung, shot, n = _send_act(host, workspace, turn, verb, step, target, tier, files)
+    landed = str(acted.get("url") or "") or _page_url(host)
+    if act_tiers._own_daemon(landed):
+        return _left_own_ui(
+            workspace, turn, tier, key, index, verb, ref, rung, started, approval, landed,
+        )
     after = _snapshot(host)
     after_tree = after.get("tree") or []
     page_url = str(after.get("url") or page_url)
@@ -465,6 +490,47 @@ def _act_step(
         "index": index, "verb": verb, "ok": ok, "tier": tier.level, "rung": used,
         "error": acted.get("error") or ("expectation failed" if expect_failed else ""),
     }, stop=not ok, page_url=page_url, diff=diff)
+
+
+def _left_own_ui(
+    workspace: Path, turn: Any, tier: act_tiers.Tier, key: dict[str, Any],
+    index: int, verb: str, ref: str, rung: str, started: float, approval: str,
+    landed: str,
+) -> StepOutcome:
+    """The step landed on Switch Bay. Leave, and do not keep acting."""
+    host = _host(workspace)
+    _leave_own_ui(host)
+    if tier.level >= act_tiers.TIER_COMMIT:
+        note_commit(workspace, tier.host or act_tiers.host_of(landed))
+    from . import act_browser
+    act_browser._finish_record(workspace, ref, {
+        "ok": False, "verb": verb, "tier": act_tiers.TIER_NEVER,
+        "host": tier.host, "approval_id": approval,
+    })
+    _log_step(workspace, turn, tier, rung, "deny", key, started, approval)
+    return StepOutcome("deny", {
+        "index": index, "verb": verb, "ok": False,
+        "tier": act_tiers.TIER_NEVER, "decision": "deny",
+        "error": act_tiers.OWN_UI,
+    }, stop=True, page_url="about:blank")
+
+
+def _page_url(host: Host) -> str:
+    try:
+        data = host.call("url", {})
+    except RuntimeError:
+        return ""
+    if not isinstance(data, dict) or data.get("ok") is False:
+        return ""
+    return str(data.get("url") or "")
+
+
+def _leave_own_ui(host: Host) -> None:
+    """Leave Switch Bay's own UI. The agent must not stay on that origin."""
+    try:
+        host.call("leave", {})
+    except RuntimeError:
+        return
 
 
 def _send_act(

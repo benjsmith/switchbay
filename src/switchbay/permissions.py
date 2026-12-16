@@ -854,6 +854,26 @@ def list_pending() -> list[PendingRequest]:
     return list(_PENDING.values())
 
 
+def deny_pending_for(thread_id: str = "", run_id: str = "", reason: str = "") -> list[str]:
+    """Deny this turn's unanswered cards. Returns the ids the rail should clear.
+
+    A seat that disconnects while a card is waiting must not leave that
+    card able to approve the action afterwards.
+    """
+    why = reason or "the seat disconnected"
+    ids: list[str] = []
+    for rec in list_pending():
+        if rec.decision is not None:
+            continue
+        same_thread = bool(thread_id) and rec.thread_id == thread_id
+        same_run = bool(run_id) and rec.run_id == run_id
+        if not (same_thread or same_run):
+            continue
+        if resolve(rec.req_id, decision="deny", remember=False, reason=why) is not None:
+            ids.append(rec.req_id)
+    return ids
+
+
 def resolve(
     req_id: str, *, decision: str, remember: bool,
     pattern: str | None = None, session: bool = False, reason: str = "",

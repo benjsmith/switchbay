@@ -10,6 +10,7 @@ Tiers: 0 observe, 1 move, 2 reversible change, 3 commit, 4 never.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 from dataclasses import dataclass
@@ -109,8 +110,77 @@ def _secret_url(url: str) -> bool:
     return bool(url and _SECRET_URL.search(url.strip()))
 
 
+OWN_UI = "Blocked: opening Switch Bay itself is not allowed from an agent."
+
+
+def _part_value(text: str) -> int | None:
+    """One inet_aton piece: decimal, 0x hex, or a leading-zero octal."""
+    raw = text.strip().lower()
+    if not raw:
+        return None
+    try:
+        if raw.startswith("0x"):
+            return int(raw, 16)
+        if len(raw) > 1 and raw.startswith("0") and all(c in "01234567" for c in raw):
+            return int(raw, 8)
+        if raw.isdigit():
+            return int(raw, 10)
+    except ValueError:
+        return None
+    return None
+
+
+def _inet_aton(host: str) -> int | None:
+    """The integer a browser makes from 127.1, 2130706433, or 0x7f000001."""
+    bits = host[:-1] if host.endswith(".") else host
+    parts = bits.split(".")
+    if not 1 <= len(parts) <= 4:
+        return None
+    nums: list[int] = []
+    for part in parts:
+        value = _part_value(part)
+        if value is None or value < 0:
+            return None
+        nums.append(value)
+    caps = {1: (0xFFFFFFFF,), 2: (0xFF, 0xFFFFFF), 3: (0xFF, 0xFF, 0xFFFF), 4: (0xFF,) * 4}
+    if any(num > caps[len(nums)][i] for i, num in enumerate(nums)):
+        return None
+    if len(nums) == 1:
+        return nums[0]
+    if len(nums) == 2:
+        return (nums[0] << 24) | nums[1]
+    if len(nums) == 3:
+        return (nums[0] << 24) | (nums[1] << 16) | nums[2]
+    return (nums[0] << 24) | (nums[1] << 16) | (nums[2] << 8) | nums[3]
+
+
+def _loopback_host(host: str) -> bool:
+    """127.0.0.0/8, ::1, and the mapped or oddly spelled forms of those."""
+    name = (host or "").strip().lower().strip("[]")
+    if not name:
+        return False
+    if name == "localhost":
+        return True
+    try:
+        addr = ipaddress.ip_address(name)
+    except ValueError:
+        addr = None
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if isinstance(addr, (ipaddress.IPv4Address, ipaddress.IPv6Address)):
+        return bool(addr.is_loopback)
+    number = _inet_aton(name)
+    if number is None:
+        return False
+    return ipaddress.IPv4Address(number).is_loopback
+
+
 def _own_daemon(url: str) -> bool:
-    """The daemon's own origin. An agent there could approve its own cards."""
+    """The daemon's own origin. An agent there could approve its own cards.
+
+    Every loopback spelling counts, not only localhost and 127.0.0.1.
+    A browser treats 127.1, 2130706433 and 0x7f000001 as the same host.
+    """
     port = (os.environ.get("CSWY_DAEMON_PORT") or "").strip()
     if not port or not url:
         return False
@@ -118,10 +188,9 @@ def _own_daemon(url: str) -> bool:
         parsed = urlparse(url.strip())
     except ValueError:
         return False
-    host = (parsed.hostname or "").lower()
-    if host not in {"localhost", "127.0.0.1", "::1"}:
+    if str(parsed.port or "") != port:
         return False
-    return str(parsed.port or "") == port
+    return _loopback_host(parsed.hostname or "")
 
 
 def bad_navigation(url: str) -> str | None:
@@ -150,9 +219,7 @@ def step_never_reason(step: dict[str, Any] | None) -> str | None:
     for raw in (data.get("url"), target.get("href"), target.get("frame")):
         text = str(raw or "")
         if _own_daemon(text):
-            return (
-                "Blocked: opening Switch Bay itself is not allowed from an agent."
-            )
+            return OWN_UI
         if _secret_url(text):
             return (
                 "Blocked: opening password or browser settings "

@@ -48,10 +48,18 @@ class Fake:
             if node is None:
                 return {"ok": False, "error": "missing"}
             return {"ok": True, "target": dict(node)}
+        if op == "url":
+            return {"ok": True, "url": self.url}
+        if op == "leave":
+            self.url = "about:blank"
+            return {"ok": True, "url": self.url}
         if op == "act":
             if payload.get("verb") == "navigate" and payload.get("url"):
                 self.url = str(payload["url"])
-            return {"ok": True}
+            landed = getattr(self, "after_act_url", None)
+            if landed:
+                self.url = str(landed)
+            return {"ok": True, "url": self.url}
         if op == "hit":
             return dict(getattr(self, "hit", {"ok": True, "found": False}))
         if op == "tabs":
@@ -593,6 +601,95 @@ def test_bad_schemes_are_refused_before_a_card(tmp_path: Path, browser):
         assert browser["fake"].acts() == []
 
 
+def test_loopback_spellings_of_the_daemon_are_never(tmp_path: Path, browser, monkeypatch):
+    _on(tmp_path)
+    monkeypatch.setenv("CSWY_DAEMON_PORT", "8765")
+    urls = (
+        "http://127.1:8765/",
+        "http://2130706433:8765/",
+        "http://0x7f000001:8765/",
+        "http://0177.0.0.1:8765/",
+        "http://[::1]:8765/",
+        "http://[::ffff:127.0.0.1]:8765/",
+    )
+    for url in urls:
+        browser["cards"].clear()
+        out = _run(tmp_path, [{"verb": "navigate", "intent": "open the app", "url": url}])
+        assert out["steps"][0]["tier"] == act_tiers.TIER_NEVER, url
+        assert browser["cards"] == []
+        assert browser["fake"].acts() == []
+
+
+def test_a_redirect_onto_the_daemon_leaves_that_page(tmp_path: Path, browser, monkeypatch):
+    _on(tmp_path)
+    monkeypatch.setenv("CSWY_DAEMON_PORT", "8765")
+    act_browser._host(tmp_path)
+    browser["fake"].after_act_url = "http://127.0.0.1:8765/wiki"
+    out = _run(tmp_path, [{
+        "verb": "navigate", "intent": "open the shortcut",
+        "url": "http://127.0.0.1:8095/go",
+    }])
+    assert out["steps"][0]["tier"] == act_tiers.TIER_NEVER
+    assert out["stop_reason"] == "deny"
+    assert browser["fake"].url == "about:blank"
+    assert len(out["steps"]) == 1
+
+
+def test_a_script_link_onto_the_daemon_leaves_that_page(tmp_path: Path, browser, monkeypatch):
+    _on(tmp_path)
+    monkeypatch.setenv("CSWY_DAEMON_PORT", "8765")
+    act_browser._host(tmp_path)
+    browser["fake"].tree = [{
+        "ref": "e1", "role": "link", "name": "Open app", "depth": 1, "sibling": 0,
+        "href": "javascript:location.href='http://127.0.0.1:8765/'",
+    }]
+    browser["fake"].after_act_url = "http://127.0.0.1:8765/"
+    out = _run(tmp_path, [{"verb": "click", "intent": "open the app", "ref": "e1"}])
+    assert out["steps"][0]["tier"] == act_tiers.TIER_NEVER
+    assert browser["fake"].url == "about:blank"
+
+
+def test_an_active_daemon_tab_is_not_acted_on(tmp_path: Path, browser, monkeypatch):
+    _on(tmp_path)
+    monkeypatch.setenv("CSWY_DAEMON_PORT", "8765")
+    act_browser._host(tmp_path)
+    browser["fake"].url = "http://127.0.0.1:8765/"
+    out = _run(tmp_path, [{"verb": "click", "intent": "approve", "ref": "e1"}])
+    assert out["steps"][0]["tier"] == act_tiers.TIER_NEVER
+    assert browser["fake"].acts() == []
+    assert browser["cards"] == []
+    assert browser["fake"].url == "about:blank"
+
+
+def test_an_approved_card_does_not_run_after_the_seat_is_gone(tmp_path: Path, browser, monkeypatch):
+    _on(tmp_path)
+    flag = __import__("threading").Event()
+    act_browser.arm_cancel(flag)
+
+    def card(_ws: Path, tool: str, payload: dict) -> tuple[str, str, str]:
+        flag.set()
+        browser["cards"].append((tool, payload))
+        return "approve", "", "card-1"
+
+    monkeypatch.setattr(act_browser, "request_card", card)
+    out = _run(tmp_path, [{"verb": "click", "intent": "send it", "ref": "e1"}])
+    assert "disconnected" in out["steps"][0]["error"]
+    assert out["steps"][0]["ok"] is False
+    assert browser["fake"].acts() == []
+
+
+def test_a_disconnect_withdraws_the_pending_card(tmp_path: Path):
+    from switchbay import permissions
+    rec = permissions.register(
+        workspace=tmp_path, provider="act", tool="act_commit",
+        tool_input={"verb": "click"}, run_id="run-gone", thread_id="th-gone",
+    )
+    ids = permissions.deny_pending_for("th-gone", "run-gone")
+    assert ids == [rec.req_id]
+    assert rec.decision == "deny"
+    assert permissions.get_pending(rec.req_id) is None
+
+
 def test_the_daemons_own_origin_is_never(tmp_path: Path, browser, monkeypatch):
     _on(tmp_path)
     monkeypatch.setenv("CSWY_DAEMON_PORT", "8765")
@@ -808,8 +905,26 @@ def test_a_profile_process_outside_the_group_is_stopped(tmp_path: Path):
             child.kill()
 
 
-def test_a_recorded_browser_pid_is_stopped_after_node_exits(tmp_path: Path):
+def test_a_stale_browser_pid_does_not_kill_another_process(tmp_path: Path):
     child = subprocess.Popen(_python_sleeper(), start_new_session=True)
+    profile = tmp_path / ".workbench" / "act" / "profile"
+    profile.mkdir(parents=True)
+    (profile / "browser.pid").write_text(str(child.pid), encoding="utf-8")
+    node = _exited_process()
+    try:
+        act_transport._stop_process(node, tmp_path)
+        time.sleep(0.2)
+        assert child.poll() is None
+    finally:
+        if child.poll() is None:
+            child.kill()
+
+
+def test_a_recorded_browser_pid_is_stopped_when_it_is_chromium(tmp_path: Path):
+    import sys
+    script = tmp_path / "chrome-headless-shell.py"
+    script.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+    child = subprocess.Popen([sys.executable, str(script)], start_new_session=True)
     profile = tmp_path / ".workbench" / "act" / "profile"
     profile.mkdir(parents=True)
     (profile / "browser.pid").write_text(str(child.pid), encoding="utf-8")

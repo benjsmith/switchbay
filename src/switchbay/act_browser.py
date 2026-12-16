@@ -358,11 +358,23 @@ def _tabs(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
         stop, _approval = _gate_step(workspace, host, step, {}, "", turn.run_id or "")
         if stop is not None:
             return stop
-    return _host(workspace).call("tabs", {
+    host = _host(workspace)
+    opened = host.call("tabs", {
         "action": action,
         "url": url,
         "index": payload.get("index"),
     })
+    landed = str(opened.get("url") or "") if isinstance(opened, dict) else ""
+    if act_tiers._own_daemon(landed):
+        try:
+            host.call("leave", {})
+        except RuntimeError:
+            pass
+        return {
+            "ok": False, "tier": act_tiers.TIER_NEVER, "decision": "deny",
+            "error": act_tiers.OWN_UI,
+        }
+    return opened
 
 
 def _stop(workspace: Path, _payload: dict[str, Any]) -> dict[str, Any]:
