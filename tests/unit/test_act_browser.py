@@ -747,42 +747,61 @@ async def test_a_forwarded_run_records_under_the_seat_thread(tmp_path: Path, mon
     )
 
 
-def test_stopping_reaches_a_child_outside_nodes_group():
-    proc = subprocess.Popen(
-        ["bash", "-c", "setsid sleep 60 & wait"],
-        stdin=subprocess.PIPE, text=True, start_new_session=True,
+def _python_sleeper() -> list[str]:
+    import sys
+    return [sys.executable, "-c", "import time; time.sleep(60)"]
+
+
+def _exited_process() -> subprocess.Popen[str]:
+    import sys
+    proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(0)"])
+    proc.wait(timeout=5)
+    return proc
+
+
+def test_stopping_reaches_a_child_outside_nodes_group(tmp_path: Path):
+    import sys
+    parent = tmp_path / "parent.py"
+    parent.write_text(
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen(\n"
+        "    [sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+        "    start_new_session=True,\n"
+        ")\n"
+        "print(child.pid, flush=True)\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
     )
+    proc = subprocess.Popen(
+        [sys.executable, str(parent)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        start_new_session=True,
+    )
+    assert proc.stdout is not None
+    child_pid = int(proc.stdout.readline().strip())
     try:
-        deadline = time.time() + 2
-        kids: list[int] = []
-        while time.time() < deadline:
-            kids = act_transport._descendants(proc.pid or 0)
-            if kids:
-                break
-            time.sleep(0.05)
-        assert kids
+        assert child_pid in act_transport._descendants(proc.pid or 0)
         act_transport._stop_process(proc)
-        gone = time.time() + 3
-        while time.time() < gone and any(_alive(pid) for pid in kids):
+        deadline = time.time() + 5
+        while time.time() < deadline and _listed(child_pid):
             time.sleep(0.05)
-        assert not any(_alive(pid) for pid in kids)
+        assert not _listed(child_pid)
     finally:
         if proc.poll() is None:
             proc.kill()
+        act_transport._signal_pid(child_pid, act_transport._FORCE)
 
 
 def test_a_profile_process_outside_the_group_is_stopped(tmp_path: Path):
-    import sys
     profile = tmp_path / ".workbench" / "act" / "profile"
     profile.mkdir(parents=True)
     script = profile / "hold.py"
     script.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
-    child = subprocess.Popen([sys.executable, str(script)], start_new_session=True)
-    node = subprocess.Popen(["true"])
-    node.wait(timeout=5)
+    child = subprocess.Popen(_python_sleeper()[:1] + [str(script)], start_new_session=True)
+    node = _exited_process()
     try:
         act_transport._stop_process(node, tmp_path)
-        child.wait(timeout=3)
+        child.wait(timeout=5)
         assert child.returncode is not None
     finally:
         if child.poll() is None:
@@ -790,27 +809,22 @@ def test_a_profile_process_outside_the_group_is_stopped(tmp_path: Path):
 
 
 def test_a_recorded_browser_pid_is_stopped_after_node_exits(tmp_path: Path):
-    child = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    child = subprocess.Popen(_python_sleeper(), start_new_session=True)
     profile = tmp_path / ".workbench" / "act" / "profile"
     profile.mkdir(parents=True)
     (profile / "browser.pid").write_text(str(child.pid), encoding="utf-8")
-    node = subprocess.Popen(["true"])
-    node.wait(timeout=5)
+    node = _exited_process()
     try:
         act_transport._stop_process(node, tmp_path)
-        child.wait(timeout=3)
+        child.wait(timeout=5)
         assert child.returncode is not None
     finally:
         if child.poll() is None:
             child.kill()
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True
+def _listed(pid: int) -> bool:
+    return any(row[0] == pid for row in act_transport._process_rows())
 
 
 def test_node_driver_masks_a_password_and_stops(tmp_path: Path):

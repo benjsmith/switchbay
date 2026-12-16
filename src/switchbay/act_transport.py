@@ -114,22 +114,27 @@ class ScriptTransport:
         _stop_recorded_browser(self.workspace)
 
 
-def _descendants(pid: int) -> list[int]:
-    """Child processes, including Chromium when it has its own group.
+# Windows has no SIGKILL. SIGTERM there ends the process.
+_FORCE = getattr(signal, "SIGKILL", signal.SIGTERM)
 
-    Playwright starts the browser in a new session, so killing Node's
-    group does not reach it. The parent link still does, while Node
-    is alive.
-    """
-    root = Path("/proc")
-    if not pid or not root.is_dir():
-        return []
-    children: dict[int, list[int]] = {}
-    for entry in root.iterdir():
+
+def _process_rows() -> list[tuple[int, int, str]]:
+    """pid, parent pid, and command line for every visible process."""
+    if Path("/proc").is_dir():
+        return _rows_proc()
+    if os.name == "nt":
+        return _rows_windows()
+    return _rows_ps()
+
+
+def _rows_proc() -> list[tuple[int, int, str]]:
+    rows: list[tuple[int, int, str]] = []
+    for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
         try:
             stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+            raw = (entry / "cmdline").read_bytes()
         except OSError:
             continue
         cut = stat.rfind(")")
@@ -142,7 +147,70 @@ def _descendants(pid: int) -> list[int]:
             ppid = int(fields[1])
         except ValueError:
             continue
-        children.setdefault(ppid, []).append(int(entry.name))
+        cmd = raw.replace(b"\x00", b" ").decode("utf-8", "replace")
+        rows.append((int(entry.name), ppid, cmd))
+    return rows
+
+
+def _rows_ps() -> list[tuple[int, int, str]]:
+    try:
+        out = subprocess.run(
+            ["ps", "-ax", "-o", "pid=,ppid=,command="],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    rows: list[tuple[int, int, str]] = []
+    for line in out.stdout.splitlines():
+        parts = line.strip().split(None, 2)
+        if len(parts) < 2:
+            continue
+        try:
+            pid, ppid = int(parts[0]), int(parts[1])
+        except ValueError:
+            continue
+        rows.append((pid, ppid, parts[2] if len(parts) > 2 else ""))
+    return rows
+
+
+def _rows_windows() -> list[tuple[int, int, str]]:
+    script = (
+        "Get-CimInstance Win32_Process | ForEach-Object { "
+        "Write-Output ('{0}`t{1}`t{2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine) }"
+    )
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    rows: list[tuple[int, int, str]] = []
+    for line in out.stdout.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) < 2:
+            continue
+        try:
+            pid, ppid = int(parts[0]), int(parts[1])
+        except ValueError:
+            continue
+        rows.append((pid, ppid, parts[2] if len(parts) > 2 else ""))
+    return rows
+
+
+def _descendants(pid: int) -> list[int]:
+    """Child processes, including Chromium when it has its own group.
+
+    Playwright starts the browser in a new session, so killing Node's
+    group does not reach it. The parent link still does, while Node
+    is alive. Linux reads /proc; macOS reads ps; Windows reads the
+    process table.
+    """
+    if not pid:
+        return []
+    children: dict[int, list[int]] = {}
+    for child, parent, _cmd in _process_rows():
+        children.setdefault(parent, []).append(child)
     out: list[int] = []
     stack = list(children.get(pid, []))
     while stack:
@@ -153,6 +221,8 @@ def _descendants(pid: int) -> list[int]:
 
 
 def _signal_pid(pid: int, sig: int) -> None:
+    if not pid:
+        return
     try:
         os.kill(pid, sig)
     except OSError:
@@ -165,22 +235,11 @@ def _profile_pids(workspace: Path) -> list[int]:
     Playwright does not put them in Node's process group, and
     ``browser.process()`` is not available on a persistent context in
     Playwright 1.65.1. The profile path is on Chromium's command line.
+    A pid the driver recorded is included even when the command line
+    cannot be read.
     """
     profile = str(workspace / ".workbench" / "act" / "profile")
-    root = Path("/proc")
-    if not root.is_dir():
-        return []
-    needle = profile.encode()
-    found: list[int] = []
-    for entry in root.iterdir():
-        if not entry.name.isdigit():
-            continue
-        try:
-            raw = (entry / "cmdline").read_bytes()
-        except OSError:
-            continue
-        if needle in raw:
-            found.append(int(entry.name))
+    found = [pid for pid, _parent, cmd in _process_rows() if profile in cmd]
     recorded = _browser_pid(workspace)
     if recorded and recorded not in found:
         found.append(recorded)
@@ -206,7 +265,7 @@ def _stop_recorded_browser(workspace: Path) -> None:
     for item in [*pids, *extra]:
         _signal_pid(item, signal.SIGTERM)
     for item in [*pids, *extra]:
-        _signal_pid(item, signal.SIGKILL)
+        _signal_pid(item, _FORCE)
     try:
         (workspace / ".workbench" / "act" / "profile" / "browser.pid").unlink()
     except OSError:
@@ -234,11 +293,11 @@ def _stop_process(proc: subprocess.Popen[str], workspace: Path | None = None) ->
             try:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
-                _signal_group(proc, signal.SIGKILL)
+                _signal_group(proc, _FORCE)
     for pid in kids:
         _signal_pid(pid, signal.SIGTERM)
     for pid in kids:
-        _signal_pid(pid, signal.SIGKILL)
+        _signal_pid(pid, _FORCE)
 
 
 def _signal_group(proc: subprocess.Popen[str], sig: int) -> None:
