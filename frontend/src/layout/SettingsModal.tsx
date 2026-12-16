@@ -2013,7 +2013,7 @@ function PermissionsPanel({ open }: { open: boolean }) {
 
   return (
     <section className="sy-settings-packs">
-      <h3 className="sy-settings-h3">Permissions</h3>
+      <h3 className="sy-settings-h3" id="sy-permissions">Permissions</h3>
       <p className="sy-settings-blurb">
         Tool-call approvals you've remembered for this workspace.
         When the rail's permission dialog asks you to allow a command

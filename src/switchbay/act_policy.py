@@ -129,15 +129,28 @@ def _is_local(provider_id: str) -> bool:
     return str(mod.PROVIDER.get("category") or "") == "local"
 
 
+# Adapters whose chat path does not put Switch Bay's tool list on the
+# request. This is read from the adapter, not from
+# ``PROVIDER["capabilities"]["tools"]``: that flag is stale for Claude's
+# API, which sends ``req.tools`` and parses ``tool_use``. Gemini's
+# ``chat_stream`` never sends tools. Ollama's does not either; a local
+# model is already limited by the rule above this one.
+_ADAPTERS_WITHOUT_TOOLS = frozenset({"gemini", "ollama"})
+
+
 def _has_tool_channel(provider_id: str) -> bool:
     """True when this app can hand the model a tool.
 
-    ``tools`` is the in-process registry. ``shell`` is a CLI seat that
-    calls MCP tools. ``tools: false`` on those CLIs is not "no tools".
+    A CLI seat (``shell``) calls MCP tools. Any other known adapter
+    forwards the tool list, except ``_ADAPTERS_WITHOUT_TOOLS``.
     """
     from . import llmgateway
     caps = llmgateway.capabilities(provider_id)
-    return bool(caps.get("tools")) or bool(caps.get("shell"))
+    if caps.get("shell"):
+        return True
+    if provider_id in _ADAPTERS_WITHOUT_TOOLS:
+        return False
+    return provider_id in llmgateway.PROVIDERS
 
 
 def _rule_approved(provider_id: str, model: str) -> Unfit | Literal["ok"] | None:

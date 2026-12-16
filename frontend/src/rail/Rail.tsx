@@ -11,8 +11,7 @@ import { useOrchestrationControl } from "./OrchestrationSlider";
 import { registerChord } from "../keys";
 import { useComposerDraft } from "../lib/composerDraft";
 import { attachmentsPending, planComposerSubmit, uploadChatAttachment } from "../lib/imagePaste";
-import ActModeToggles from "../widgets/ActModeToggles";
-import WebPolicyToggle from "../widgets/WebPolicyToggle";
+import PermissionsMenu from "../widgets/PermissionsMenu";
 import { SessionBadge } from "../layout/LeakageControls";
 import {
   PendingImageChips,
@@ -830,7 +829,7 @@ export default function Rail({
         <span>RAIL</span>
         <SessionBadge />
         <span style={{ flex: 1 }} />
-        <WebPolicyToggle compact />
+        <PermissionsMenu />
         <ProviderPicker />
         {embedded && onFloat && (
           <button
@@ -853,9 +852,6 @@ export default function Rail({
         >
           ↺ reset
         </button>
-      </div>
-      <div className="sy-rail-actbar">
-        <ActModeToggles compact />
       </div>
       <ThreadBar
         focusedThread={focusedThread}

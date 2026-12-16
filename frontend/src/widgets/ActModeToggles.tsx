@@ -38,9 +38,8 @@ export default function ActModeToggles({ compact = false }: Props) {
   };
 
   const warning = policy.model_warning || "";
-
-  return (
-    <span className={"sy-act-modes" + (compact ? "" : " sy-act-modes--stack")}>
+  const modes = (
+    <>
       <Mode
         label="Browser"
         aria="Browser use"
@@ -72,14 +71,13 @@ export default function ActModeToggles({ compact = false }: Props) {
         }
       />
       {err && <span className="sy-act-policy-err" title={err}>save failed</span>}
-      {warning && compact && (
-        <span className="sy-act-policy-warn" title={warning} aria-label={warning}>⚠</span>
-      )}
       {warning && !compact && (
         <div className="sy-rail-pickwarn" role="status">{warning}</div>
       )}
-    </span>
+    </>
   );
+
+  return <span className="sy-act-modes sy-act-modes--stack">{modes}</span>;
 }
 
 function Mode({

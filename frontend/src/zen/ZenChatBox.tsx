@@ -15,8 +15,7 @@ import ReasoningPicker from "../rail/ReasoningPicker";
 import { useOrchestrationControl } from "../rail/OrchestrationSlider";
 import { useComposerDraft } from "../lib/composerDraft";
 import { attachmentsPending, planComposerSubmit } from "../lib/imagePaste";
-import ActModeToggles from "../widgets/ActModeToggles";
-import WebPolicyToggle from "../widgets/WebPolicyToggle";
+import PermissionsMenu from "../widgets/PermissionsMenu";
 import {
   PendingImageChips,
   clearPendingImages,
@@ -681,8 +680,7 @@ export default function ZenChatBox({
             </div>
             <div className="sy-zen-composer-meta">
               {orch.node}
-              <WebPolicyToggle compact />
-              <ActModeToggles compact />
+              <PermissionsMenu />
               <div className="sy-zen-composer-end">
                 <ReasoningPicker />
                 <VoiceButton

@@ -440,11 +440,21 @@ async def _dispatch_chat(
         pass
     # Browser / computer use. Background turns skip this and do not
     # read the policy file. Both modes off: the prompt object and the
-    # tool list are left as they are.
-    system_prompt, act_warn, act_names = act_policy.prepare_turn(
-        system_prompt, workspace, str(pid), str(model or ""),
-        interactive=ws is not None and micro_meta is None and not command,
-    )
+    # tool list are left as they are. A user slash command
+    # (command_template set) is still this chat. A failure here must
+    # not stop the turn.
+    try:
+        system_prompt, act_warn, act_names = act_policy.prepare_turn(
+            system_prompt, workspace, str(pid), str(model or ""),
+            interactive=(
+                ws is not None
+                and micro_meta is None
+                and (not command or bool(command_template))
+            ),
+        )
+    except Exception:  # noqa: BLE001
+        log.exception("act policy prompt skipped")
+        act_warn, act_names = None, ()
     if act_names:
         tools_for_provider = [
             *tools_for_provider,

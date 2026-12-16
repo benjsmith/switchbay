@@ -169,7 +169,14 @@ export default function App() {
   const [selection, setSelectionLocal] = useState<Selection | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => {
-    const onOpen = () => setSettingsOpen(true);
+    const onOpen = (ev: Event) => {
+      setSettingsOpen(true);
+      const section = (ev as CustomEvent<{ section?: string }>).detail?.section;
+      if (section !== "permissions") return;
+      window.setTimeout(() => {
+        document.getElementById("sy-permissions")?.scrollIntoView({ block: "start" });
+      }, 60);
+    };
     window.addEventListener("sy:open-settings", onOpen);
     return () => window.removeEventListener("sy:open-settings", onOpen);
   }, []);
@@ -2096,6 +2103,12 @@ export default function App() {
   }, []);
 
   const onSubmit = (text: string, opts: { n: number; preference?: number }) => {
+    if (/^\/permissions\b/i.test(text.trim())) {
+      window.dispatchEvent(new CustomEvent("sy:open-settings", {
+        detail: { section: "permissions" },
+      }));
+      return;
+    }
     setEntries((e) => [...e, { id: ++idRef.current, source: "user", text }]);
     const payload: {
       type: "user_input"; text: string; n?: number; preference?: number;

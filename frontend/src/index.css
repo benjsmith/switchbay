@@ -5818,18 +5818,63 @@ a.sy-source-cite { color: var(--accent-text); }
   position: relative;
   z-index: 6;
 }
-.sy-rail-actbar {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--line);
-  flex-shrink: 0;
-  min-width: 0;
+.sy-perm-menu {
+  position: relative;
+  flex: 0 0 auto;
+  margin-right: 6px;
 }
-.sy-rail-actbar .sy-act-modes {
-  justify-content: flex-end;
+.sy-perm-menu-btn {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
+  font-family: inherit;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sy-perm-menu-btn--open,
+.sy-perm-menu-btn:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.sy-perm-menu-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 10px;
+  min-width: 220px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  background: var(--bg-elev, var(--bg));
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.28));
+}
+.sy-perm-menu-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent-text, var(--accent));
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sy-zen-composer .sy-perm-menu-panel {
+  top: auto;
+  bottom: calc(100% + 4px);
 }
 .sy-rail-reset {
   flex: 0 0 auto;
@@ -8663,7 +8708,6 @@ a.sy-source-cite { color: var(--accent-text); }
 .sy-zen-composer-meta {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 12px;
   margin-top: 8px;
   min-height: 28px;

@@ -149,8 +149,9 @@ def test_unfit_is_local_or_no_tool_channel():
     assert mlx is not None and mlx.code == "local-observe-move"
     llamacpp = act_policy.unfit("llamacpp", "local")
     assert llamacpp is not None and llamacpp.code == "local-observe-move"
-    api = act_policy.unfit("anthropic", "claude-sonnet-4-6")
-    assert api is not None and api.code == "no-tool-calling"
+    # Claude's API sends the tool list and reads tool_use back. The
+    # capabilities.tools flag on that provider is stale and is not the rule.
+    assert act_policy.unfit("anthropic", "claude-sonnet-4-6") is None
     gemini = act_policy.unfit("gemini", "gemini-2.5-pro")
     assert gemini is not None and gemini.code == "no-tool-calling"
     # CLI seats call tools through MCP even when capabilities.tools is false.
@@ -172,7 +173,7 @@ def test_warning_names_the_selected_modes():
     assert "browser use" in text
     assert "computer use" not in text
     both = act_policy.warning_text(
-        "anthropic", "claude-sonnet-4-6", browser=True, computer=True,
+        "gemini", "gemini-2.5-pro", browser=True, computer=True,
     )
     assert both is not None
     assert "browser use and computer use" in both

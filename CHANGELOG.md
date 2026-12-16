@@ -15,17 +15,23 @@ Works with curiosity-engine v1.11.1
 
 ### Added
 
-- **Browser use and Computer use, per workspace.** Two switches sit
-  next to Web in the rail, in Zen chat, and in Settings. Each can be
-  on or off on its own. Both start off. While both are off, the
-  assistant's tools and instructions are unchanged. Turning one on
-  tells the assistant to use that mode only when it is the best way
-  to meet the request, and to prefer an API or a command over the
-  screen, with screenshots last.
+- **Browser use and Computer use, per workspace.** The rail header
+  and Zen chat keep one **Permissions** button, beside where Web
+  used to sit. It opens Web, Browser use, and Computer use, and links
+  to Settings → Permissions, which already lists the approvals
+  remembered for the workspace (Approve + remember). `/permissions`
+  in the rail opens that list. Settings also shows the switches.
+  Each can be on or off on its own. Both new switches start off.
+  The header stays one row. While both are off, the assistant's
+  tools and instructions are unchanged. Turning one on tells the
+  assistant to use that mode only when it is the best way to meet
+  the request, and to prefer an API or a command over the screen,
+  with screenshots last.
 - **A warning when the selected model is unlikely to handle the mode.**
-  It appears on the model picker, next to the switches, and again if
-  you send a chat turn with the mode on. grok-4.7 does not warn. A
-  local model does. So does a provider that cannot call tools.
+  It appears on the model picker and again if you send a chat turn
+  with the mode on. grok-4.7 does not warn, and neither does Claude's
+  API, which does receive tools. A local model does. So does Gemini,
+  which is not given tools.
 - **Admin `features.computer_use`.** Allowed in the open profile,
   off in enterprise. When it is off, both workspace switches stay
   off. This is separate from `features.browser_use` (the local
