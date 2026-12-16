@@ -25,6 +25,10 @@ GALLERY_WS = pathlib.Path("/tmp/switchbay-e2e-plots-ws")
 STATE: dict[str, Any] = {
     "workspace": WS_A,
     "policies": {WS_A: False, WS_B: True},
+    "act": {
+        WS_A: {"browser": False, "computer": False},
+        WS_B: {"browser": False, "computer": False},
+    },
     "admin_allows": True,
     "fail_save": False,
     "clients": set(),
@@ -108,6 +112,23 @@ def _policy(workspace: str | None = None) -> dict[str, Any]:
     }
 
 
+def _act(workspace: str | None = None) -> dict[str, Any]:
+    ws = workspace or STATE["workspace"]
+    stored = STATE["act"].get(ws) or {"browser": False, "computer": False}
+    admin = bool(STATE["admin_allows"])
+    browser = bool(stored.get("browser"))
+    computer = bool(stored.get("computer"))
+    return {
+        "browser": bool(browser and admin),
+        "computer": bool(computer and admin),
+        "admin_allows": admin,
+        "requested_browser": browser,
+        "requested_computer": computer,
+        "workspace": ws,
+        "model_warning": None,
+    }
+
+
 def _tabs() -> list[dict[str, Any]]:
     if STATE.get("gallery"):
         return [
@@ -145,6 +166,7 @@ def _hello() -> dict[str, Any]:
         },
         "thread_id": "th-e2e",
         "web_policy": _policy(ws),
+        "act_policy": _act(ws),
     }
 
 
@@ -216,6 +238,35 @@ async def handle_web_policy_post(request: web.Request) -> web.Response:
     STATE["policies"][ws] = bool(body.get("enabled"))
     view = _policy(ws)
     await _broadcast({"type": "web_policy", **view})
+    return web.json_response({"ok": True, **view})
+
+
+async def handle_act_policy_get(request: web.Request) -> web.Response:
+    ws = _requested_workspace(request)
+    return web.json_response(_act(ws))
+
+
+async def handle_act_policy_post(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        body = {}
+    ws = _requested_workspace(request, body if isinstance(body, dict) else None)
+    if STATE["fail_save"] or request.headers.get("X-E2E-Fail") == "1":
+        return web.json_response(
+            {"error": "save failed", **_act(ws)},
+            status=500,
+        )
+    if not isinstance(body, dict) or ("browser" not in body and "computer" not in body):
+        return web.json_response({"error": "browser or computer required"}, status=400)
+    stored = dict(STATE["act"].get(ws) or {"browser": False, "computer": False})
+    if "browser" in body:
+        stored["browser"] = bool(body.get("browser"))
+    if "computer" in body:
+        stored["computer"] = bool(body.get("computer"))
+    STATE["act"][ws] = stored
+    view = _act(ws)
+    await _broadcast({"type": "act_policy", **view})
     return web.json_response({"ok": True, **view})
 
 
@@ -1038,6 +1089,8 @@ def build_app(dist: pathlib.Path) -> web.Application:
     app.router.add_post("/api/settings", handle_settings_post)
     app.router.add_get("/api/web-policy", handle_web_policy_get)
     app.router.add_post("/api/web-policy", handle_web_policy_post)
+    app.router.add_get("/api/act-policy", handle_act_policy_get)
+    app.router.add_post("/api/act-policy", handle_act_policy_post)
     app.router.add_get("/api/workspaces", handle_workspaces)
     app.router.add_post("/api/workspaces/switch", handle_workspaces_switch)
     app.router.add_get("/api/mode", handle_mode)

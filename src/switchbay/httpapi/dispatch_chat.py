@@ -17,6 +17,7 @@ import logging
 import time
 import uuid
 from aiohttp import web
+from switchbay import act_policy
 from switchbay import ce_tools
 from switchbay import command_palettes
 from switchbay import conversations
@@ -437,6 +438,25 @@ async def _dispatch_chat(
             system_prompt = f"{system_prompt}\n\n{block}"
     except Exception:  # noqa: BLE001
         pass
+    # Browser / computer use. Background turns skip this and do not
+    # read the policy file. Both modes off: the prompt object and the
+    # tool list are left as they are.
+    system_prompt, act_warn, act_names = act_policy.prepare_turn(
+        system_prompt, workspace, str(pid), str(model or ""),
+        interactive=ws is not None and micro_meta is None and not command,
+    )
+    if act_names:
+        tools_for_provider = [
+            *tools_for_provider,
+            *rail_default.compile_tool_specs(
+                act_names, local=is_local_model,
+            ),
+        ]
+    if act_warn and ws is not None:
+        await ws.send_json(protocol.notice(
+            act_warn, kind="chat", workspace=str(workspace),
+            run_id=run_id, thread_id=thread_id,
+        ))
     try:
         from switchbay.federation.session_label import set_current
         set_current(str(thread_id or run_id or "rail"), workspace)

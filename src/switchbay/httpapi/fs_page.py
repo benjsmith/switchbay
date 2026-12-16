@@ -172,6 +172,7 @@ async def handle_fs_open_external(request: web.Request) -> web.Response:
 
 def _hello_payload(app: web.Application) -> dict:
     workspace: Path = app["workspace"]
+    from switchbay import act_policy as act_policy_mod
     from switchbay import web_policy as web_policy_mod
     return protocol.hello(
         workspace=str(workspace),
@@ -181,6 +182,7 @@ def _hello_payload(app: web.Application) -> dict:
         workspaces=workspaces.load(),
         thread_id=app.get("thread_id"),
         web_policy=web_policy_mod.public_view(workspace),
+        act_policy=act_policy_mod.view_for_ui(workspace),
     )
 
 async def _enrich_graph_cache(app: web.Application, ws_key: str) -> None:

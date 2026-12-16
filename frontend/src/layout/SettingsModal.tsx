@@ -1,5 +1,6 @@
 import { loadProviders } from "../lib/daemonReads";
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import ActModeToggles from "../widgets/ActModeToggles";
 import WebPolicyToggle from "../widgets/WebPolicyToggle";
 import { ExclusionRules, PresidioSetting } from "./LeakageControls";
 
@@ -2084,6 +2085,17 @@ function PermissionsPanel({ open }: { open: boolean }) {
         </span>
         <span className="sy-spacer" />
         <WebPolicyToggle />
+      </div>
+      <div className="sy-settings-perm-row sy-settings-perm-row--codex">
+        <span>
+          <strong>Browser use and computer use:</strong>{" "}
+          off until you turn them on, and separate from Local browser.
+          On asks the assistant to use that mode only when it is the best
+          way to meet the request, and to prefer an API or a command over
+          the screen.
+        </span>
+        <span className="sy-spacer" />
+        <ActModeToggles />
       </div>
       <p className="sy-settings-blurb" style={{ marginTop: 8 }}>
         Native CLI web tools and Switch Bay research_search / research_fetch

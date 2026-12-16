@@ -263,4 +263,12 @@ def compute(
                     "tools even when small.)"
                 ),
             })
+    # Workspace browser / computer use. Both off: no warning and no
+    # extra entry. The check is a local policy read.
+    from . import act_policy
+    act_warn = act_policy.routing_warning(
+        workspace, default_provider, default_model,
+    )
+    if act_warn:
+        out["warnings"].append(act_warn)
     return out

@@ -213,6 +213,18 @@ jobs:
             exit 1
           fi
           echo "webPolicy.race: 1/1 (no skips)"
+      - name: Act-policy race Node test
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          node --experimental-strip-types tests/actPolicy.race.test.ts \
+            | tee "${RUNNER_TEMP}/act-policy-race.txt"
+          grep -F "actPolicy.race.test.ts ok" "${RUNNER_TEMP}/act-policy-race.txt"
+          if grep -Ei 'skip|todo' "${RUNNER_TEMP}/act-policy-race.txt"; then
+            echo "act-policy race test must not skip"
+            exit 1
+          fi
+          echo "actPolicy.race: 1/1 (no skips)"
       - name: Pi pack Node tests
         run: |
           set -euo pipefail

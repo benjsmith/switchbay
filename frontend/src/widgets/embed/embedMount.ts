@@ -274,6 +274,7 @@ export const SWITCHBAY_API_RESERVED_PREFIXES = [
   "/api/walkthrough",
   "/api/share",
   "/api/web-policy",
+  "/api/act-policy",
   "/api/history",
   "/api/user-tabs",
   "/api/tabs",

@@ -140,6 +140,7 @@ def hello(
     workspaces: dict[str, Any],
     thread_id: str | None = None,
     web_policy: dict[str, Any] | None = None,
+    act_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     # `thread_id` = the daemon's focused thread, so a connecting client
     # can hydrate the right rail without a /api/threads round-trip.
@@ -155,11 +156,17 @@ def hello(
     }
     if web_policy is not None:
         payload["web_policy"] = web_policy
+    if act_policy is not None:
+        payload["act_policy"] = act_policy
     return custom(payload)
 
 
 def web_policy_state(payload: dict[str, Any]) -> dict[str, Any]:
     return custom({"type": "web_policy", **payload})
+
+
+def act_policy_state(payload: dict[str, Any]) -> dict[str, Any]:
+    return custom({"type": "act_policy", **payload})
 
 
 def orchestration_handoff(

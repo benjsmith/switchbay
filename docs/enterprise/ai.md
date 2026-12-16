@@ -25,6 +25,8 @@ Search snippets and page bodies from a mount are included when the model calls `
 
 Web search and fetch send the query or URL only when `web_egress` is on and the workspace toggle is on, and only after a one-time approval. Both default off in enterprise.
 
+`computer_use` is off in enterprise. The workspace Browser use and Computer use switches stay off until an admin sets that flag. It does not change the local Playwright browser (`browser_use`).
+
 ## What the system does by itself, and what waits
 
 The model proposes tool calls. The daemon runs a registry tool after the exclusion check.

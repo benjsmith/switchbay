@@ -3,6 +3,34 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-16 — v0.33.1
+
+**Migration:** none. Browser use and Computer use stay off until you
+turn them on for a workspace. Local browser (Settings → Local browser)
+is unchanged.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Browser use and Computer use, per workspace.** Two switches sit
+  next to Web in the rail, in Zen chat, and in Settings. Each can be
+  on or off on its own. Both start off. While both are off, the
+  assistant's tools and instructions are unchanged. Turning one on
+  tells the assistant to use that mode only when it is the best way
+  to meet the request, and to prefer an API or a command over the
+  screen, with screenshots last.
+- **A warning when the selected model is unlikely to handle the mode.**
+  It appears on the model picker, next to the switches, and again if
+  you send a chat turn with the mode on. grok-4.7 does not warn. A
+  local model does. So does a provider that cannot call tools.
+- **Admin `features.computer_use`.** Allowed in the open profile,
+  off in enterprise. When it is off, both workspace switches stay
+  off. This is separate from `features.browser_use` (the local
+  Playwright browser).
+
 ## 2026-12-15 — v0.33.0
 
 **Migration:** none. Wiki health fixes now ask first when no curate usage

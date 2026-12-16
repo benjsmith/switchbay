@@ -73,6 +73,10 @@ FEATURE_DEFAULTS_OPEN: dict[str, bool] = {
     # may enable per-workspace policy (still default-off in the
     # workspace file). Not a blanket grant.
     "web_egress": True,
+    # Workspace Browser use and Computer use switches. Default on
+    # here means the user may enable them (still default-off in the
+    # workspace file). Separate from browser_use (the Playwright CLI).
+    "computer_use": True,
 }
 
 FEATURE_DEFAULTS_ENTERPRISE: dict[str, bool] = {
@@ -104,6 +108,9 @@ FEATURE_DEFAULTS_ENTERPRISE: dict[str, bool] = {
     # Open-web search/fetch stays off until IT opts in. Model API
     # transport is a separate allowlist (egress_allowed).
     "web_egress": False,
+    # Workspace Browser use and Computer use. Off until IT opts in.
+    # Separate from browser_use. A baked false cannot be turned back on.
+    "computer_use": False,
 }
 
 _cache: dict[str, Any] | None = None

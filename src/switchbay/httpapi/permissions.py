@@ -353,6 +353,45 @@ async def handle_web_policy_post(request: web.Request) -> web.Response:
     }))
     return web.json_response({"ok": True, **view})
 
+async def handle_act_policy_get(request: web.Request) -> web.Response:
+    from switchbay import act_policy as act_policy_mod
+    workspace = _daemon_ns._workspace_from_request(request)
+    if isinstance(workspace, web.Response):
+        return workspace
+    return web.json_response(act_policy_mod.view_for_ui(workspace))
+
+async def handle_act_policy_post(request: web.Request) -> web.Response:
+    from switchbay import act_policy as act_policy_mod
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "invalid json"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "invalid json"}, status=400)
+    if "browser" not in body and "computer" not in body:
+        return web.json_response(
+            {"error": "browser or computer required"}, status=400,
+        )
+    workspace = _daemon_ns._workspace_from_request(request, body)
+    if isinstance(workspace, web.Response):
+        return workspace
+    browser = bool(body["browser"]) if "browser" in body else None
+    computer = bool(body["computer"]) if "computer" in body else None
+    turning_on = browser is True or computer is True
+    if turning_on and not act_policy_mod.admin_allows():
+        view = act_policy_mod.view_for_ui(workspace)
+        return web.json_response({
+            "error": "browser use and computer use are disabled by admin policy",
+            **view,
+        }, status=403)
+    act_policy_mod.save(workspace, browser=browser, computer=computer)
+    view = act_policy_mod.view_for_ui(workspace)
+    await _daemon_ns._broadcast(request.app, protocol.act_policy_state({
+        "workspace": str(workspace),
+        **view,
+    }))
+    return web.json_response({"ok": True, **view})
+
 async def handle_packs_registry(request: web.Request) -> web.Response:
     """Curated registry of known packs the user can browse + install.
 

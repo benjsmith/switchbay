@@ -269,6 +269,8 @@ from .httpapi.permissions import (
     handle_permission_allow_delete,
     handle_web_policy_get,
     handle_web_policy_post,
+    handle_act_policy_get,
+    handle_act_policy_post,
     handle_packs_registry,
     _find_uv,
     handle_packs_pip_install,
@@ -1391,6 +1393,8 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_delete("/api/permission/allow", handle_permission_allow_delete)
     app.router.add_get("/api/web-policy", handle_web_policy_get)
     app.router.add_post("/api/web-policy", handle_web_policy_post)
+    app.router.add_get("/api/act-policy", handle_act_policy_get)
+    app.router.add_post("/api/act-policy", handle_act_policy_post)
     app.router.add_get(
         "/api/packs/{name}/files/{path:.*}", handle_pack_file,
     )

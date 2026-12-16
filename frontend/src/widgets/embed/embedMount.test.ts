@@ -183,6 +183,7 @@ test("isSwitchbayReservedApi protects control-plane paths", () => {
   assert.equal(isSwitchbayReservedApi("/api/walkthrough/status"), true);
   assert.equal(isSwitchbayReservedApi("/api/share/status"), true);
   assert.equal(isSwitchbayReservedApi("/api/web-policy"), true);
+  assert.equal(isSwitchbayReservedApi("/api/act-policy"), true);
   // The Editor reads /api/page. CE's server only opens notes/ and todos/,
   // so this stays on the Switchbay daemon for every wiki page.
   assert.equal(isSwitchbayReservedApi("/api/page?path=concepts/foo.md"), true);
