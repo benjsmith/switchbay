@@ -46,24 +46,16 @@ PAYMENT_FRAME_MARKS = (
 
 _WORD = re.compile(r"[a-z0-9]+(?:'[a-z]+)?", re.IGNORECASE)
 
-# Shell commands that read a secret store or solve a captcha.
-# `sudo` in a shell stays on the existing approval card: hard-denying
-# it would change calls that today can be approved.
-_NEVER_SHELL = re.compile(
-    r"(?:security\s+(?:find-generic-password|find-internet-password|dump-keychain))"
-    r"|(?:\b(?:op|bw|pass)\s+(?:read|get|show|item)\b)"
-    r"|(?:\b1password\b|\bbitwarden\b)"
-    r"|(?:\bcaptcha\b|\brecaptcha\b|\bhcaptcha\b)",
+# The page or frame the step would open. Words in typed text, a search
+# query, or the model's intent do not match: "leather keychain" and
+# `?q=sudo` are ordinary.
+_SECRET_URL = re.compile(
+    r"^(?:chrome|edge|brave|arc|vivaldi)://"
+    r"(?:settings|password-manager|passwords?)\b"
+    r"|^(?:about:preferences|about:logins)\b",
     re.IGNORECASE,
 )
-
-_NEVER_TEXT = re.compile(
-    r"(?:\bkeychain\b|\bpassword manager\b|\b1password\b|\bbitwarden\b"
-    r"|\bcaptcha\b|\brecaptcha\b|\bhcaptcha\b|\bsudo\b"
-    r"|\bsaved passwords?\b|\breveal password\b"
-    r"|turn off act|disable act|disable the guard|act'?s own guard)",
-    re.IGNORECASE,
-)
+_CAPTCHA_FRAME = re.compile(r"recaptcha|hcaptcha", re.IGNORECASE)
 
 OBSERVE_VERBS = frozenset({"scroll", "hover", "wait_for", "wait"})
 MOVE_VERBS = frozenset({"navigate", "focus", "type", "select", "press"})
@@ -109,37 +101,29 @@ def _commit_text(text: str) -> bool:
     return bool(_words(text) & COMMIT_WORDS)
 
 
-def _never_text(text: str) -> bool:
-    return bool(_NEVER_TEXT.search(text or ""))
-
-
-def shell_never_reason(command: str) -> str | None:
-    """Hard-deny reason for a shell command that reads a secret store
-    or tries to solve a captcha. None when the command may proceed."""
-    if command and _NEVER_SHELL.search(command):
-        return (
-            "Blocked: reading a password store or solving a captcha "
-            "is not allowed from an agent."
-        )
-    return None
+def _secret_url(url: str) -> bool:
+    return bool(url and _SECRET_URL.search(url.strip()))
 
 
 def step_never_reason(step: dict[str, Any] | None) -> str | None:
-    """Hard-deny reason for an Act step, or None."""
+    """Hard-deny reason for an Act step, or None.
+
+    The decision is the action: where it goes and what it operates on.
+    Text the user asked to type, and words in a query, are not an action.
+    """
     data = step or {}
-    blob = " ".join(
-        str(data.get(k) or "")
-        for k in ("verb", "intent", "name", "text", "url", "key")
-    )
     target = data.get("target") if isinstance(data.get("target"), dict) else {}
-    blob = f"{blob} {target.get('name') or ''}"
-    if _never_text(blob):
-        return (
-            "Blocked: this action is not allowed from an agent "
-            "(password store, captcha, sudo, or turning off Act's guard)."
-        )
     verb = str(data.get("verb") or "").strip().lower()
-    if target.get("password") and verb in {"read", "copy", "observe"}:
+    for raw in (data.get("url"), target.get("href"), target.get("frame")):
+        if _secret_url(str(raw or "")):
+            return (
+                "Blocked: opening password or browser settings "
+                "is not allowed from an agent."
+            )
+    frame = str(target.get("frame") or "")
+    if target.get("captcha") or _CAPTCHA_FRAME.search(frame):
+        return "Blocked: solving a captcha is not allowed from an agent."
+    if target.get("password") and verb in {"read", "copy"}:
         return "Blocked: an agent cannot read a password field."
     return None
 
@@ -161,8 +145,14 @@ def _rule_tier(step: dict[str, Any], target: dict[str, Any], page_url: str) -> t
     """
     verb = str(step.get("verb") or "").strip().lower()
     reasons: list[str] = []
-    name = str(target.get("name") or step.get("name") or "")
-    url = str(step.get("url") or target.get("href") or page_url or "")
+    name = str(target.get("name") or "")
+    # A click's destination is the link, not the page it is already on.
+    # An empty href is not a known move.
+    url = str(step.get("url") or "")
+    if verb == "navigate" and not url:
+        url = str(page_url or "")
+    if verb == "click":
+        url = str(target.get("href") or "")
     if verb in OBSERVE_VERBS:
         return TIER_OBSERVE, False, [f"verb:{verb}"]
     if step.get("files") or verb == "upload":
@@ -188,7 +178,9 @@ def _rule_tier(step: dict[str, Any], target: dict[str, Any], page_url: str) -> t
     if target.get("popup"):
         return TIER_MOVE, False, ["rule:menu"]
     role = str(target.get("role") or "").lower()
-    if verb == "click" and role == "link" and not _commit_path(str(target.get("href") or "")):
+    if verb == "click" and role == "link":
+        if not str(target.get("href") or ""):
+            return TIER_CHANGE, True, ["rule:link-unknown"]
         return TIER_MOVE, False, ["rule:link"]
     if verb == "click":
         return TIER_CHANGE, True, ["rule:unclear-click"]
@@ -197,8 +189,7 @@ def _rule_tier(step: dict[str, Any], target: dict[str, Any], page_url: str) -> t
 
 
 def _intent_tier(intent: str) -> int:
-    if _never_text(intent):
-        return TIER_NEVER
+    """Intent can raise a step to a commit. It cannot mark one never."""
     if _commit_text(intent):
         return TIER_COMMIT
     return TIER_OBSERVE

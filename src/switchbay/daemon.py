@@ -1187,6 +1187,9 @@ _FRONTEND_MISSING_HTML = """\
 
 
 def build_app(workspace: Path) -> web.Application:
+    # This process owns the Act browser. Seats forward their calls.
+    from . import act_browser
+    act_browser.claim_owner()
     # _origin_guard rejects any request whose Origin/Host isn't loopback
     # (drive-by websites + DNS-rebinding); see the middleware above.
     app = web.Application(middlewares=[_origin_guard])
@@ -1395,6 +1398,8 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/web-policy", handle_web_policy_post)
     app.router.add_get("/api/act-policy", handle_act_policy_get)
     app.router.add_post("/api/act-policy", handle_act_policy_post)
+    from .httpapi.act_call import handle_act_call
+    app.router.add_post("/api/act", handle_act_call)
     app.router.add_get(
         "/api/packs/{name}/files/{path:.*}", handle_pack_file,
     )

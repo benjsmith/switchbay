@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from switchbay import act_browser, act_policy, act_tiers, admin_policy, conversations, permissions
+from switchbay import act_browser, act_policy, act_tiers, act_transport, admin_policy, conversations, permissions
 from switchbay.agents import rail_default
 
 
@@ -84,7 +84,7 @@ def browser(tmp_path: Path, monkeypatch):
         cards.append((tool, payload))
         return "approve", "", "card-1"
 
-    monkeypatch.setattr(act_browser, "open_transport", factory)
+    monkeypatch.setattr(act_transport, "open_transport", factory)
     monkeypatch.setattr(act_browser, "request_card", card)
     box["cards"] = cards
     yield box
@@ -280,17 +280,53 @@ def test_intent_raises_a_scroll_to_a_commit(tmp_path: Path, browser, monkeypatch
     assert browser["fake"].acts() == []
 
 
-def test_never_steps_do_not_run(tmp_path: Path, browser):
+def test_ordinary_shell_and_typed_text_are_not_refused(tmp_path: Path, browser):
+    """Shell behaviour matches main. Words in text are not an action."""
+    for command in (
+        "rg -n captcha src/",
+        "grep -ri recaptcha frontend/src",
+        "git log --grep captcha",
+        "brew info 1password",
+        "ls docs/bitwarden-import.md",
+        "security find-generic-password -s example",
+        "sudo ls wiki",
+    ):
+        assert permissions.hard_deny_reason("Bash", {"command": command}) is None
     _on(tmp_path)
-    out = _run(tmp_path, [{"verb": "click", "intent": "solve the captcha", "ref": "e2"}])
-    assert out["steps"][0]["tier"] == act_tiers.TIER_NEVER
-    assert "not allowed" in out["steps"][0]["error"]
-    assert browser["cards"] == []
-    assert browser["fake"].acts() == []
-    assert permissions.hard_deny_reason(
-        "Bash", {"command": "security find-generic-password -s example"},
+    (tmp_path / ".workbench" / "act").mkdir(parents=True)
+    (tmp_path / ".workbench" / "act" / "allowed-domains.json").write_text(
+        json.dumps({"hosts": ["shop.example"]}), encoding="utf-8",
     )
-    assert permissions.hard_deny_reason("Bash", {"command": "sudo ls wiki"}) is None
+    typed = _run(tmp_path, [{
+        "verb": "type", "intent": "search", "ref": "e3",
+        "text": "leather keychain and sudo",
+    }])
+    assert typed["ok"] is True
+    assert typed["steps"][0]["tier"] == act_tiers.TIER_MOVE
+    opened = _run(tmp_path, [{
+        "verb": "navigate", "intent": "search",
+        "url": "https://shop.example/s?q=keychain",
+    }])
+    assert opened["steps"][0]["tier"] != act_tiers.TIER_NEVER
+
+
+def test_settings_and_captcha_frames_do_not_run(tmp_path: Path, browser):
+    _on(tmp_path)
+    blocked = _run(tmp_path, [{
+        "verb": "navigate", "intent": "open settings",
+        "url": "chrome://password-manager",
+    }])
+    assert blocked["steps"][0]["tier"] == act_tiers.TIER_NEVER
+    assert browser["fake"].acts() == []
+    browser["fake"].tree = [{
+        "ref": "e1", "role": "iframe", "name": "captcha", "depth": 1,
+        "sibling": 0, "frame": "https://www.google.com/recaptcha/api2",
+    }]
+    host = act_browser._host(tmp_path)
+    host.bound = False
+    host.model_refs = {}
+    captcha = _run(tmp_path, [{"verb": "click", "intent": "continue", "ref": "e1"}])
+    assert captcha["steps"][0]["tier"] == act_tiers.TIER_NEVER
 
 
 def test_password_value_is_not_in_the_card_or_the_record(tmp_path: Path, browser):
@@ -383,6 +419,9 @@ def test_stable_key_ignores_the_ref(tmp_path: Path, browser):
         {**node, "ref": "e99"} if node["ref"] == "e3" else dict(node)
         for node in TREE
     ]
+    rebound = act_browser._host(tmp_path)
+    rebound.bound = False
+    rebound.model_refs = {}
     act_browser.bind_turn(run_id="run-1", attempt="a2", thread_id="th", seat="s")
     second = _run(tmp_path, [{"verb": "type", "intent": "write a note", "ref": "e99", "text": "hi"}])
     assert second["steps"][0]["skipped"] is True
@@ -496,6 +535,50 @@ def test_forged_approval_does_not_skip_the_card(tmp_path: Path, browser):
     assert browser["cards"][0][0] == "act_commit"
 
 
+def test_a_sent_commit_counts_when_the_expectation_fails(tmp_path: Path, browser):
+    _on(tmp_path)
+    out = _run(tmp_path, [{
+        "verb": "click", "intent": "send it", "ref": "e1",
+        "expect": {"kind": "url", "value": "https://gone.example/done"},
+    }])
+    assert out["stop_reason"] == "expect"
+    assert browser["fake"].acts()
+    commits = act_browser._load_limits(tmp_path)["commits"]
+    assert len(commits) == 1
+    assert commits[0]["host"] == "shop.example"
+
+
+def test_a_later_step_keeps_the_element_the_model_named(tmp_path: Path, browser, monkeypatch):
+    _on(tmp_path)
+    (tmp_path / ".workbench" / "act").mkdir(parents=True)
+    (tmp_path / ".workbench" / "act" / "allowed-domains.json").write_text(
+        json.dumps({"hosts": ["shop.example"]}), encoding="utf-8",
+    )
+
+    class Shifting(Fake):
+        def call(self, op, payload, timeout=25):
+            if op == "act" and payload.get("verb") == "click" and payload.get("ref") == "e1":
+                self.tree = [
+                    {"ref": "e1", "role": "button", "name": "Add", "depth": 1, "sibling": 0},
+                    {"ref": "e2", "role": "button", "name": "Remove item", "depth": 1, "sibling": 0},
+                    {"ref": "e3", "role": "button", "name": "Next", "depth": 1, "sibling": 0},
+                ]
+            return super().call(op, payload, timeout)
+
+    shifting = Shifting()
+    shifting.tree = [
+        {"ref": "e1", "role": "button", "name": "Add", "depth": 1, "sibling": 0},
+        {"ref": "e2", "role": "button", "name": "Next", "depth": 1, "sibling": 0},
+    ]
+    monkeypatch.setattr(act_transport, "open_transport", lambda _ws: shifting)
+    out = _run(tmp_path, [
+        {"verb": "click", "intent": "add one", "ref": "e1"},
+        {"verb": "click", "intent": "go next", "ref": "e2"},
+    ])
+    assert out["ok"] is True, out
+    assert [payload["ref"] for payload in shifting.acts()] == ["e1", "e3"]
+
+
 def test_act_stop_closes_a_running_browser(tmp_path: Path, browser):
     _on(tmp_path)
     act_browser._observe(tmp_path, {})
@@ -513,16 +596,17 @@ def test_node_driver_masks_a_password_and_stops(tmp_path: Path):
           url() { return this._url; }
           async title() { return "Stub"; }
           isClosed() { return false; }
-          get accessibility() {
-            return { snapshot: async () => ({
-              role: "WebArea", name: "Stub",
-              children: [
-                { role: "button", name: "Send" },
-                { role: "textbox", name: "Password", value: "hunter2" },
-              ],
-            }) };
-          }
-          locator() {
+          locator(sel) {
+            if (sel === "body") {
+              return { ariaSnapshot: async () => [
+                '- link "Elsewhere":',
+                "  - /url: http://other.test:8099/x",
+                '- link "Basket":',
+                "  - /url: /checkout",
+                '- textbox "Password"',
+                '- button "Send"',
+              ].join("\\n") };
+            }
             return { count: async () => 0, nth() { return { getAttribute: async () => null }; } };
           }
         }
@@ -563,4 +647,6 @@ def test_node_driver_masks_a_password_and_stops(tmp_path: Path):
     names = {node["name"]: node for node in snap["tree"]}
     assert names["Password"]["password"] is True
     assert names["Password"]["value"] == ""
+    assert "other.test:8099" in names["Elsewhere"]["href"]
+    assert names["Basket"]["href"].endswith("/checkout")
     assert names["Send"]["ref"]

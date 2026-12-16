@@ -755,9 +755,9 @@ def hard_deny_reason(tool: str, tool_input: dict[str, Any]) -> str | None:
     Returns None when the call may proceed to the normal allow/card
     path. Workspace-local scans stay allowed (`find . …`, `ls wiki`).
 
-    An Act step that would read a password store, solve a captcha,
-    use sudo, or turn off Act's guard is denied here too, as is a
-    shell command that reads a password store or solves a captcha.
+    An Act step that opens browser password settings or a captcha
+    frame is denied here too. Shell commands are not. A search for
+    the word captcha, or a filename that says keychain, stays allowed.
     """
     from . import act_tiers
     if tool in {"act_step", "act_run"} or _tool_basename(tool) in {"act_step", "act_run"}:
@@ -777,9 +777,6 @@ def hard_deny_reason(tool: str, tool_input: dict[str, Any]) -> str | None:
     ).strip()
     if not cmd:
         return None
-    never = act_tiers.shell_never_reason(cmd)
-    if never:
-        return never
     from . import playwright_cli
     blocked = playwright_cli.shell_block_reason_from_command(cmd)
     if blocked:

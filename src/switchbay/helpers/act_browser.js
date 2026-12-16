@@ -99,11 +99,28 @@ function nodeFromAria(role, name, depth, extra) {
   };
 }
 
-function parseAriaYaml(yaml) {
+function resolveHref(href, pageUrl) {
+  const text = String(href || "").trim().replace(/^["']|["']$/g, "");
+  if (!text) return "";
+  try {
+    return new URL(text, pageUrl || "https://invalid.local/").href;
+  } catch (_err) {
+    return text;
+  }
+}
+
+// Playwright 1.65.1 aria snapshots put a link's destination on the next
+// line: `  - /url: https://example.test/checkout`.
+function parseAriaYaml(yaml, pageUrl) {
   const nodes = [];
   seq = 0;
   const lines = String(yaml || "").split(/\n/);
   for (const line of lines) {
+    const urlLine = /^\s*-\s+\/url:\s*(.+)$/.exec(line);
+    if (urlLine) {
+      if (nodes.length) nodes[nodes.length - 1].href = resolveHref(urlLine[1], pageUrl);
+      continue;
+    }
     const match = /^(\s*)-\s+([A-Za-z][\w-]*)(?:\s+"([^"]*)")?(.*)$/.exec(line);
     if (!match) continue;
     const depth = Math.floor(match[1].length / 2);
@@ -113,31 +130,40 @@ function parseAriaYaml(yaml) {
     if (role === "text" && !name) continue;
     nodes.push(nodeFromAria(role, name, depth, {
       password: /password/i.test(rest),
-      submit: role === "button" && /submit/i.test(rest + " " + name),
       popup: /haspopup/i.test(rest),
     }));
   }
   return assignSiblings(nodes);
 }
 
-function flattenAccessibility(node, depth, out) {
-  if (!node || typeof node !== "object") return;
-  const role = String(node.role || "").toLowerCase();
-  const name = String(node.name || "");
-  if (role && role !== "none" && role !== "generic") {
-    const password = !!(node.password) || PASSWORD_NAME.test(name);
-    out.push(nodeFromAria(role, name, depth, {
-      password: password,
-      value: password ? "" : (typeof node.value === "string" ? node.value : ""),
-      submit: !!(node.submit),
-      popup: !!(node.popup) || node.haspopup === true,
-      href: typeof node.url === "string" ? node.url : "",
-      frame: typeof node.frame === "string" ? node.frame : "",
-      form: typeof node.form === "string" ? node.form : "",
-    }));
+function controlFacts(el) {
+  const form = el && el.form;
+  const type = String((el && el.type) || "");
+  let href = "";
+  try {
+    const anchor = el && el.closest ? el.closest("a") : null;
+    href = (anchor && anchor.href) || "";
+  } catch (_err) {
+    href = "";
   }
-  const children = Array.isArray(node.children) ? node.children : [];
-  for (const child of children) flattenAccessibility(child, depth + 1, out);
+  let frame = "";
+  try {
+    const doc = el && el.ownerDocument;
+    frame = (doc && doc.defaultView && doc.defaultView.location && doc.defaultView.location.href) || "";
+  } catch (_err) {
+    frame = "cross-origin";
+  }
+  return {
+    form: form ? (form.getAttribute("name") || form.id || "form") : "",
+    type: type,
+    // A button with no type defaults to submit. `el.type` reports that;
+    // the missing attribute does not.
+    submit: !!(form && (type === "submit" || type === "image")),
+    href: href,
+    password: type === "password",
+    frame: frame,
+    popup: (el && el.getAttribute && el.getAttribute("aria-haspopup")) || "",
+  };
 }
 
 async function passwordNameSet(current) {
@@ -171,13 +197,11 @@ function maskPasswords(nodes, names) {
 async function snapshot(current, depth) {
   seq = 0;
   let nodes = [];
-  if (current.accessibility && typeof current.accessibility.snapshot === "function") {
-    const tree = await current.accessibility.snapshot({ interestingOnly: false });
-    flattenAccessibility(tree, 0, nodes);
-    nodes = assignSiblings(nodes);
-  } else if (typeof current.locator === "function") {
+  let pageUrl = "";
+  try { pageUrl = typeof current.url === "function" ? current.url() : ""; } catch (_err) { pageUrl = ""; }
+  if (typeof current.locator === "function") {
     const yaml = await current.locator("body").ariaSnapshot();
-    nodes = parseAriaYaml(yaml);
+    nodes = parseAriaYaml(yaml, pageUrl);
   }
   const names = await passwordNameSet(current);
   maskPasswords(nodes, names);
@@ -202,30 +226,14 @@ async function inspect(current, ref) {
       ? current.getByRole(known.role, { name: known.name }).nth(known.sibling)
       : null;
     if (loc && typeof loc.evaluate === "function") {
-      const extra = await loc.evaluate((el) => {
-        const form = el.form;
-        const doc = el.ownerDocument;
-        let frame = "";
-        try {
-          frame = (doc && doc.defaultView && doc.defaultView.location && doc.defaultView.location.href) || "";
-        } catch (_err) {
-          frame = "cross-origin";
-        }
-        return {
-          form: form ? (form.getAttribute("name") || form.id || "") : "",
-          type: el.getAttribute("type") || "",
-          frame: frame,
-          popup: el.getAttribute("aria-haspopup") || "",
-        };
-      });
+      const extra = await loc.evaluate(controlFacts);
       if (extra.form) info.form = extra.form;
-      if (extra.type === "password" || extra.type === "submit") {
-        if (extra.type === "password") {
-          info.password = true;
-          info.value = "";
-        }
-        if (extra.type === "submit") info.submit = true;
+      if (extra.password) {
+        info.password = true;
+        info.value = "";
       }
+      if (extra.submit) info.submit = true;
+      if (extra.href) info.href = extra.href;
       if (extra.frame) info.frame = extra.frame;
       if (extra.popup) info.popup = true;
     }
@@ -435,7 +443,11 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  process.stderr.write(String(err && err.message ? err.message : err) + "\n");
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    process.stderr.write(String(err && err.message ? err.message : err) + "\n");
+    process.exit(1);
+  });
+}
+
+module.exports = { parseAriaYaml, controlFacts, resolveHref };

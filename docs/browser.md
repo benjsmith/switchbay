@@ -121,6 +121,15 @@ reversible change does not need a new approval, in
 {"hosts": ["example.com"]}
 ```
 
+To make every action on a site ask for approval, add
+`.workbench/act/site-policy.json`. The number is how carefully that
+site is treated. `3` means every action asks, including a scroll.
+It cannot make a send or a payment ask less often.
+
+```json
+{"raise": {"shop.example": 3}}
+```
+
 A commit on those sites still asks. Ten actions a second, twenty
 commit approvals an hour, or five commits a day on one site pauses
 and asks before continuing.
