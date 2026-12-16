@@ -156,6 +156,7 @@ async def handle_permission_request(request: web.Request) -> web.Response:
         "decision": decision,
         "remember": rec.remember,
         "pattern": rec.pattern,
+        "req_id": rec.req_id,
     }
     why = permissions.deny_reason_for_agent(rec, decision)
     if why:

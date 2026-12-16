@@ -139,8 +139,11 @@ def copilot_schema_violations(node: Any, path: str = "$") -> list[str]:
     return found
 
 
-def _list_tools(allowed: list[str]) -> dict[str, Any]:
+def _list_tools(allowed: list[str], workspace: Path | None = None) -> dict[str, Any]:
     from . import playwright_cli, tools  # lazy import; see module docstring
+    if workspace is not None:
+        from . import act_browser
+        allowed = act_browser.visible_tools(workspace, list(allowed))
     browser_on = playwright_cli.browser_use_enabled()
     out: list[dict[str, Any]] = []
     for name in allowed:
@@ -329,14 +332,16 @@ def main() -> int:
             # No id, no response needed — client handshake completion.
             pass
         elif method == "tools/list":
-            _send(_ok(msg_id, _list_tools(allowed)))
+            _send(_ok(msg_id, _list_tools(allowed, workspace)))
         elif method == "tools/call":
             params = msg.get("params") or {}
             tname = str(params.get("name") or "")
             targs = params.get("arguments") or {}
             if not isinstance(targs, dict):
                 targs = {}
-            if tname not in allowed:
+            from . import act_browser
+            visible = act_browser.visible_tools(workspace, list(allowed))
+            if tname not in visible:
                 _send(_ok(msg_id, {
                     "content": [{
                         "type": "text",
@@ -346,6 +351,15 @@ def main() -> int:
                 }))
                 continue
             from . import playwright_cli
+            if tname in act_browser.TOOL_NAMES and not act_browser.browser_enabled(workspace):
+                _send(_ok(msg_id, {
+                    "content": [{
+                        "type": "text",
+                        "text": "Browser use is off for this workspace.",
+                    }],
+                    "isError": True,
+                }))
+                continue
             if (
                 tname == playwright_cli.TOOL_NAME
                 and not playwright_cli.browser_use_enabled()

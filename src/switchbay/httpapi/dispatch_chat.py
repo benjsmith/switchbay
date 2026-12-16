@@ -456,6 +456,7 @@ async def _dispatch_chat(
         log.exception("act policy prompt skipped")
         act_warn, act_names = None, ()
     if act_names:
+        palette_names.update(act_names)
         tools_for_provider = [
             *tools_for_provider,
             *rail_default.compile_tool_specs(
@@ -477,6 +478,14 @@ async def _dispatch_chat(
     # earlier attempt already ran is not run again.
     ledger = await asyncio.to_thread(
         tool_calls.Ledger, workspace, run_id, tool_calls.new_attempt(),
+    )
+    from switchbay import act_browser
+    act_browser.bind_turn(
+        run_id=run_id,
+        attempt=ledger.attempt,
+        thread_id=thread_id,
+        provider=str(pid or ""),
+        model=str(model or ""),
     )
     loop_hits = 0
     wiki_cites: list[str] = []

@@ -2,8 +2,9 @@
 
 Both default off. While they are off, the rail prompt object and the
 compiled tool list match the build with no policy file. Guidance is
-appended only for an interactive turn with a mode on. No Act driver
-is registered, so the tool list stays the same even when a mode is on.
+appended only for an interactive turn with a mode on. The default
+compiler does not grow when a mode is on; the turn adds the browser
+driver's tools only then.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from switchbay import act_policy, admin_policy, daemon, routing_status, workspaces
+from switchbay import act_browser, act_policy, admin_policy, daemon, routing_status, workspaces
 from switchbay.agents import rail_default
 
 
@@ -57,11 +58,13 @@ def test_off_prompt_and_tools_match_main(tmp_path: Path):
     assert not any(name.startswith("act_") for name in tools)
     assert [t["name"] for t in rail_default.tools_for_provider(local=False)] == tools
     assert [t["name"] for t in rail_default.tools_for_provider(local=True)] == local_tools
-    # A saved on-state still does not change the compiler: no driver yet.
+    # The default compiler stays put. A turn with Browser use on receives
+    # the driver tools; Computer use alone does not.
     act_policy.save(tmp_path, browser=True, computer=True)
     assert [t["name"] for t in rail_default.tools_for_provider(local=False)] == tools
     assert [t["name"] for t in rail_default.tools_for_provider(local=True)] == local_tools
-    assert act_policy.tool_names_for(True, True) == ()
+    assert act_policy.tool_names_for(True, True) == act_browser.TOOL_NAMES
+    assert act_policy.tool_names_for(False, True) == ()
 
 
 def test_background_turn_does_not_read_policy(tmp_path: Path, monkeypatch):
@@ -93,7 +96,7 @@ def test_guidance_only_for_the_mode_that_is_on(tmp_path: Path, monkeypatch):
     assert "API or a CLI" in prompt
     assert "pixels last" in prompt
     assert warn is None
-    assert names == ()
+    assert names == act_browser.TOOL_NAMES
 
     act_policy.save(tmp_path, browser=False, computer=True)
     prompt, _, _ = act_policy.prepare_turn(

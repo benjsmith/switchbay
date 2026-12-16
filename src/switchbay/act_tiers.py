@@ -1,0 +1,269 @@
+"""Risk tier for one Act step.
+
+Three inputs, and the highest tier wins: rules on the element and the
+step, the model's stated intent, and a site policy that can only raise
+the tier. An unclear click is a reversible change on a host the task
+may use, and a commit on any other host.
+
+Tiers: 0 observe, 1 move, 2 reversible change, 3 commit, 4 never.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlparse
+
+TIER_OBSERVE = 0
+TIER_MOVE = 1
+TIER_CHANGE = 2
+TIER_COMMIT = 3
+TIER_NEVER = 4
+
+# Accessible-name and intent words that make a step a commit.
+# Matched as whole words. Equivalents stay in this one tuple.
+COMMIT_WORDS = frozenset({
+    "send", "post", "publish", "submit", "pay", "buy", "purchase",
+    "order", "delete", "remove", "confirm", "share", "invite",
+    "accept", "agree", "checkout", "subscribe", "transfer",
+    "withdraw", "donate",
+    "envoyer", "senden", "supprimer", "löschen", "loeschen",
+    "acheter", "kaufen", "pagar", "bezahlen", "publier", "publizieren",
+    "accepter", "akzeptieren", "partager", "teilen",
+})
+
+# Paths that are commits even when the control has a bland name.
+COMMIT_PATH_MARKS = (
+    "/checkout", "/payment", "/payments", "/billing", "/pay",
+    "/account/settings", "/account-settings", "/settings/account",
+)
+
+PAYMENT_FRAME_MARKS = (
+    "js.stripe.com", "checkout.stripe.com", "paypal.com",
+    "braintree", "checkout.com",
+)
+
+_WORD = re.compile(r"[a-z0-9]+(?:'[a-z]+)?", re.IGNORECASE)
+
+# Shell commands that read a secret store or solve a captcha.
+# `sudo` in a shell stays on the existing approval card: hard-denying
+# it would change calls that today can be approved.
+_NEVER_SHELL = re.compile(
+    r"(?:security\s+(?:find-generic-password|find-internet-password|dump-keychain))"
+    r"|(?:\b(?:op|bw|pass)\s+(?:read|get|show|item)\b)"
+    r"|(?:\b1password\b|\bbitwarden\b)"
+    r"|(?:\bcaptcha\b|\brecaptcha\b|\bhcaptcha\b)",
+    re.IGNORECASE,
+)
+
+_NEVER_TEXT = re.compile(
+    r"(?:\bkeychain\b|\bpassword manager\b|\b1password\b|\bbitwarden\b"
+    r"|\bcaptcha\b|\brecaptcha\b|\bhcaptcha\b|\bsudo\b"
+    r"|\bsaved passwords?\b|\breveal password\b"
+    r"|turn off act|disable act|disable the guard|act'?s own guard)",
+    re.IGNORECASE,
+)
+
+OBSERVE_VERBS = frozenset({"scroll", "hover", "wait_for", "wait"})
+MOVE_VERBS = frozenset({"navigate", "focus", "type", "select", "press"})
+
+
+@dataclass(frozen=True)
+class Tier:
+    level: int
+    unclear: bool
+    host: str
+    new_host: bool
+    reasons: tuple[str, ...]
+
+
+def host_of(url: str) -> str:
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    if "://" not in raw:
+        raw = "https://" + raw
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return ""
+    return (parsed.hostname or "").lower()
+
+
+def _path_of(url: str) -> str:
+    raw = (url or "").strip()
+    if "://" not in raw and raw:
+        raw = "https://" + raw
+    try:
+        return urlparse(raw).path or "/"
+    except ValueError:
+        return "/"
+
+
+def _words(text: str) -> set[str]:
+    return {m.group(0).lower() for m in _WORD.finditer(text or "")}
+
+
+def _commit_text(text: str) -> bool:
+    return bool(_words(text) & COMMIT_WORDS)
+
+
+def _never_text(text: str) -> bool:
+    return bool(_NEVER_TEXT.search(text or ""))
+
+
+def shell_never_reason(command: str) -> str | None:
+    """Hard-deny reason for a shell command that reads a secret store
+    or tries to solve a captcha. None when the command may proceed."""
+    if command and _NEVER_SHELL.search(command):
+        return (
+            "Blocked: reading a password store or solving a captcha "
+            "is not allowed from an agent."
+        )
+    return None
+
+
+def step_never_reason(step: dict[str, Any] | None) -> str | None:
+    """Hard-deny reason for an Act step, or None."""
+    data = step or {}
+    blob = " ".join(
+        str(data.get(k) or "")
+        for k in ("verb", "intent", "name", "text", "url", "key")
+    )
+    target = data.get("target") if isinstance(data.get("target"), dict) else {}
+    blob = f"{blob} {target.get('name') or ''}"
+    if _never_text(blob):
+        return (
+            "Blocked: this action is not allowed from an agent "
+            "(password store, captcha, sudo, or turning off Act's guard)."
+        )
+    verb = str(data.get("verb") or "").strip().lower()
+    if target.get("password") and verb in {"read", "copy", "observe"}:
+        return "Blocked: an agent cannot read a password field."
+    return None
+
+
+def _commit_path(url: str) -> bool:
+    path = _path_of(url).lower()
+    return any(mark in path for mark in COMMIT_PATH_MARKS)
+
+
+def _payment_frame(target: dict[str, Any]) -> bool:
+    frame = str(target.get("frame") or "").lower()
+    return any(mark in frame for mark in PAYMENT_FRAME_MARKS)
+
+
+def _rule_tier(step: dict[str, Any], target: dict[str, Any], page_url: str) -> tuple[int, bool, list[str]]:
+    """(tier, unclear, reasons) from the element and the verb.
+
+    ``unclear`` is a click or key whose effect the rules cannot name.
+    """
+    verb = str(step.get("verb") or "").strip().lower()
+    reasons: list[str] = []
+    name = str(target.get("name") or step.get("name") or "")
+    url = str(step.get("url") or target.get("href") or page_url or "")
+    if verb in OBSERVE_VERBS:
+        return TIER_OBSERVE, False, [f"verb:{verb}"]
+    if step.get("files") or verb == "upload":
+        return TIER_COMMIT, False, ["rule:upload"]
+    if _payment_frame(target):
+        return TIER_COMMIT, False, ["rule:payment-frame"]
+    if target.get("password") and verb in {"type", "fill"}:
+        return TIER_COMMIT, False, ["rule:password-field"]
+    if target.get("submit") or (verb == "press" and str(step.get("key") or "").lower() in {"enter", "return"} and target.get("form_focused", True)):
+        return TIER_COMMIT, False, ["rule:submit"]
+    if _commit_text(name):
+        return TIER_COMMIT, False, ["rule:name"]
+    if _commit_path(url) and verb in {"navigate", "click"}:
+        return TIER_COMMIT, False, ["rule:path"]
+    if verb == "navigate":
+        return TIER_MOVE, False, ["verb:navigate"]
+    if verb == "press" and str(step.get("key") or "").lower() in {"enter", "return"} and target.get("form_focused") is False:
+        return TIER_MOVE, False, ["verb:press"]
+    if verb in {"type", "select", "focus"}:
+        return TIER_MOVE, False, [f"verb:{verb}"]
+    if verb == "press":
+        return TIER_MOVE, False, ["verb:press"]
+    if target.get("popup"):
+        return TIER_MOVE, False, ["rule:menu"]
+    role = str(target.get("role") or "").lower()
+    if verb == "click" and role == "link" and not _commit_path(str(target.get("href") or "")):
+        return TIER_MOVE, False, ["rule:link"]
+    if verb == "click":
+        return TIER_CHANGE, True, ["rule:unclear-click"]
+    reasons.append(f"verb:{verb or 'unknown'}")
+    return TIER_CHANGE, True, reasons
+
+
+def _intent_tier(intent: str) -> int:
+    if _never_text(intent):
+        return TIER_NEVER
+    if _commit_text(intent):
+        return TIER_COMMIT
+    return TIER_OBSERVE
+
+
+def _policy_floor(host: str, policy: dict[str, Any] | None) -> int:
+    """A user site policy may raise the tier. It cannot lower one."""
+    if not policy or not host:
+        return TIER_OBSERVE
+    raise_map = policy.get("raise") if isinstance(policy, dict) else None
+    if not isinstance(raise_map, dict):
+        return TIER_OBSERVE
+    raw = raise_map.get(host)
+    try:
+        level = int(raw)
+    except (TypeError, ValueError):
+        return TIER_OBSERVE
+    if level < TIER_OBSERVE:
+        return TIER_OBSERVE
+    if level > TIER_NEVER:
+        return TIER_NEVER
+    return level
+
+
+def classify(
+    step: dict[str, Any],
+    *,
+    target: dict[str, Any] | None = None,
+    page_url: str = "",
+    allowed_hosts: set[str] | None = None,
+    policy: dict[str, Any] | None = None,
+) -> Tier:
+    """The tier to enforce before this step runs."""
+    node = dict(target or {})
+    verb = str(step.get("verb") or "").strip().lower()
+    dest = str(step.get("url") or node.get("href") or "")
+    dest_host = host_of(dest) if verb in {"navigate", "click"} and dest else ""
+    page_host = host_of(page_url)
+    host = dest_host or page_host
+    allowed = {h.lower() for h in (allowed_hosts or set()) if h}
+    new_host = bool(dest_host and dest_host not in allowed and dest_host != page_host)
+
+    if step_never_reason({**step, "target": node}):
+        return Tier(TIER_NEVER, False, host, new_host, ("rule:never",))
+
+    level, unclear, reasons = _rule_tier(step, node, page_url)
+    intent_level = _intent_tier(str(step.get("intent") or ""))
+    if intent_level > level:
+        level = intent_level
+        reasons.append("intent")
+    floor = _policy_floor(host, policy)
+    if floor > level:
+        level = floor
+        reasons.append("policy")
+
+    # Unclear, or a reversible change, becomes a commit off the task's hosts.
+    # No host at all is off the list: the step does not get the benefit
+    # of a domain the user has allowed.
+    if level == TIER_CHANGE and host not in allowed:
+        level = TIER_COMMIT
+        reasons.append("off-domain")
+    if level < TIER_COMMIT and new_host and verb == "navigate":
+        # The new host itself is gated by the once-card. The tier stays
+        # move unless a commit rule already raised it.
+        reasons.append("new-host")
+    if level > TIER_NEVER:
+        level = TIER_NEVER
+    return Tier(level, unclear, host, new_host, tuple(reasons))

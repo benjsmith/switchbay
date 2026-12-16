@@ -92,3 +92,44 @@ same warning is shown if you send a chat message with the mode on.
 An administrator can turn both switches off with `features.computer_use`
 (off in the enterprise profile). That flag does not change Local browser.
 See [Enterprise packaging](enterprise.md).
+
+## Act browser
+
+Browser use starts a separate browser for the workspace. It does not
+use the browser you are signed into. The profile starts empty, with
+no extensions, and downloads land in the workspace. Computer use does
+not start it. With Browser use off, the assistant does not receive
+these tools and the browser does not start.
+
+The assistant reads the page as a list of controls (buttons, fields,
+links) and acts on those. A screenshot is for a surface that list
+cannot describe, such as a drawing or a chart.
+
+Reading, scrolling, and moving around run on their own. A change you
+can undo, on a site this task may use, can be approved once and
+remembered for that site and that kind of action. Sending, paying,
+deleting, posting, uploading, or anything else that cannot be undone
+asks every time, for that exact action, and is never remembered.
+Anything that would read a password store, solve a captcha, or turn
+off these checks is refused.
+
+You can name the sites a task may move around on, and where a
+reversible change does not need a new approval, in
+`.workbench/act/allowed-domains.json`:
+
+```json
+{"hosts": ["example.com"]}
+```
+
+A commit on those sites still asks. Ten actions a second, twenty
+commit approvals an hour, or five commits a day on one site pauses
+and asks before continuing.
+
+A short record of each action is kept in the workspace. Screenshots
+of changes and commits are kept for 30 days. Purging a conversation
+in Settings removes that conversation's records and screenshots.
+
+If the selected model is unlikely to handle Browser use or Computer
+use, the model picker says so, and so does a chat turn with the mode
+on. grok-4.7 does not warn. A local model does, and it is limited to
+reading and moving.

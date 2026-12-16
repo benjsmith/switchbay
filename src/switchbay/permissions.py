@@ -59,6 +59,13 @@ WEB_SEARCH_TOOLS = frozenset({
 RESEARCH_EGRESS_TOOLS = frozenset({
     "research_search", "research_fetch",
 })
+# Act commits, a new browser host, and a limit pause. Once/deny:
+# remember and session are ignored, the same way as web egress.
+# act_change is not here — a reversible change can be remembered
+# per site and verb.
+ACT_PROTECTED_TOOLS = frozenset({
+    "act_commit", "act_navigate", "act_limit",
+})
 CODEX_WEB_SEARCH_SENTINEL = "_codex:web-search"
 
 
@@ -78,14 +85,14 @@ def _tool_basename(tool: str) -> str:
 
 
 def is_protected_egress(tool: str) -> bool:
-    """True for native web search/fetch, research_*, and MCP aliases."""
+    """True for native web search/fetch, research_*, Act commits, and MCP aliases."""
     t = str(tool or "")
-    if t in WEB_SEARCH_TOOLS or t in RESEARCH_EGRESS_TOOLS:
+    if t in WEB_SEARCH_TOOLS or t in RESEARCH_EGRESS_TOOLS or t in ACT_PROTECTED_TOOLS:
         return True
     if t == CODEX_WEB_SEARCH_SENTINEL:
         return True
     base = _tool_basename(t)
-    if base in WEB_SEARCH_TOOLS or base in RESEARCH_EGRESS_TOOLS:
+    if base in WEB_SEARCH_TOOLS or base in RESEARCH_EGRESS_TOOLS or base in ACT_PROTECTED_TOOLS:
         return True
     low = base.lower().replace("-", "_")
     if low in {"websearch", "webfetch", "web_search", "web_fetch"}:
@@ -475,6 +482,14 @@ def pattern_for(tool: str, tool_input: dict[str, Any]) -> str:
             return f"{tool}(*)"
         shown = "Read" if tool in _WORKSPACE_READ_TOOLS else tool
         return f"{shown}({path})"
+    if tool == "act_change":
+        host = str(tool_input.get("host") or "").strip().lower()
+        verb = str(tool_input.get("verb") or "").strip().lower()
+        return f"act-change({host} {verb})"
+    if tool in ACT_PROTECTED_TOOLS:
+        host = str(tool_input.get("host") or "").strip().lower()
+        verb = str(tool_input.get("verb") or tool_input.get("limit") or "").strip().lower()
+        return f"{tool}({host} {verb})"
     if tool == "Orchestration":
         action = str(tool_input.get("action") or "").strip() or "unknown"
         return f"Orchestration({action})"
@@ -740,10 +755,21 @@ def hard_deny_reason(tool: str, tool_input: dict[str, Any]) -> str | None:
     Returns None when the call may proceed to the normal allow/card
     path. Workspace-local scans stay allowed (`find . …`, `ls wiki`).
 
-    `tool` is accepted for call-site symmetry with the permission hook
-    but the decision is based on the shell command string.
+    An Act step that would read a password store, solve a captcha,
+    use sudo, or turn off Act's guard is denied here too, as is a
+    shell command that reads a password store or solves a captcha.
     """
-    _ = tool
+    from . import act_tiers
+    if tool in {"act_step", "act_run"} or _tool_basename(tool) in {"act_step", "act_run"}:
+        reason = act_tiers.step_never_reason(tool_input)
+        if reason is None and isinstance(tool_input.get("steps"), list):
+            for step in tool_input.get("steps") or []:
+                if isinstance(step, dict):
+                    reason = act_tiers.step_never_reason(step)
+                    if reason:
+                        break
+        if reason:
+            return reason
     cmd = str(
         tool_input.get("command")
         or tool_input.get("cmd")
@@ -751,6 +777,9 @@ def hard_deny_reason(tool: str, tool_input: dict[str, Any]) -> str | None:
     ).strip()
     if not cmd:
         return None
+    never = act_tiers.shell_never_reason(cmd)
+    if never:
+        return never
     from . import playwright_cli
     blocked = playwright_cli.shell_block_reason_from_command(cmd)
     if blocked:

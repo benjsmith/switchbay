@@ -700,6 +700,11 @@ def purge_threads(workspace: Path, thread_ids: list[str]) -> dict[str, int]:
         cur = conn.execute(
             f"DELETE FROM threads WHERE id IN ({placeholders})", thread_ids,
         )
+    try:
+        from . import act_browser
+        act_browser.purge_recordings(workspace, list(thread_ids))
+    except Exception:  # noqa: BLE001
+        log.exception("act recording purge failed")
     return {"threads": cur.rowcount, "events": len(event_ids)}
 
 

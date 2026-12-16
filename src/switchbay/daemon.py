@@ -1873,6 +1873,12 @@ def build_app(workspace: Path) -> web.Application:
             pass
     app.on_cleanup.append(_cleanup_children)
 
+    async def _stop_act_browsers(_app: web.Application) -> None:
+        from . import act_browser
+        await asyncio.to_thread(act_browser.stop_all)
+
+    app.on_cleanup.append(_stop_act_browsers)
+
     # Tier-3 conversation memory: drain pending event embeddings on a
     # slow timer. No-op if sqlite-vec / sentence-transformers aren't
     # installed (semantic recall just stays empty in that case). We
