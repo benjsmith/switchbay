@@ -344,11 +344,29 @@ def list_allowed(workspace: Path) -> list[str]:
     return _load_allow(workspace)
 
 
+def list_session_allowed(workspace: Path) -> list[str]:
+    """Session allows for this workspace, in a stable order.
+
+    These last until the daemon restarts. They are not written to disk.
+    """
+    return sorted(_SESSION_ALLOW.get(str(workspace), ()))
+
+
 def revoke(workspace: Path, pattern: str) -> None:
     """Drop one remembered pattern. Settings panel calls this when the
     user wants to take an approval back."""
     cur = _load_allow(workspace)
     _save_allow(workspace, [p for p in cur if p != pattern])
+
+
+def revoke_session(workspace: Path, pattern: str) -> None:
+    """Drop one session allow. The remembered list on disk is left as it is."""
+    bucket = _SESSION_ALLOW.get(str(workspace))
+    if not bucket:
+        return
+    bucket.discard(pattern)
+    if not bucket:
+        _SESSION_ALLOW.pop(str(workspace), None)
 
 
 def add_pattern(workspace: Path, pattern: str) -> list[str]:

@@ -28,6 +28,7 @@ import type { TerminalWsApi } from "./rail/PtyThreadSurface";
 import type { ActiveRun } from "./center/activeRun";
 import { installKeyRegistry, registerChord, registerCombo } from "./keys";
 import { RailSocket, type Mode, type Selection, type ServerMessage, type TabSpec, type WikiHealthReview, type CurateCapReview, type Workspaces } from "./ws";
+import { applyActPolicy, bindActPolicy } from "./lib/actPolicy";
 import { applyWebPolicy, bindWebPolicy, loadWebPolicy } from "./lib/webPolicy";
 import { SelectionProvider } from "./selection/SelectionContext";
 import "./palette.css";    // theme vars + wiki-type palette + shared markdown view
@@ -168,7 +169,14 @@ export default function App() {
   const [selection, setSelectionLocal] = useState<Selection | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => {
-    const onOpen = () => setSettingsOpen(true);
+    const onOpen = (ev: Event) => {
+      setSettingsOpen(true);
+      const section = (ev as CustomEvent<{ section?: string }>).detail?.section;
+      if (section !== "permissions") return;
+      window.setTimeout(() => {
+        document.getElementById("sy-permissions")?.scrollIntoView({ block: "start" });
+      }, 60);
+    };
     window.addEventListener("sy:open-settings", onOpen);
     return () => window.removeEventListener("sy:open-settings", onOpen);
   }, []);
@@ -708,6 +716,7 @@ export default function App() {
       }
       if (msg.type === "hello") {
         bindWebPolicy(msg.workspace, msg.web_policy);
+        bindActPolicy(msg.workspace, msg.act_policy);
         // Just set the workspace; the [workspace] reset effect below
         // clears graph state on a change. (Calling setGraphData inside
         // this updater is a side-effect-in-reducer anti-pattern that
@@ -1329,6 +1338,8 @@ export default function App() {
         );
       } else if (msg.type === "web_policy") {
         applyWebPolicy(msg);
+      } else if (msg.type === "act_policy") {
+        applyActPolicy(msg);
       } else if (msg.type === "permission_request") {
         // Agent's PreToolUse hook (claude-code) is asking the user to
         // approve a tool call that isn't on the static allowlist.
@@ -2092,6 +2103,12 @@ export default function App() {
   }, []);
 
   const onSubmit = (text: string, opts: { n: number; preference?: number }) => {
+    if (/^\/permissions\b/i.test(text.trim())) {
+      window.dispatchEvent(new CustomEvent("sy:open-settings", {
+        detail: { section: "permissions" },
+      }));
+      return;
+    }
     setEntries((e) => [...e, { id: ++idRef.current, source: "user", text }]);
     const payload: {
       type: "user_input"; text: string; n?: number; preference?: number;

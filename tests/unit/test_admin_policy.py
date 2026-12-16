@@ -41,6 +41,7 @@ def test_enterprise_default_allows_copilot_and_local(enterprise_env):
     assert admin_policy.feature_enabled("user_mcp_servers")
     assert not admin_policy.feature_enabled("pi_harness")
     assert not admin_policy.feature_enabled("browser_use")
+    assert not admin_policy.feature_enabled("computer_use")
 
 
 def test_open_profile_allows_hosted_apis(monkeypatch):
@@ -53,6 +54,7 @@ def test_open_profile_allows_hosted_apis(monkeypatch):
     assert admin_policy.feature_enabled("hf_model_download")
     assert admin_policy.feature_enabled("pi_harness")
     assert admin_policy.feature_enabled("browser_use")
+    assert admin_policy.feature_enabled("computer_use")
     assert llmgateway.default_provider_id() == "anthropic"
 
 
@@ -80,11 +82,19 @@ def test_baked_overlay_cannot_reenable_update(tmp_path: Path, monkeypatch):
     baked.write_text(json.dumps({
         "profile": "enterprise",
         "allow_profile_override": False,
-        "features": {"in_app_update": False, "hf_model_download": False},
+        "features": {
+            "in_app_update": False,
+            "hf_model_download": False,
+            "computer_use": False,
+        },
     }), encoding="utf-8")
     overlay = tmp_path / "overlay.json"
     overlay.write_text(json.dumps({
-        "features": {"in_app_update": True, "hf_model_download": True},
+        "features": {
+            "in_app_update": True,
+            "hf_model_download": True,
+            "computer_use": True,
+        },
     }), encoding="utf-8")
     monkeypatch.setenv("SWITCHBAY_INSTALL_ROOT", str(baked.parent))
     monkeypatch.setenv("SWITCHBAY_ADMIN_POLICY", str(overlay))
@@ -93,6 +103,7 @@ def test_baked_overlay_cannot_reenable_update(tmp_path: Path, monkeypatch):
     assert admin_policy.profile() == "enterprise"
     assert not admin_policy.feature_enabled("in_app_update")
     assert not admin_policy.feature_enabled("hf_model_download")
+    assert not admin_policy.feature_enabled("computer_use")
 
 
 def test_skills_allowlist(tmp_path: Path, monkeypatch, enterprise_env):

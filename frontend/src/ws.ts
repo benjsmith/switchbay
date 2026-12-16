@@ -86,6 +86,15 @@ export type Hello = {
    *  /api/threads round-trip. null on a fresh workspace. */
   thread_id?: string | null;
   web_policy?: { enabled: boolean; admin_allows: boolean; requested?: boolean; workspace?: string };
+  act_policy?: {
+    browser: boolean;
+    computer: boolean;
+    admin_allows: boolean;
+    requested_browser?: boolean;
+    requested_computer?: boolean;
+    workspace?: string;
+    model_warning?: string | null;
+  };
 };
 
 export type WebPolicyMsg = {
@@ -94,6 +103,17 @@ export type WebPolicyMsg = {
   enabled: boolean;
   admin_allows: boolean;
   requested?: boolean;
+};
+
+export type ActPolicyMsg = {
+  type: "act_policy";
+  workspace?: string;
+  browser: boolean;
+  computer: boolean;
+  admin_allows: boolean;
+  requested_browser?: boolean;
+  requested_computer?: boolean;
+  model_warning?: string | null;
 };
 
 /** The daemon's focused thread changed (switcher click, + New thread,
@@ -734,7 +754,8 @@ export type ServerMessage =
   | PermissionRequest
   | PermissionResolved
   | OrchestrationHandoff
-  | WebPolicyMsg;
+  | WebPolicyMsg
+  | ActPolicyMsg;
 export type ClientMessage = UserInput | SelectionSet;
 export type Listener = (msg: ServerMessage) => void;
 

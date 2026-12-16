@@ -121,7 +121,12 @@ async function pinGeometry(page: Page, rail: ReturnType<Page["locator"]>, tag: s
   expect(overflowY.scrollH, `${tag} rail scrollHeight`).toBeLessThanOrEqual(overflowY.clientH + 12);
 }
 
-async function gotoApp(page: Page, mode: "zen" | "power") {
+async function openPermissions(scope: ReturnType<Page["locator"]>) {
+  const btn = scope.getByRole("button", { name: "Permissions", exact: true });
+  if ((await btn.getAttribute("aria-expanded")) !== "true") await btn.click();
+}
+
+async function gotoApp(page: Page, mode: "zen" | "power", opts?: { openPill?: boolean }) {
   await page.addInitScript((m) => {
     localStorage.setItem("sy:ui-mode", m);
     try { navigator.serviceWorker?.getRegistrations?.().then((rs) => rs.forEach((r) => r.unregister())); } catch { /* ignore */ }
@@ -138,9 +143,12 @@ async function gotoApp(page: Page, mode: "zen" | "power") {
     throw new Error(`UI did not render (${mode}). body=${html.slice(0, 1500)}`);
   }
   await assertIsolatedHealth(page);
+  if (opts?.openPill) {
+    await page.locator(".sy-zen-pill").click();
+  }
   // Hello WS remounts chrome; wait until the web control is attached
   // and the first paint has settled.
-  await page.locator(".sy-web-policy").first().waitFor({ timeout: 10_000 });
+  await page.getByRole("button", { name: "Permissions", exact: true }).first().waitFor({ timeout: 10_000 });
   await page.waitForTimeout(400);
 }
 
@@ -150,6 +158,7 @@ test("zen floating chat is two columns and shows web on/off", async ({ page }) =
   await expect(box).toBeVisible();
   await expect(box.locator(".sy-zen-chat-left")).toBeVisible();
   await expect(box.locator(".sy-zen-chat-right")).toBeVisible();
+  await openPermissions(box);
   const web = box.locator(".sy-web-policy");
   await expect(web).toBeVisible();
   await expect(web.getByText("Web", { exact: true })).toBeVisible();
@@ -170,6 +179,7 @@ test("zen docked chat pins composer at narrow and wide geometry", async ({ page 
   const rail = page.locator(".sy-zen-surf-body .sy-rail--embedded, .sy-zen-surf-body .sy-rail");
   await expect(rail.first()).toBeVisible();
   await expect(rail.locator(".sy-zen-chat-left")).toHaveCount(0);
+  await openPermissions(rail.first());
   await expect(rail.locator(".sy-web-policy").getByText("Web", { exact: true })).toBeVisible();
   await pinGeometry(page, rail.first(), "short transcript");
 
@@ -199,10 +209,12 @@ test("zen docked chat pins composer at narrow and wide geometry", async ({ page 
 test("web policy toggles, remote updates, workspace switch, failed save", async ({ page }) => {
   await gotoApp(page, "zen");
 
-  const railWeb = page.locator(".sy-web-policy").first();
+  const chat = page.locator(".sy-zen-chatbox").first();
+  await openPermissions(chat);
+  const railWeb = chat.locator(".sy-web-policy");
   await expect(railWeb.getByRole("button", { name: "off" })).toBeVisible();
-  await page.locator(".sy-web-policy").first().getByRole("button", { name: "on" }).click();
-  await expect(page.locator(".sy-web-policy").first().getByRole("button", { name: "on" })).toHaveClass(/sy-web-policy-btn--on/);
+  await railWeb.getByRole("button", { name: "on" }).click();
+  await expect(railWeb.getByRole("button", { name: "on" })).toHaveClass(/sy-web-policy-btn--on/);
 
   const chrome = page.locator(".sy-zen-chrome--top");
   await expect(chrome).toBeVisible();
@@ -228,7 +240,6 @@ test("web policy toggles, remote updates, workspace switch, failed save", async 
     },
   });
   await expect(settingsWeb.getByRole("button", { name: "off" })).toHaveClass(/sy-web-policy-btn--on/);
-  await expect(railWeb.getByRole("button", { name: "off" })).toHaveClass(/sy-web-policy-btn--on/);
 
   await page.request.post(`${BASE}/api/e2e/fail-save`, { data: { fail: true } });
   await settingsWeb.getByRole("button", { name: "on" }).click();
@@ -236,6 +247,8 @@ test("web policy toggles, remote updates, workspace switch, failed save", async 
   await expect(settingsWeb.getByRole("button", { name: "off" })).toHaveClass(/sy-web-policy-btn--on/);
   await page.request.post(`${BASE}/api/e2e/fail-save`, { data: { fail: false } });
   await page.keyboard.press("Escape");
+  await openPermissions(chat);
+  await expect(chat.locator(".sy-web-policy").getByRole("button", { name: "off" })).toHaveClass(/sy-web-policy-btn--on/);
 
   await page.locator(".sy-ws-trigger").click();
   await page.locator(".sy-ws-item").filter({ hasText: "switchbay-e2e-mock-ws-b" }).click();
@@ -246,12 +259,81 @@ test("web policy toggles, remote updates, workspace switch, failed save", async 
     });
     return h.active as string;
   }).toBe(MOCK_WS_B);
-  await expect(page.locator(".sy-web-policy").first().getByRole("button", { name: "on" })).toHaveClass(/sy-web-policy-btn--on/);
+  await openPermissions(page.locator(".sy-zen-chatbox").first());
+  await expect(page.locator(".sy-zen-chatbox .sy-web-policy").getByRole("button", { name: "on" })).toHaveClass(/sy-web-policy-btn--on/);
   await page.locator(".sy-ws-trigger").click();
   await page.locator(".sy-ws-item").filter({ hasText: "switchbay-e2e-mock-ws" }).filter({ hasNotText: "switchbay-e2e-mock-ws-b" }).click();
-  await expect(page.locator(".sy-web-policy").first().getByRole("button", { name: "off" })).toHaveClass(/sy-web-policy-btn--on/);
+  await openPermissions(page.locator(".sy-zen-chatbox").first());
+  await expect(page.locator(".sy-zen-chatbox .sy-web-policy").getByRole("button", { name: "off" })).toHaveClass(/sy-web-policy-btn--on/);
 });
 
+
+async function stubDictation(page: Page) {
+  await page.addInitScript(() => {
+    class FakeRec {
+      lang = "";
+      continuous = false;
+      interimResults = false;
+      onresult: ((ev: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      start() { /* dictation is not exercised */ }
+      stop() { this.onend?.(); }
+    }
+    (window as unknown as { SpeechRecognition: typeof FakeRec }).SpeechRecognition = FakeRec;
+  });
+}
+
+function inside(
+  inner: { x: number; y: number; width: number; height: number } | null,
+  outer: { x: number; y: number; width: number; height: number } | null,
+  label: string,
+) {
+  expect(inner, label).toBeTruthy();
+  expect(outer, "chat box").toBeTruthy();
+  if (!inner || !outer) return;
+  expect(inner.width, label).toBeGreaterThan(8);
+  expect(inner.height, label).toBeGreaterThan(8);
+  expect(inner.x, label).toBeGreaterThanOrEqual(outer.x - 0.5);
+  expect(inner.y, label).toBeGreaterThanOrEqual(outer.y - 0.5);
+  expect(inner.x + inner.width, label).toBeLessThanOrEqual(outer.x + outer.width + 0.5);
+  expect(inner.y + inner.height, label).toBeLessThanOrEqual(outer.y + outer.height + 0.5);
+}
+
+async function assertZenAct(page: Page, oneRow: boolean) {
+  const box = page.locator(".sy-zen-chatbox").first();
+  await expect(box).toBeVisible();
+  const outer = await box.boundingBox();
+  const perm = await box.getByRole("button", { name: "Permissions", exact: true }).boundingBox();
+  const mic = await box.locator(".sy-mic").boundingBox();
+  inside(perm, outer, "Permissions");
+  inside(mic, outer, "dictation");
+  if (oneRow && perm && mic) {
+    const permMid = perm.y + perm.height / 2;
+    const micMid = mic.y + mic.height / 2;
+    expect(Math.abs(permMid - micMid), "mic stays on the Permissions row").toBeLessThan(10);
+  }
+  await box.getByRole("button", { name: "Permissions", exact: true }).click();
+  const browser = await box.getByRole("group", { name: "Browser use" }).boundingBox();
+  const computer = await box.getByRole("group", { name: "Computer use" }).boundingBox();
+  inside(browser, outer, "Browser use");
+  inside(computer, outer, "Computer use");
+  inside(await box.locator(".sy-mic").boundingBox(), outer, "dictation after opening switches");
+}
+
+test("zen desktop keeps browser, computer and the mic inside the chat box", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await stubDictation(page);
+  await gotoApp(page, "zen");
+  await assertZenAct(page, true);
+});
+
+test("zen narrow keeps browser, computer and the mic inside the chat box", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stubDictation(page);
+  await gotoApp(page, "zen", { openPill: true });
+  await assertZenAct(page, false);
+});
 
 test("377px Rail has one header Web control and no overlapping footer controls", async ({ page }) => {
   await page.route("**/api/llm/providers", route => route.fulfill({ json: {
@@ -265,6 +347,8 @@ test("377px Rail has one header Web control and no overlapping footer controls",
   await gotoApp(page, "power");
   await page.addStyleTag({ content: ":root { --rail-w: 377px; }" });
   const rail = page.locator(".sy-shell > .sy-rail");
+  await expect(rail.locator(".sy-rail-head").getByRole("button", { name: "Permissions", exact: true })).toBeVisible();
+  await openPermissions(rail);
   await expect(rail.locator(".sy-web-policy")).toHaveCount(1);
   await expect(rail.locator(".sy-rail-head .sy-web-policy")).toBeVisible();
   await expect(rail.locator(".sy-rail-input-wrap .sy-web-policy")).toHaveCount(0);

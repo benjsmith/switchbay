@@ -187,9 +187,16 @@ async def handle_permission_decide(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 async def handle_permission_allow_list(request: web.Request) -> web.Response:
-    """List remembered allow patterns for the active workspace."""
+    """List allow patterns for the active workspace.
+
+    ``patterns`` are remembered on disk. ``session`` lasts until the
+    daemon restarts.
+    """
     workspace: Path = request.app["workspace"]
-    return web.json_response({"patterns": permissions.list_allowed(workspace)})
+    return web.json_response({
+        "patterns": permissions.list_allowed(workspace),
+        "session": permissions.list_session_allowed(workspace),
+    })
 
 async def handle_permission_pending(request: web.Request) -> web.Response:
     """Snapshot of undecided permission cards. Cards are in-memory only
@@ -312,12 +319,19 @@ async def handle_permission_allow_add(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "patterns": patterns})
 
 async def handle_permission_allow_delete(request: web.Request) -> web.Response:
-    """Drop one remembered pattern via `?pattern=<pat>`."""
+    """Drop one allow via `?pattern=<pat>`.
+
+    ``scope=session`` drops a session allow. Without it, the remembered
+    pattern on disk is dropped and session allows are left as they are.
+    """
     workspace: Path = request.app["workspace"]
     pattern = request.query.get("pattern", "").strip()
     if not pattern:
         return web.json_response({"error": "pattern required"}, status=400)
-    permissions.revoke(workspace, pattern)
+    if request.query.get("scope", "").strip() == "session":
+        permissions.revoke_session(workspace, pattern)
+    else:
+        permissions.revoke(workspace, pattern)
     return web.json_response({"ok": True})
 
 async def handle_web_policy_get(request: web.Request) -> web.Response:
@@ -348,6 +362,45 @@ async def handle_web_policy_post(request: web.Request) -> web.Response:
     web_policy_mod.save(workspace, enabled=want)
     view = web_policy_mod.public_view(workspace)
     await _daemon_ns._broadcast(request.app, protocol.web_policy_state({
+        "workspace": str(workspace),
+        **view,
+    }))
+    return web.json_response({"ok": True, **view})
+
+async def handle_act_policy_get(request: web.Request) -> web.Response:
+    from switchbay import act_policy as act_policy_mod
+    workspace = _daemon_ns._workspace_from_request(request)
+    if isinstance(workspace, web.Response):
+        return workspace
+    return web.json_response(act_policy_mod.view_for_ui(workspace))
+
+async def handle_act_policy_post(request: web.Request) -> web.Response:
+    from switchbay import act_policy as act_policy_mod
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "invalid json"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "invalid json"}, status=400)
+    if "browser" not in body and "computer" not in body:
+        return web.json_response(
+            {"error": "browser or computer required"}, status=400,
+        )
+    workspace = _daemon_ns._workspace_from_request(request, body)
+    if isinstance(workspace, web.Response):
+        return workspace
+    browser = bool(body["browser"]) if "browser" in body else None
+    computer = bool(body["computer"]) if "computer" in body else None
+    turning_on = browser is True or computer is True
+    if turning_on and not act_policy_mod.admin_allows():
+        view = act_policy_mod.view_for_ui(workspace)
+        return web.json_response({
+            "error": "browser use and computer use are disabled by admin policy",
+            **view,
+        }, status=403)
+    act_policy_mod.save(workspace, browser=browser, computer=computer)
+    view = act_policy_mod.view_for_ui(workspace)
+    await _daemon_ns._broadcast(request.app, protocol.act_policy_state({
         "workspace": str(workspace),
         **view,
     }))

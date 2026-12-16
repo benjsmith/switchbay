@@ -5818,6 +5818,64 @@ a.sy-source-cite { color: var(--accent-text); }
   position: relative;
   z-index: 6;
 }
+.sy-perm-menu {
+  position: relative;
+  flex: 0 0 auto;
+  margin-right: 6px;
+}
+.sy-perm-menu-btn {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
+  font-family: inherit;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sy-perm-menu-btn--open,
+.sy-perm-menu-btn:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.sy-perm-menu-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 10px;
+  min-width: 220px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  background: var(--bg-elev, var(--bg));
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.28));
+}
+.sy-perm-menu-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent-text, var(--accent));
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sy-zen-composer .sy-perm-menu-panel {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
 .sy-rail-reset {
   flex: 0 0 auto;
   white-space: nowrap;
@@ -9089,8 +9147,10 @@ a.sy-source-cite { color: var(--accent-text); }
   color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 32%, transparent); }
 .sy-vega-toolbar-btn--primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 24%, transparent); }
 
-/* Web egress policy toggle (rail head / zen composer) */
-.sy-web-policy {
+/* Web egress policy toggle, and the workspace browser / computer
+   switches beside it (rail head / zen composer / settings). */
+.sy-web-policy,
+.sy-act-policy {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -9101,14 +9161,30 @@ a.sy-source-cite { color: var(--accent-text); }
 .sy-rail-head .sy-web-policy {
   margin-right: 6px;
 }
-.sy-web-policy strong {
+.sy-act-modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.sy-act-modes--stack {
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 28rem;
+}
+.sy-web-policy strong,
+.sy-act-policy strong {
   font-weight: 600;
   color: var(--text-muted);
 }
-.sy-web-policy--compact strong {
+.sy-web-policy--compact strong,
+.sy-act-policy--compact strong {
   font-size: var(--fs-xs);
 }
-.sy-web-policy-btn {
+.sy-web-policy-btn,
+.sy-act-policy-btn {
   background: transparent;
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
@@ -9120,15 +9196,22 @@ a.sy-source-cite { color: var(--accent-text); }
   font-family: inherit;
   text-transform: lowercase;
 }
-.sy-web-policy-btn--on {
+.sy-web-policy-btn--on,
+.sy-act-policy-btn--on {
   color: var(--text);
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
-.sy-web-policy-btn:disabled { opacity: 0.45; cursor: default; }
-.sy-web-policy-err {
+.sy-web-policy-btn:disabled,
+.sy-act-policy-btn:disabled { opacity: 0.45; cursor: default; }
+.sy-web-policy-err,
+.sy-act-policy-err,
+.sy-act-policy-warn {
   color: var(--danger, #c44);
   font-size: var(--fs-xs);
+}
+.sy-act-policy-warn {
+  cursor: help;
 }
 
 
@@ -9541,6 +9624,7 @@ body.sy-embed-hosting {
 .sy-rail-reset,
 .sy-rail-pickbtn,
 .sy-web-policy-btn,
+.sy-act-policy-btn,
 .sy-toast-jump {
   transition: color var(--dur-fast), background var(--dur-fast), border-color var(--dur-fast);
 }
@@ -9557,7 +9641,7 @@ body.sy-embed-hosting {
 @media (prefers-reduced-motion: reduce) {
   .sy-confirm, .sy-confirm-backdrop, .sy-toast { animation: none; }
   .sy-tab, .sy-icon-btn, .sy-confirm-btn, .sy-thread-btn, .sy-thread-new,
-  .sy-rail-reset, .sy-rail-pickbtn, .sy-web-policy-btn, .sy-toast-jump,
+  .sy-rail-reset, .sy-rail-pickbtn, .sy-web-policy-btn, .sy-act-policy-btn, .sy-toast-jump,
   .sy-rail-action-btn { transition: none; }
 }
 

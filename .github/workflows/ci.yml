@@ -213,6 +213,18 @@ jobs:
             exit 1
           fi
           echo "webPolicy.race: 1/1 (no skips)"
+      - name: Act-policy race Node test
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          node --experimental-strip-types tests/actPolicy.race.test.ts \
+            | tee "${RUNNER_TEMP}/act-policy-race.txt"
+          grep -F "actPolicy.race.test.ts ok" "${RUNNER_TEMP}/act-policy-race.txt"
+          if grep -Ei 'skip|todo' "${RUNNER_TEMP}/act-policy-race.txt"; then
+            echo "act-policy race test must not skip"
+            exit 1
+          fi
+          echo "actPolicy.race: 1/1 (no skips)"
       - name: Pi pack Node tests
         run: |
           set -euo pipefail
@@ -337,7 +349,7 @@ jobs:
           pnpm exec playwright test tests/e2e/zen-web-policy.spec.ts \
             --reporter=list --forbid-only --workers=1 \
             | tee "${RUNNER_TEMP}/pw-zen-web-policy.txt"
-          python3 - "${RUNNER_TEMP}/pw-zen-web-policy.txt" 4 zen-web-policy <<'PY'
+          python3 - "${RUNNER_TEMP}/pw-zen-web-policy.txt" 6 zen-web-policy <<'PY'
           from pathlib import Path
           import re, sys
           plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", Path(sys.argv[1]).read_text(errors="replace"))

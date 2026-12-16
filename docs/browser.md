@@ -67,3 +67,28 @@ command). Install, sign-in, and pasted screenshots:
 
 The assistant uses the pinned 1.65.1 install. It does not fetch a
 newer Playwright or `@playwright/cli`.
+
+## Workspace browser use and computer use
+
+These switches are separate from Local browser above. Each workspace
+has **Browser use** and **Computer use**. In the rail header and in
+Zen chat, **Permissions** opens Web, Browser use, and Computer use.
+Settings shows the same switches, and lists the approvals in force
+for the workspace: those you remembered (Approve + remember) and those
+that last for this session. Both new switches
+start off. You can turn on either or both. The rail header stays one
+row. Type `/permissions` in the rail to open that list.
+
+While a switch is on, the assistant is asked to use that mode only
+when it is the best way to meet your request. It is told to prefer an
+API or a command-line tool over the screen, and to use a screenshot
+last.
+
+If the selected model is unlikely to handle the mode, the model picker
+warns you. grok-4.7 does not warn, and neither does Claude's API.
+A local model does. So does Gemini, which is not given tools. The
+same warning is shown if you send a chat message with the mode on.
+
+An administrator can turn both switches off with `features.computer_use`
+(off in the enterprise profile). That flag does not change Local browser.
+See [Enterprise packaging](enterprise.md).

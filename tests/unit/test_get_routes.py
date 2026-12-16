@@ -73,7 +73,7 @@ PROXIES = {
     "/embed/okstratr", "/embed/okstratr/", "/embed/okstratr/{tail}",
 }
 READ = {
-    "/api/action-buttons", "/api/admin-policy", "/api/agent_rules",
+    "/api/act-policy", "/api/action-buttons", "/api/admin-policy", "/api/agent_rules",
     "/api/analyses", "/api/analysis", "/api/analysis/by-slide",
     "/api/classification/queue", "/api/command_palettes", "/api/comms/review",
     "/api/copilot/login/status", "/api/curation/history", "/api/curator-profile",
