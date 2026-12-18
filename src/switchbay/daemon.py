@@ -768,6 +768,7 @@ from .httpapi.thread_sync import (
     handle_upload,
     register_routes,
     start_sync_pump,
+    stop_sync_pump,
 )
 
 from .httpapi.workspace_home import (
@@ -1741,6 +1742,7 @@ def build_app(workspace: Path) -> web.Application:
         _app["_seed_graph_task"] = asyncio.create_task(_run())
     app.on_startup.append(_seed_graph)
     app.on_startup.append(start_sync_pump)
+    app.on_cleanup.append(stop_sync_pump)
 
     # Start the rail-log write-serializer (drains app["conv_writes"]).
     async def _start_conv_writer(_app: web.Application) -> None:

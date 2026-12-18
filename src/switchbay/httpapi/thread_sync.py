@@ -243,6 +243,22 @@ async def start_sync_pump(app: web.Application) -> None:
     app["thread_sync_task"] = asyncio.create_task(_pump(app))
 
 
+async def stop_sync_pump(app: web.Application) -> None:
+    """Cancel the pump and close its HTTP session when the daemon stops."""
+    task = app.get("thread_sync_task")
+    if task is not None and not task.done():
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    slot = app.get("thread_sync_slot")
+    client = slot.get("client") if isinstance(slot, dict) else None
+    if client is not None:
+        await client.aclose()
+        slot["client"] = None
+
+
 async def _pump(app: web.Application) -> None:
     while True:
         try:

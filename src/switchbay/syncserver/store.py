@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS invites (
     recipient_id TEXT,
     inviter_id TEXT NOT NULL,
     wrap BLOB,
+    epoch INTEGER,
     used_at DOUBLE PRECISION
 );
 CREATE TABLE IF NOT EXISTS audit (
@@ -214,14 +215,21 @@ class ServerStore:
                     raise SyncError("only an owner can invite", code="forbidden", status=403)
                 if self._one("SELECT token_hash FROM invites WHERE token_hash = ?", (token_hash,)):
                     raise SyncError("invite already registered", code="exists", status=409)
+                thread = self._one("SELECT current_epoch FROM threads WHERE id = ?", (thread_id,))
+                if thread is None:
+                    raise SyncError("thread not found", code="not_found", status=404)
+                # The wrap, when present, is of the key epoch current at invite time.
                 self._exec(
                     """
                     INSERT INTO invites (
                         token_hash, thread_id, jti, role, exp, recipient_id,
-                        inviter_id, wrap, used_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                        inviter_id, wrap, epoch, used_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
                     """,
-                    (token_hash, thread_id, jti, role, float(exp), recipient_id, inviter_id, wrap),
+                    (
+                        token_hash, thread_id, jti, role, float(exp), recipient_id,
+                        inviter_id, wrap, int(thread["current_epoch"]),
+                    ),
                 )
                 self._commit()
             except Exception:
@@ -275,14 +283,19 @@ class ServerStore:
                             display_name, oidc_sub,
                         ),
                     )
-                if invite["wrap"]:
+                invite_epoch = invite.get("epoch")
+                if (
+                    invite["wrap"]
+                    and invite_epoch is not None
+                    and int(invite_epoch) == int(thread["current_epoch"])
+                ):
                     self._exec(
                         """
                         INSERT INTO wraps (thread_id, epoch, member_id, wrap)
                         VALUES (?, ?, ?, ?)
                         ON CONFLICT(thread_id, epoch, member_id) DO UPDATE SET wrap=excluded.wrap
                         """,
-                        (invite["thread_id"], int(thread["current_epoch"]), member_id, invite["wrap"]),
+                        (invite["thread_id"], int(invite_epoch), member_id, invite["wrap"]),
                     )
                 self._exec(
                     "UPDATE invites SET used_at = ? WHERE token_hash = ?",

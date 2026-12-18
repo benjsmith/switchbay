@@ -8,6 +8,8 @@ import logging
 import re
 from typing import Any
 
+from multidict import CIMultiDict
+
 from aiohttp import WSMsgType, web
 
 from switchbay.sync.crypto import (
@@ -21,7 +23,13 @@ from switchbay.sync.crypto import (
     verify_signature,
 )
 from switchbay.sync.errors import SyncError
-from switchbay.syncserver.auth import AuthContext, ServerConfig, authenticate
+from switchbay.syncserver.auth import (
+    AuthContext,
+    ServerConfig,
+    _signed_path,
+    authenticate,
+    jwks_cache,
+)
 from switchbay.syncserver.blobs import DEFAULT_MAX_BYTES, DiskBlobStore, S3BlobStore
 from switchbay.syncserver.store import ServerStore, open_store
 
@@ -65,23 +73,27 @@ class Hub:
             except (ConnectionResetError, RuntimeError):
                 await self.forget(ws)
 
-    async def drop_member(self, member_id: str) -> None:
+    async def drop_member(self, thread_id: str, member_id: str) -> None:
+        """Revoke one thread on this member's sockets. Other threads stay up."""
         async with self._lock:
-            targets = [
-                ws for ws, rec in self.sockets.items()
-                if rec["member_id"] == member_id
-            ]
+            targets: list[web.WebSocketResponse] = []
+            for ws, rec in self.sockets.items():
+                if rec["member_id"] == member_id and thread_id in rec["threads"]:
+                    rec["threads"].discard(thread_id)
+                    targets.append(ws)
         for ws in targets:
+            if ws.closed:
+                await self.forget(ws)
+                continue
             try:
                 await ws.send_json({
                     "op": "control",
                     "action": "revoked",
+                    "thread_id": thread_id,
                     "member_id": member_id,
                 })
-                await ws.close(code=4003, message=b"revoked")
             except (ConnectionResetError, RuntimeError):
-                pass
-            await self.forget(ws)
+                await self.forget(ws)
 
 
 def build_app(config: ServerConfig, *, store: ServerStore | None = None) -> web.Application:
@@ -90,6 +102,7 @@ def build_app(config: ServerConfig, *, store: ServerStore | None = None) -> web.
         client_max_size=max(config.max_bytes + 65536, DEFAULT_MAX_BYTES),
     )
     app["config"] = config
+    jwks_cache(config)
     app["store"] = store or open_store(config.database_url)
     app["blobs"] = _blobs(config)
     app["hub"] = Hub()
@@ -135,7 +148,17 @@ async def _auth_middleware(request: web.Request, handler):
         body = b""
     request["raw_body"] = body
     try:
-        request["auth"] = authenticate(request, body, request.app["config"])
+        # Copy the headers on this task. Signature checks and any JWKS
+        # fetch then run off the event loop so urllib cannot stall it.
+        headers = CIMultiDict(request.headers)
+        request["auth"] = await asyncio.to_thread(
+            authenticate,
+            headers,
+            body,
+            request.app["config"],
+            method=request.method,
+            path=_signed_path(request),
+        )
         return await handler(request)
     except SyncError as exc:
         return _error(exc)
@@ -369,7 +392,7 @@ async def handle_remove(request: web.Request) -> web.Response:
         epoch=epoch,
         wraps=wraps,
     )
-    await request.app["hub"].drop_member(member_id)
+    await request.app["hub"].drop_member(thread_id, member_id)
     await request.app["hub"].publish(thread_id, {
         "op": "control",
         "action": "member_removed",
@@ -490,10 +513,11 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                         "op": "control",
                         "action": action,
                         "thread_id": thread_id,
+                        "member_id": auth.member_id,
                     })
-                    if action == "revoked":
-                        await ws.close(code=4003, message=b"revoked")
-                        break
+                    # Leave the socket open. Closing it would also drop
+                    # every other thread this member is watching, and the
+                    # client would reconnect into the same refusal.
                     continue
                 await hub.subscribe(ws, thread_id)
                 await ws.send_json({"op": "subscribed", "thread_id": thread_id})

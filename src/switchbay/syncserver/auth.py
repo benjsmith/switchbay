@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Mapping
 
 from switchbay.sync.crypto import b64decode, verify_request
 from switchbay.sync.errors import SyncError
@@ -35,23 +35,52 @@ class AuthContext:
     oidc_sub: str | None = None
 
 
-def authenticate(request: Any, body: bytes, config: ServerConfig, *, now: float | None = None) -> AuthContext:
-    oidc_sub = _oidc(request, config, now=now)
+def jwks_cache(config: ServerConfig):
+    """One JWKS cache for the life of this server config.
+
+    Preloaded keys (tests, a baked document) are installed once.
+    A URL is fetched only when the cache is stale, not on every request.
+    """
+    if not config.oidc_issuer:
+        return None
+    cache = getattr(config, "jwks_cache", None)
+    if cache is not None:
+        return cache
+    from switchbay.federation.jwt_jwks import JWKSCache
+
+    cache = JWKSCache(url=config.oidc_jwks_url or "https://invalid.example/jwks")
+    if config.oidc_jwks:
+        cache.keys = dict(config.oidc_jwks)
+        cache.fetched_at = time.time()
+    config.jwks_cache = cache
+    return cache
+
+
+def authenticate(
+    headers: Mapping[str, str],
+    body: bytes,
+    config: ServerConfig,
+    *,
+    method: str,
+    path: str,
+    now: float | None = None,
+) -> AuthContext:
+    oidc_sub = _oidc(headers, config, now=now)
     try:
         sign_pub = verify_request(
-            member=request.headers.get("X-Switchbay-Member", ""),
-            sign_pub_b64=request.headers.get("X-Switchbay-Sign-Pub", ""),
-            ts=request.headers.get("X-Switchbay-Ts", ""),
-            signature_b64=request.headers.get("X-Switchbay-Sig", ""),
-            method=request.method,
-            path=_signed_path(request),
+            member=headers.get("X-Switchbay-Member", ""),
+            sign_pub_b64=headers.get("X-Switchbay-Sign-Pub", ""),
+            ts=headers.get("X-Switchbay-Ts", ""),
+            signature_b64=headers.get("X-Switchbay-Sig", ""),
+            method=method,
+            path=path,
             body=body,
             now=now,
         )
     except SyncError:
         raise
     return AuthContext(
-        member_id=request.headers.get("X-Switchbay-Member", ""),
+        member_id=headers.get("X-Switchbay-Member", ""),
         sign_pub=sign_pub,
         oidc_sub=oidc_sub,
     )
@@ -64,19 +93,16 @@ def _signed_path(request: Any) -> str:
     return rel.path
 
 
-def _oidc(request: Any, config: ServerConfig, *, now: float | None) -> str | None:
+def _oidc(headers: Mapping[str, str], config: ServerConfig, *, now: float | None) -> str | None:
     if not config.oidc_issuer:
         return None
-    header = request.headers.get("Authorization", "")
+    header = headers.get("Authorization", "")
     if not header.lower().startswith("bearer "):
         raise SyncError("OIDC bearer token is required", code="oidc_required", status=401)
     token = header.split(" ", 1)[1].strip()
-    from switchbay.federation.jwt_jwks import JWKSCache, TokenError, validate
+    from switchbay.federation.jwt_jwks import TokenError, validate
 
-    cache = JWKSCache(url=config.oidc_jwks_url or "https://invalid.example/jwks")
-    if config.oidc_jwks:
-        cache.keys = dict(config.oidc_jwks)
-        cache.fetched_at = time.time() if now is None else now
+    cache = jwks_cache(config)
     try:
         claims = validate(
             token,

@@ -186,7 +186,28 @@ def generate_thread_key() -> bytes:
     return AESGCM.generate_key(bit_length=256)
 
 
-def wrap_thread_key(thread_key: bytes, wrapper: X25519PrivateKey, recipient_pub: bytes) -> bytes:
+def wrap_aad(thread_id: str, epoch: int, recipient_id: str) -> bytes:
+    """Bind a wrapped thread key to one thread, epoch, and recipient.
+
+    A server that stores these blobs cannot move a wrap to another
+    thread or epoch and have it open.
+    """
+    return _WRAP_AAD + b"|" + canonical({
+        "epoch": int(epoch),
+        "recipient_id": recipient_id,
+        "thread_id": thread_id,
+    })
+
+
+def wrap_thread_key(
+    thread_key: bytes,
+    wrapper: X25519PrivateKey,
+    recipient_pub: bytes,
+    *,
+    thread_id: str,
+    epoch: int,
+    recipient_id: str,
+) -> bytes:
     if len(thread_key) != 32:
         raise SyncError("thread key must be 32 bytes")
     if len(recipient_pub) != 32:
@@ -195,11 +216,18 @@ def wrap_thread_key(thread_key: bytes, wrapper: X25519PrivateKey, recipient_pub:
     salt = os.urandom(16)
     kek = HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=_WRAP_INFO).derive(shared)
     nonce = os.urandom(12)
-    ct = AESGCM(kek).encrypt(nonce, thread_key, _WRAP_AAD)
+    ct = AESGCM(kek).encrypt(nonce, thread_key, wrap_aad(thread_id, epoch, recipient_id))
     return bytes([1]) + _raw_public(wrapper.public_key()) + salt + nonce + ct
 
 
-def unwrap_thread_key(blob: bytes, recipient: X25519PrivateKey) -> bytes:
+def unwrap_thread_key(
+    blob: bytes,
+    recipient: X25519PrivateKey,
+    *,
+    thread_id: str,
+    epoch: int,
+    recipient_id: str,
+) -> bytes:
     if len(blob) < 1 + 32 + 16 + 12 + 16 or blob[0] != 1:
         raise SyncError("unknown key wrap")
     wrapper_pub = blob[1:33]
@@ -209,7 +237,7 @@ def unwrap_thread_key(blob: bytes, recipient: X25519PrivateKey) -> bytes:
     shared = recipient.exchange(X25519PublicKey.from_public_bytes(wrapper_pub))
     kek = HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=_WRAP_INFO).derive(shared)
     try:
-        return AESGCM(kek).decrypt(nonce, ct, _WRAP_AAD)
+        return AESGCM(kek).decrypt(nonce, ct, wrap_aad(thread_id, epoch, recipient_id))
     except InvalidTag as exc:
         raise SyncError("key wrap rejected") from exc
 

@@ -41,6 +41,7 @@ class E2EESyncTransport(SyncTransport):
         self._owns_session = session is None
         self.offline = False
         self._handlers: dict[str, EventHandler] = {}
+        self._revoked: set[str] = set()
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._ws_task: asyncio.Task | None = None
         self._closed = False
@@ -135,6 +136,7 @@ class E2EESyncTransport(SyncTransport):
         return data if isinstance(data, dict) else {"ok": False}
 
     async def subscribe(self, thread_id: str, handler: EventHandler) -> None:
+        self._revoked.discard(thread_id)
         self._handlers[thread_id] = handler
         await self.connect()
         if self._ws_task is None or self._ws_task.done():
@@ -161,11 +163,14 @@ class E2EESyncTransport(SyncTransport):
             if self.offline:
                 await asyncio.sleep(0.2)
                 continue
+            close_code: int | None = None
             try:
                 headers = self._headers("GET", "/v1/ws", b"")
                 async with self._session.ws_connect(self.server_url + "/v1/ws", headers=headers) as ws:
                     self._ws = ws
                     for thread_id in list(self._handlers):
+                        if thread_id in self._revoked:
+                            continue
                         await ws.send_json({"op": "subscribe", "thread_id": thread_id})
                     async for msg in ws:
                         if msg.type == WSMsgType.TEXT:
@@ -178,17 +183,38 @@ class E2EESyncTransport(SyncTransport):
                                 or data.get("thread_id")
                                 or ""
                             )
+                            if (
+                                data.get("op") == "control"
+                                and data.get("action") == "revoked"
+                                and thread_id
+                            ):
+                                self._revoked.add(thread_id)
+                                handler = self._handlers.pop(thread_id, None)
+                                if handler is not None:
+                                    await handler(data)
+                                continue
                             handler = self._handlers.get(thread_id)
                             if handler is not None:
                                 await handler(data)
-                        elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
+                        elif msg.type == WSMsgType.CLOSE:
+                            if isinstance(msg.data, int):
+                                close_code = msg.data
+                            break
+                        elif msg.type in (WSMsgType.CLOSED, WSMsgType.ERROR):
                             break
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001
                 log.info("sync live channel disconnected", exc_info=True)
             self._ws = None
-            if self._closed:
+            if close_code == 4003:
+                # A permanent refusal. Drop the subscriptions instead of
+                # reconnecting every half second and being refused again.
+                for thread_id in list(self._handlers):
+                    self._revoked.add(thread_id)
+                    self._handlers.pop(thread_id, None)
+                return
+            if self._closed or not self._handlers:
                 return
             await asyncio.sleep(0.5)
 

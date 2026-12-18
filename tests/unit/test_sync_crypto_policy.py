@@ -10,16 +10,23 @@ import stat
 import pytest
 
 from switchbay import admin_policy, conversations
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from switchbay.sync.client import ThreadSync
 from switchbay.sync.crypto import (
     Identity,
+    b64encode,
+    event_signing_bytes,
     generate_thread_key,
+    issue_agent_cert,
     issue_invite,
+    message_aad,
     open_sealed,
     parse_invite,
     seal,
     unwrap_thread_key,
     wrap_thread_key,
-    message_aad,
 )
 from switchbay.sync.errors import PolicyLocked, SharingDisabled, SyncError
 from switchbay.sync.identity import identity_path, load_or_create
@@ -54,10 +61,24 @@ def test_thread_key_round_trip():
     alice = Identity.generate("Ada")
     bob = Identity.generate("Bea")
     thread_key = generate_thread_key()
-    wrapped = wrap_thread_key(thread_key, alice.kx_private, bob.kx_pub)
-    assert unwrap_thread_key(wrapped, bob.kx_private) == thread_key
+    wrapped = wrap_thread_key(
+        thread_key, alice.kx_private, bob.kx_pub,
+        thread_id="t" * 16, epoch=1, recipient_id=bob.member_id,
+    )
+    assert unwrap_thread_key(
+        wrapped, bob.kx_private,
+        thread_id="t" * 16, epoch=1, recipient_id=bob.member_id,
+    ) == thread_key
     with pytest.raises(SyncError):
-        unwrap_thread_key(wrapped, alice.kx_private)
+        unwrap_thread_key(
+            wrapped, bob.kx_private,
+            thread_id="t" * 16, epoch=2, recipient_id=bob.member_id,
+        )
+    with pytest.raises(SyncError):
+        unwrap_thread_key(
+            wrapped, alice.kx_private,
+            thread_id="t" * 16, epoch=1, recipient_id=alice.member_id,
+        )
 
 
 def test_message_seal_rejects_a_different_key():
@@ -273,3 +294,118 @@ def test_s3_store_puts_and_gets_ciphertext():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_agent_event_rejects_a_sender_that_is_not_the_certified_agent(home):
+    editor = Identity.generate("Ada")
+    agent_key = Ed25519PrivateKey.generate()
+    agent_pub = agent_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw,
+    )
+    remote = "ab" * 16
+    agent_id, cert = issue_agent_cert(
+        editor, thread_id=remote, agent_sign_pub=agent_pub, name="Switch Bay",
+    )
+    workspace = home / "agent-ws"
+    workspace.mkdir()
+    client = ThreadSync(workspace, identity=editor)
+    client.store.upsert_member(remote, {
+        "member_id": editor.member_id,
+        "role": "owner",
+        "sign_pub": editor.sign_pub,
+        "kx_pub": editor.kx_pub,
+        "kind": "person",
+        "display_name": "Ada",
+        "status": "active",
+    })
+    nonce = b"\x01" * 12
+    ciphertext = b"not-the-real-body"
+    wrong_sender = "ed25519:not-the-agent"
+    signed = event_signing_bytes(
+        thread_id=remote,
+        client_id="c" * 16,
+        key_epoch=1,
+        sender_id=wrong_sender,
+        sender_kind="agent",
+        nonce=nonce,
+        ciphertext=ciphertext,
+    )
+    event = {
+        "sender_id": wrong_sender,
+        "sender_kind": "agent",
+        "editor_id": editor.member_id,
+        "agent_cert": cert,
+        "signature": b64encode(agent_key.sign(signed)),
+    }
+    with pytest.raises(SyncError, match="agent id"):
+        client._verify_event(remote, event, signed)
+    ok = event_signing_bytes(
+        thread_id=remote,
+        client_id="c" * 16,
+        key_epoch=1,
+        sender_id=agent_id,
+        sender_kind="agent",
+        nonce=nonce,
+        ciphertext=ciphertext,
+    )
+    event["sender_id"] = agent_id
+    event["signature"] = b64encode(agent_key.sign(ok))
+    client._verify_event(remote, event, ok)
+
+
+def test_invite_wrap_is_kept_only_for_its_epoch(home):
+    from switchbay.syncserver.store import open_store
+
+    thread_id = "abcd1234abcd1234"
+    owner = "ed25519:owner"
+    joiner = "ed25519:joiner"
+    store = open_store(f"sqlite:///{home / 'invites.db'}")
+    store.create_thread(
+        thread_id=thread_id,
+        owner_id=owner,
+        sign_pub=b"k" * 32,
+        kx_pub=b"x" * 32,
+        display_name="Ada",
+        epoch=1,
+        wraps={owner: b"self"},
+    )
+    store.register_invite(
+        token_hash="h" * 64,
+        thread_id=thread_id,
+        jti="j" * 16,
+        role="editor",
+        exp=10**12,
+        recipient_id="",
+        inviter_id=owner,
+        wrap=b"epoch-one",
+    )
+    store.consume_invite(
+        token_hash="h" * 64,
+        member_id=joiner,
+        sign_pub=b"j" * 32,
+        kx_pub=b"y" * 32,
+        display_name="Bea",
+    )
+    assert store.wraps_for(thread_id, joiner)[0]["epoch"] == 1
+
+    store.register_invite(
+        token_hash="i" * 64,
+        thread_id=thread_id,
+        jti="k" * 16,
+        role="viewer",
+        exp=10**12,
+        recipient_id="",
+        inviter_id=owner,
+        wrap=b"also-epoch-one",
+    )
+    with store._lock:
+        store._exec("UPDATE threads SET current_epoch = 2 WHERE id = ?", (thread_id,))
+    late = "ed25519:late"
+    store.consume_invite(
+        token_hash="i" * 64,
+        member_id=late,
+        sign_pub=b"l" * 32,
+        kx_pub=b"z" * 32,
+        display_name="Late",
+    )
+    assert store.wraps_for(thread_id, late) == []

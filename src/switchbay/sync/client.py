@@ -153,7 +153,7 @@ class ThreadSync:
         remote_id = uuid.uuid4().hex
         epoch = 1
         key = generate_thread_key()
-        wrap = b64encode(wrap_thread_key(key, self.identity.kx_private, self.identity.kx_pub))
+        wrap = self._wrap(key, remote_id, epoch, self.identity.member_id, self.identity.kx_pub)
         transport = await self.transport_for(view["server_url"], view["backend"])
         await transport.create_thread(
             remote_id,
@@ -225,7 +225,10 @@ class ThreadSync:
             target = next((m for m in members if m["member_id"] == recipient_id and m["kx_pub"]), None)
             key = self.store.get_key(row["remote_thread_id"], int(row["key_epoch"]))
             if target is not None and key is not None:
-                wrap = b64encode(wrap_thread_key(key, self.identity.kx_private, bytes(target["kx_pub"])))
+                wrap = self._wrap(
+                    key, row["remote_thread_id"], int(row["key_epoch"]),
+                    recipient_id, bytes(target["kx_pub"]),
+                )
         transport = await self.transport_for(row["server_url"], row["backend"])
         await transport.register_invite(row["remote_thread_id"], token, wrap)
         self.store.audit(row["remote_thread_id"], "invite", self.identity.member_id, {
@@ -426,12 +429,22 @@ class ThreadSync:
         await self._pull_keys(row, transport)
         events = await transport.fetch_since(row["remote_thread_id"], int(row["last_seq"]))
         applied: list[dict[str, Any]] = []
+        remote_id = row["remote_thread_id"]
         for event in events:
-            plain = self._apply_event(row, event)
             seq = int(event.get("seq") or 0)
+            epoch = int(event.get("key_epoch") or 0)
+            client_id = str(event.get("client_id") or "")
+            known = bool(client_id and self.store.has_client(client_id))
+            # Stop before a gap. Advancing past a message we cannot
+            # decrypt yet drops it for good: the next pull asks for a
+            # later sequence. The usual case is a member who joined
+            # before the owner published their key wrap.
+            if self.store.get_key(remote_id, epoch) is None and not known:
+                break
+            plain = self._apply_event(row, event)
             if seq > int(row["last_seq"]):
                 row["last_seq"] = seq
-                self.store.set_role_epoch(row["remote_thread_id"], last_seq=seq)
+                self.store.set_role_epoch(remote_id, last_seq=seq)
             if plain is not None:
                 applied.append(plain)
                 handler = self._live.get(local_thread_id)
@@ -489,7 +502,9 @@ class ThreadSync:
         epoch = int(row["key_epoch"]) + 1
         key = generate_thread_key()
         wraps = {
-            m["member_id"]: b64encode(wrap_thread_key(key, self.identity.kx_private, bytes(m["kx_pub"])))
+            m["member_id"]: self._wrap(
+                key, row["remote_thread_id"], epoch, m["member_id"], bytes(m["kx_pub"]),
+            )
             for m in remaining
             if m["kx_pub"]
         }
@@ -608,8 +623,8 @@ class ThreadSync:
                 continue
             if not member["kx_pub"]:
                 continue
-            wraps[member["member_id"]] = b64encode(
-                wrap_thread_key(key, self.identity.kx_private, bytes(member["kx_pub"]))
+            wraps[member["member_id"]] = self._wrap(
+                key, row["remote_thread_id"], epoch, member["member_id"], bytes(member["kx_pub"]),
             )
         if wraps:
             await transport.put_wraps(row["remote_thread_id"], epoch, wraps)
@@ -623,7 +638,13 @@ class ThreadSync:
                 highest = max(highest, epoch)
                 continue
             try:
-                key = unwrap_thread_key(b64decode(item["wrap"]), self.identity.kx_private)
+                key = unwrap_thread_key(
+                    b64decode(item["wrap"]),
+                    self.identity.kx_private,
+                    thread_id=row["remote_thread_id"],
+                    epoch=epoch,
+                    recipient_id=self.identity.member_id,
+                )
             except SyncError:
                 log.info("could not unwrap epoch %s", epoch)
                 continue
@@ -733,6 +754,8 @@ class ThreadSync:
                 raise SyncError("agent editor is not a member")
             from .crypto import verify_agent_cert
             body = verify_agent_cert(cert, thread_id=remote_id, editor_sign_pub=bytes(editor["sign_pub"]))
+            if str(body.get("agent_id") or "") != str(event.get("sender_id") or ""):
+                raise SyncError("agent id does not match the sender")
             verify_signature(b64decode(str(body["agent_sign_pub"])), signed, signature)
             return
         sender = next(
@@ -742,6 +765,16 @@ class ThreadSync:
         if sender is None or not sender["sign_pub"]:
             raise SyncError("sender is not a member")
         verify_signature(bytes(sender["sign_pub"]), signed, signature)
+
+    def _wrap(self, key: bytes, thread_id: str, epoch: int, recipient_id: str, recipient_pub: bytes) -> str:
+        return b64encode(wrap_thread_key(
+            key,
+            self.identity.kx_private,
+            recipient_pub,
+            thread_id=thread_id,
+            epoch=epoch,
+            recipient_id=recipient_id,
+        ))
 
 
 def note_local_message(
