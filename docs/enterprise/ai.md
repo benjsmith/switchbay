@@ -23,9 +23,9 @@ A Copilot or other hosted call sends the system prompt (including exclusion rule
 
 Search snippets and page bodies from a mount are included when the model calls `search_wiki` or `read_wiki_page`. Source calls return text only when Review marks the capture usable. A mandatory unlabeled capture is withheld.
 
-Web search and fetch send the query or URL only when `web_egress` is on and the workspace toggle is on, and only after a one-time approval. Both default off in enterprise.
+Web search and fetch send the query or URL only when `web_egress` is on and that thread's Web switch is on, and only after a one-time approval. Both default off in enterprise.
 
-`computer_use` is off in enterprise. The workspace Browser use and Computer use switches stay off until an admin sets that flag. It does not change the local Playwright browser (`browser_use`).
+`computer_use` is off in enterprise. Browser use and Computer use stay off until an admin sets that flag. The switches then follow the thread you are looking at. This does not change the local Playwright browser (`browser_use`).
 
 ## What the system does by itself, and what waits
 

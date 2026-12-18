@@ -151,9 +151,19 @@ def spawn_env(req: NodeRequest) -> dict[str, str]:
     env["SWITCHBAY_PACKAGE_TOOLS"] = ",".join(tools)
     # Tool-call record for pi_tool_server (inherits this environment).
     from .. import tool_calls
-    for key in (tool_calls.RUN_ENV, tool_calls.ATTEMPT_ENV, tool_calls.THREAD_ENV):
+    for key in (
+        tool_calls.RUN_ENV, tool_calls.ATTEMPT_ENV, tool_calls.THREAD_ENV,
+        tool_calls.TURN_ENV,
+    ):
         env.pop(key, None)
     env.update(tool_calls.record_env(req.run_id, req.attempt_id, req.thread_id))
+    if req.thread_id:
+        env["CSWY_THREAD_ID"] = req.thread_id
+    if req.run_id:
+        env["CSWY_RUN_ID"] = req.run_id
+    turn = req.turn_id or req.run_id
+    if turn:
+        env["CSWY_TURN_ID"] = turn
     # The pack shows the model how much of the budget is left.
     budget = RunBudget.from_extra(req.extra or {})
     env["SWITCHBAY_PI_MAX_TOOL_CALLS"] = str(budget.max_tool_calls)

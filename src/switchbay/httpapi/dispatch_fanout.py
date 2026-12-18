@@ -119,6 +119,8 @@ async def _dispatch_fanout(
     await _daemon_ns._broadcast(app, protocol.run_started(
         thread_id, parent_run_id, pid, str(model), str(workspace),
     ))
+    from switchbay import permissions as _permissions
+    _permissions.note_run_started(workspace, thread_id, parent_run_id)
 
     try:
         # Route-skill replay skips the planner entirely, so don't claim to
@@ -233,18 +235,26 @@ async def _dispatch_fanout(
             planner_meta=planner_meta, results=results,
         )
         await _daemon_ns._broadcast(app, protocol.step_finished(parent_run_id, "merging"))
+        from switchbay import permissions as _permissions
+        _permissions.end_turn(workspace, thread_id, parent_run_id)
         await _daemon_ns._broadcast(app, protocol.run_finished(
             thread_id, parent_run_id, None, None, "end_turn",
         ))
     except asyncio.CancelledError:
+        from switchbay import permissions as _permissions
+        _permissions.end_turn(workspace, thread_id, parent_run_id)
         await _daemon_ns._broadcast(app, protocol.run_error(
             parent_run_id, "cancelled", "fan-out cancelled", thread_id,
         ))
         raise
     except llmgateway.ProviderError as e:
+        from switchbay import permissions as _permissions
+        _permissions.end_turn(workspace, thread_id, parent_run_id)
         await _daemon_ns._broadcast(app, protocol.run_error(parent_run_id, e.code, str(e), thread_id))
     except Exception as e:  # noqa: BLE001
         log.exception("fan-out crashed")
+        from switchbay import permissions as _permissions
+        _permissions.end_turn(workspace, thread_id, parent_run_id)
         await _daemon_ns._broadcast(app, protocol.run_error(parent_run_id, "server", str(e), thread_id))
     finally:
         runs.pop(parent_run_id, None)

@@ -328,6 +328,27 @@ test("zen desktop keeps browser, computer and the mic inside the chat box", asyn
   await assertZenAct(page, true);
 });
 
+test("zen at 320px keeps the permissions menu on screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await stubDictation(page);
+  await gotoApp(page, "zen", { openPill: true });
+  const box = page.locator(".sy-zen-chatbox").first();
+  await box.getByRole("button", { name: "Permissions", exact: true }).click();
+  const panel = box.locator(".sy-perm-menu-panel");
+  await expect(panel).toBeVisible();
+  const boxBox = await panel.boundingBox();
+  expect(boxBox).toBeTruthy();
+  if (!boxBox) return;
+  expect(boxBox.x).toBeGreaterThanOrEqual(0);
+  expect(boxBox.x + boxBox.width).toBeLessThanOrEqual(320);
+  const link = box.getByRole("button", { name: "All permissions" });
+  const linkBox = await link.boundingBox();
+  expect(linkBox).toBeTruthy();
+  if (!linkBox) return;
+  expect(linkBox.x).toBeGreaterThanOrEqual(0);
+  expect(linkBox.x + linkBox.width).toBeLessThanOrEqual(320);
+});
+
 test("zen narrow keeps browser, computer and the mic inside the chat box", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await stubDictation(page);

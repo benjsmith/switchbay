@@ -167,6 +167,29 @@ def test_computer_use_alone_does_not_start_the_browser(tmp_path: Path, browser):
     assert act_policy.tool_names_for(False, True) == ()
 
 
+def test_the_driver_follows_the_threads_browser_switch(tmp_path: Path, browser):
+    from switchbay import thread_modes
+    act_policy.save(tmp_path, browser=True)
+    thread_modes.put(
+        tmp_path, "th-off",
+        {"web": False, "browser": False, "computer": False},
+        update_last=False,
+    )
+    act_browser.bind_turn(thread_id="th-off", seat="s")
+    assert act_browser.browser_enabled(tmp_path) is False
+    assert act_browser._observe(tmp_path, {})["ok"] is False
+    assert "fake" not in browser
+    act_policy.save(tmp_path, browser=False)
+    thread_modes.put(
+        tmp_path, "th-on",
+        {"web": False, "browser": True, "computer": False},
+        update_last=False,
+    )
+    act_browser.bind_turn(thread_id="th-on", seat="s")
+    assert act_browser.browser_enabled(tmp_path) is True
+    assert act_browser._observe(tmp_path, {})["ok"] is True
+
+
 def test_enterprise_keeps_the_driver_off(tmp_path: Path, browser, monkeypatch):
     monkeypatch.setenv("SWITCHBAY_PROFILE", "enterprise")
     admin_policy.reset_cache()

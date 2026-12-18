@@ -116,7 +116,9 @@ async def handle_permission_request(request: web.Request) -> web.Response:
         })
 
     if permissions.needs_web_consent(tool, tool_input):
-        blocked = permissions.web_egress_block_reason(workspace, tool, tool_input)
+        blocked = permissions.web_egress_block_reason(
+            workspace, tool, tool_input, thread_id=thread_id,
+        )
         if blocked:
             return web.json_response({
                 "decision": "deny",
@@ -126,8 +128,12 @@ async def handle_permission_request(request: web.Request) -> web.Response:
         # Policy on: per-call card. Never short-circuit via allow-list.
     else:
         pattern = permissions.pattern_for(tool, tool_input)
+        # ``run_id`` on the hook is the CLI session. The turn is
+        # ``turn_id``, the daemon run id from CSWY_RUN_ID.
+        turn_id = str(body.get("turn_id") or "").strip() or None
         if permissions.is_pre_approved(
             workspace, pattern, tool=tool, tool_input=tool_input,
+            thread_id=thread_id, run_id=turn_id,
         ):
             return web.json_response({"decision": "approve", "remember": True, "cached": True})
 
@@ -188,17 +194,89 @@ async def handle_permission_decide(request: web.Request) -> web.Response:
     await _daemon_ns._broadcast(request.app, protocol.permission_resolved(req_id, decision))
     return web.json_response({"ok": True})
 
+def _active_run_id(app: web.Application, thread_id: str | None) -> str | None:
+    """The top-level run on this thread.
+
+    Orchestration nodes carry ``parent_run_id``. The turn is the parent,
+    so a demote is not bound to whichever child happens to be first.
+    """
+    if not thread_id:
+        return None
+    busy = set(_daemon_ns._ORCH_BUSY_STATUSES)
+    parent: str | None = None
+    for rec in (app.get("runs") or {}).values():
+        if rec.get("thread_id") != thread_id or rec.get("status") not in busy:
+            continue
+        if rec.get("parent_run_id"):
+            continue
+        rid = rec.get("run_id")
+        if isinstance(rid, str) and rid:
+            parent = rid
+            break
+    return parent
+
+
+def _request_thread_id(request: web.Request, body: dict | None = None) -> str | None:
+    if isinstance(body, dict):
+        raw = str(body.get("thread_id") or "").strip()
+        if raw:
+            return raw
+    query = getattr(request, "query", None)
+    if query is None:
+        rel = getattr(request, "rel_url", None)
+        query = getattr(rel, "query", None) if rel is not None else None
+    raw = str(query.get("thread_id") or "").strip() if query else ""
+    if raw:
+        return raw
+    app_tid = request.app.get("thread_id")
+    if isinstance(app_tid, str) and app_tid.strip():
+        return app_tid.strip()
+    return None
+
+
 async def handle_permission_allow_list(request: web.Request) -> web.Response:
     """List allow patterns for the active workspace.
 
     ``patterns`` are remembered on disk. ``session`` lasts until the
-    daemon restarts.
+    daemon restarts. ``turn``, ``thread``, and ``workspace`` are the
+    three sections Settings → Permissions shows for the visible thread.
     """
     workspace: Path = request.app["workspace"]
-    return web.json_response({
-        "patterns": permissions.list_allowed(workspace),
-        "session": permissions.list_session_allowed(workspace),
-    })
+    thread_id = _request_thread_id(request)
+    return web.json_response(permissions.scope_listing(
+        workspace,
+        thread_id=thread_id,
+        run_id=_active_run_id(request.app, thread_id),
+    ))
+
+
+async def handle_permission_scope(request: web.Request) -> web.Response:
+    """Promote, demote, or rescind one grant across turn, thread, and workspace."""
+    workspace: Path = request.app["workspace"]
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "invalid json"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "invalid json"}, status=400)
+    thread_id = _request_thread_id(request, body)
+    try:
+        permissions.change_scope(
+            workspace,
+            pattern=str(body.get("pattern") or ""),
+            scope=str(body.get("scope") or ""),
+            action=str(body.get("action") or ""),
+            thread_id=thread_id,
+            run_id=_active_run_id(request.app, thread_id),
+            session=bool(body.get("session")),
+        )
+    except permissions.ScopeError as e:
+        return web.json_response({"error": str(e)}, status=400)
+    return web.json_response(permissions.scope_listing(
+        workspace,
+        thread_id=thread_id,
+        run_id=_active_run_id(request.app, thread_id),
+    ))
 
 async def handle_permission_pending(request: web.Request) -> web.Response:
     """Snapshot of undecided permission cards. Cards are in-memory only
@@ -336,12 +414,24 @@ async def handle_permission_allow_delete(request: web.Request) -> web.Response:
         permissions.revoke(workspace, pattern)
     return web.json_response({"ok": True})
 
+def _policy_view_thread(request: web.Request, body: dict | None = None) -> str | None:
+    """Thread whose three switches this request is about.
+
+    An explicit id wins. Otherwise the daemon's visible thread, so a
+    client that only knows the focused thread still reads that thread.
+    Requests with no thread keep the workspace file.
+    """
+    return _request_thread_id(request, body)
+
+
 async def handle_web_policy_get(request: web.Request) -> web.Response:
     from switchbay import web_policy as web_policy_mod
     workspace = _daemon_ns._workspace_from_request(request)
     if isinstance(workspace, web.Response):
         return workspace
-    return web.json_response(web_policy_mod.public_view(workspace))
+    return web.json_response(web_policy_mod.public_view(
+        workspace, thread_id=_policy_view_thread(request),
+    ))
 
 async def handle_web_policy_post(request: web.Request) -> web.Response:
     from switchbay import web_policy as web_policy_mod
@@ -355,14 +445,21 @@ async def handle_web_policy_post(request: web.Request) -> web.Response:
     if isinstance(workspace, web.Response):
         return workspace
     want = bool(body.get("enabled"))
+    thread_id = _policy_view_thread(request, body)
     if want and not web_policy_mod.admin_allows():
-        view = web_policy_mod.public_view(workspace)
+        view = web_policy_mod.public_view(workspace, thread_id=thread_id)
         return web.json_response({
             "error": "web egress is disabled by admin policy",
             **view,
         }, status=403)
-    web_policy_mod.save(workspace, enabled=want)
-    view = web_policy_mod.public_view(workspace)
+    if thread_id:
+        from switchbay import thread_modes
+        base = thread_modes.effective_triple(workspace, thread_id)
+        base["web"] = want
+        thread_modes.put(workspace, thread_id, base, update_last=True)
+    else:
+        web_policy_mod.save(workspace, enabled=want)
+    view = web_policy_mod.public_view(workspace, thread_id=thread_id)
     await _daemon_ns._broadcast(request.app, protocol.web_policy_state({
         "workspace": str(workspace),
         **view,
@@ -374,7 +471,9 @@ async def handle_act_policy_get(request: web.Request) -> web.Response:
     workspace = _daemon_ns._workspace_from_request(request)
     if isinstance(workspace, web.Response):
         return workspace
-    return web.json_response(act_policy_mod.view_for_ui(workspace))
+    return web.json_response(act_policy_mod.view_for_ui(
+        workspace, thread_id=_policy_view_thread(request),
+    ))
 
 async def handle_act_policy_post(request: web.Request) -> web.Response:
     from switchbay import act_policy as act_policy_mod
@@ -384,24 +483,48 @@ async def handle_act_policy_post(request: web.Request) -> web.Response:
         return web.json_response({"error": "invalid json"}, status=400)
     if not isinstance(body, dict):
         return web.json_response({"error": "invalid json"}, status=400)
-    if "browser" not in body and "computer" not in body:
+    flag_only = (
+        "new_threads_start_off" in body
+        and "browser" not in body
+        and "computer" not in body
+    )
+    if not flag_only and "browser" not in body and "computer" not in body:
         return web.json_response(
             {"error": "browser or computer required"}, status=400,
         )
     workspace = _daemon_ns._workspace_from_request(request, body)
     if isinstance(workspace, web.Response):
         return workspace
+    thread_id = _policy_view_thread(request, body)
+    if flag_only:
+        from switchbay import thread_modes
+        thread_modes.set_start_off(workspace, bool(body.get("new_threads_start_off")))
+        view = act_policy_mod.view_for_ui(workspace, thread_id=thread_id)
+        await _daemon_ns._broadcast(request.app, protocol.act_policy_state({
+            "workspace": str(workspace),
+            **view,
+        }))
+        return web.json_response({"ok": True, **view})
     browser = bool(body["browser"]) if "browser" in body else None
     computer = bool(body["computer"]) if "computer" in body else None
     turning_on = browser is True or computer is True
     if turning_on and not act_policy_mod.admin_allows():
-        view = act_policy_mod.view_for_ui(workspace)
+        view = act_policy_mod.view_for_ui(workspace, thread_id=thread_id)
         return web.json_response({
             "error": "browser use and computer use are disabled by admin policy",
             **view,
         }, status=403)
-    act_policy_mod.save(workspace, browser=browser, computer=computer)
-    view = act_policy_mod.view_for_ui(workspace)
+    if thread_id:
+        from switchbay import thread_modes
+        base = thread_modes.effective_triple(workspace, thread_id)
+        if browser is not None:
+            base["browser"] = browser
+        if computer is not None:
+            base["computer"] = computer
+        thread_modes.put(workspace, thread_id, base, update_last=True)
+    else:
+        act_policy_mod.save(workspace, browser=browser, computer=computer)
+    view = act_policy_mod.view_for_ui(workspace, thread_id=thread_id)
     await _daemon_ns._broadcast(request.app, protocol.act_policy_state({
         "workspace": str(workspace),
         **view,

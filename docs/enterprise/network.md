@@ -22,7 +22,7 @@ Nothing leaves because the daemon is running.
 
 **Models.** Enterprise `aiohttp` and `urllib` calls are limited to loopback, the Copilot hosts, hosts added by a feature flag, and `network.egress_allowlist`. For `copilot.host` of `github.com` the derived hosts are `github.com`, `api.github.com`, `api.githubcopilot.com`, and `copilot-proxy.githubusercontent.com`. Another host adds that name and `api.<host>`. Copilot chat sends the prompt and tool results to `api.githubcopilot.com`. llama.cpp, MLX, and Ollama stay on loopback. Turning on Anthropic (`api.anthropic.com`), OpenAI (`api.openai.com`), xAI (`api.x.ai`), Gemini (`generativelanguage.googleapis.com`), or Meta still fails the egress wrap until that host is on `network.egress_allowlist`.
 
-**Web search.** `web_egress` is off in enterprise, and off per workspace until the person enables it. Each search or fetch then asks once. The answer is not remembered. Codex's own web search stays off.
+**Web search.** `web_egress` is off in enterprise, and off for a thread until the person enables it there. Each search or fetch then asks once. The answer is not remembered. Codex's own web search stays off.
 
 **Hugging Face.** Off unless `hf_model_download` is on, which adds `huggingface.co`, `hf.co`, `cdn-lfs.huggingface.co`, and `cas-bridge.xethub.hf.co`.
 

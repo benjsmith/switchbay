@@ -371,6 +371,10 @@ def new_thread(
     kind: str = THREAD_KIND_DEFAULT,
 ) -> str:
     tid = uuid.uuid4().hex
+    # Stamp before the row exists. A failed stamp must not leave a
+    # thread that falls back to the workspace files.
+    from . import thread_modes
+    thread_modes.stamp_new_thread(workspace, tid)
     now = time.time()
     with _connect(workspace) as conn:
         conn.execute(
@@ -700,6 +704,12 @@ def purge_threads(workspace: Path, thread_ids: list[str]) -> dict[str, int]:
         cur = conn.execute(
             f"DELETE FROM threads WHERE id IN ({placeholders})", thread_ids,
         )
+    try:
+        from . import permissions, thread_modes
+        thread_modes.forget_threads(workspace, list(thread_ids))
+        permissions.forget_thread_grants(workspace, list(thread_ids))
+    except OSError:
+        log.exception("could not drop permissions for purged threads")
     try:
         from . import act_browser
         act_browser.purge_recordings(workspace, list(thread_ids))

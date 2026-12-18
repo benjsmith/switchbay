@@ -2610,6 +2610,7 @@ async def _run_pi_package_node(
         run_id=run_id,
         attempt_id=tool_calls.new_attempt(),
         thread_id=thread_id,
+        turn_id=parent_run_id,
     )
     before_snap = None
     try:
@@ -2893,6 +2894,7 @@ async def _run_agent_node(
             messages=messages,
             model=model,
             run_id=run_id,
+            turn_id=parent_run_id,
             attempt_id=node_attempt,
             record_thread=thread_id,
             system=_system_for(
@@ -3802,6 +3804,7 @@ async def _ask_orchestration_permission(
     pattern = permissions.pattern_for(tool, tool_input)
     if permissions.is_pre_approved(
         workspace, pattern, tool=tool, tool_input=tool_input,
+        thread_id=thread_id, run_id=run_id,
     ):
         return True
     rec = permissions.register(

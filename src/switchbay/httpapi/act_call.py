@@ -63,6 +63,8 @@ async def handle_act_call(request: web.Request) -> web.Response:
         model=str(turn.get("model") or ""),
         seat=str(turn.get("seat") or thread_id or "rail"),
     )
+    from switchbay import thread_modes
+    mode_token = thread_modes.bind(thread_id or None)
     gone = threading.Event()
     act_browser.arm_cancel(gone)
 
@@ -86,6 +88,7 @@ async def handle_act_call(request: web.Request) -> web.Response:
     finally:
         watcher.cancel()
         act_browser.arm_cancel(None)
+        thread_modes.unbind(mode_token)
     if not isinstance(result, dict):
         result = {"ok": False, "error": "bad result"}
     return web.json_response(result)

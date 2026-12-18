@@ -241,6 +241,10 @@ class ChatRequest:
     permission cards land in the rail's "other approvals" strip
     instead of any thread transcript."""
     run_id: str | None = None
+    turn_id: str | None = None
+    """Top-level daemon run for this user turn. Node CLIs keep their own
+    ``run_id`` for the tool-call record and export this as CSWY_TURN_ID
+    so every node shares one turn grant. Unset means ``run_id`` is the turn."""
     attempt_id: str | None = None
     record_thread: str | None = None
     """Run, attempt and thread for the tool-call record. CLI providers

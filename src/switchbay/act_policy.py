@@ -1,4 +1,6 @@
-"""Per-workspace browser use and computer use. Both default off.
+"""Browser use and computer use. Both default off.
+
+A thread with its own record uses that. Otherwise the workspace file.
 
 The switches record a choice and gate Act tools. Browser tools are
 filled when the browser driver registers; they are offered only while
@@ -6,8 +8,8 @@ Browser use is on. Computer tools stay empty until a desktop driver
 exists. Admin ``features.computer_use`` can force both off (open
 profile: allowed; enterprise: denied).
 
-An interactive chat turn reads this file once. Both modes off, or a
-background turn, adds no prompt text and starts nothing.
+An interactive chat turn reads that thread's switches once. Both modes
+off, or a background turn, adds no prompt text and starts nothing.
 """
 
 from __future__ import annotations
@@ -94,13 +96,34 @@ def effective_flags(workspace: Path) -> tuple[bool, bool]:
     """(browser, computer) after the admin flag. Both off skips admin.
 
     A missing policy file is one stat and returns ``(False, False)``.
+    This reads the workspace file. A thread's own switches go through
+    ``flags_for``.
     """
-    stored = load(workspace)
+    return _flags_after_admin(load(workspace))
+
+
+def flags_for(workspace: Path, thread_id: str | None) -> tuple[bool, bool]:
+    """(browser, computer) for this thread, after the admin flag.
+
+    A thread with no record uses the workspace file.
+    """
+    if thread_id:
+        from . import thread_modes
+        stored = thread_modes.get(workspace, thread_id)
+        if stored is not None:
+            return _flags_after_admin({
+                "browser": bool(stored["browser"]),
+                "computer": bool(stored["computer"]),
+            })
+    return effective_flags(workspace)
+
+
+def _flags_after_admin(stored: dict[str, bool]) -> tuple[bool, bool]:
     if not stored["browser"] and not stored["computer"]:
         return False, False
     if not admin_allows():
         return False, False
-    return stored["browser"], stored["computer"]
+    return bool(stored["browser"]), bool(stored["computer"])
 
 
 def _model_key(model: str) -> str:
@@ -228,13 +251,15 @@ def routing_warning(
     workspace: Path,
     provider_id: str,
     model: str,
+    *,
+    thread_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Picker warning, or None when both modes are off or the model fits.
 
     Same shape as the other routing warnings (kind, scope, provider,
-    model, message).
+    model, message). ``thread_id`` uses that thread's switches.
     """
-    browser, computer = effective_flags(workspace)
+    browser, computer = flags_for(workspace, thread_id)
     if not browser and not computer:
         return None
     text = warning_text(
@@ -259,15 +284,16 @@ def routing_warning(
     }
 
 
-def _guidance(browser: bool, computer: bool) -> str:
+def _guidance(browser: bool, computer: bool, *, thread: bool) -> str:
+    where = "this thread" if thread else "this workspace"
     if browser and computer:
-        lead = "Browser use and computer use are on for this workspace."
+        lead = f"Browser use and computer use are on for {where}."
         which = "Use them only when that is the best way to meet the query and the goal."
     elif browser:
-        lead = "Browser use is on for this workspace."
+        lead = f"Browser use is on for {where}."
         which = "Use it only when it is the best way to meet the query and the goal."
     else:
-        lead = "Computer use is on for this workspace."
+        lead = f"Computer use is on for {where}."
         which = "Use it only when it is the best way to meet the query and the goal."
     return (
         f"{lead} {which} "
@@ -294,6 +320,7 @@ def prepare_turn(
     model: str,
     *,
     interactive: bool,
+    thread_id: str | None = None,
 ) -> tuple[str, str | None, tuple[str, ...]]:
     """(prompt, warning or None, act tool names).
 
@@ -301,14 +328,15 @@ def prepare_turn(
     policy file. An interactive turn with both modes off returns
     ``base`` itself after one local read: no prompt text, no warning,
     no tool names. The returned prompt is ``base`` when nothing is added.
+    ``thread_id`` uses that thread's switches.
     """
     if not interactive:
         return base, None, ()
-    browser, computer = effective_flags(workspace)
+    browser, computer = flags_for(workspace, thread_id)
     if not browser and not computer:
         return base, None, ()
     return (
-        f"{base}\n\n{_guidance(browser, computer)}",
+        f"{base}\n\n{_guidance(browser, computer, thread=bool(thread_id))}",
         warning_text(
             provider_id, model, browser=browser, computer=computer,
         ),
@@ -321,9 +349,18 @@ def public_view(
     *,
     provider_id: str | None = None,
     model: str | None = None,
+    thread_id: str | None = None,
 ) -> dict[str, Any]:
     admin = admin_allows()
-    stored = load(workspace)
+    if thread_id:
+        from . import thread_modes
+        owned = thread_modes.get(workspace, thread_id)
+        stored = (
+            {"browser": bool(owned["browser"]), "computer": bool(owned["computer"])}
+            if owned is not None else load(workspace)
+        )
+    else:
+        stored = load(workspace)
     browser = bool(admin and stored["browser"])
     computer = bool(admin and stored["computer"])
     warning = None
@@ -338,19 +375,30 @@ def public_view(
         "requested_browser": stored["browser"],
         "requested_computer": stored["computer"],
         "workspace": str(workspace),
+        "thread_id": thread_id,
         "model_warning": warning,
+        "new_threads_start_off": _new_threads_start_off(workspace),
     }
 
 
-def view_for_ui(workspace: Path) -> dict[str, Any]:
+def _new_threads_start_off(workspace: Path) -> bool:
+    from . import thread_modes
+    return thread_modes.start_off(workspace)
+
+
+def view_for_ui(
+    workspace: Path, *, thread_id: str | None = None,
+) -> dict[str, Any]:
     """public_view plus the headline model warning when a mode is on.
 
     Both off does not resolve the provider (that walk can stat a model
     cache). The chat turn does not call this.
     """
-    view = public_view(workspace)
+    view = public_view(workspace, thread_id=thread_id)
     if not view["browser"] and not view["computer"]:
         return view
     from .httpapi.llm_http import _effective_model, _resolve_default_provider
     pid = _resolve_default_provider()
-    return public_view(workspace, provider_id=pid, model=_effective_model(pid))
+    return public_view(
+        workspace, provider_id=pid, model=_effective_model(pid), thread_id=thread_id,
+    )

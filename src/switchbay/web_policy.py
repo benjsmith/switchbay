@@ -44,6 +44,20 @@ def is_enabled(workspace: Path) -> bool:
     return bool(load(workspace).get("enabled"))
 
 
+def enabled_for(workspace: Path, thread_id: str | None) -> bool:
+    """Web for this thread, or the workspace file when the thread has none.
+
+    ``thread_id`` None reads the workspace file, which is what callers
+    that are not inside a thread already do.
+    """
+    if thread_id:
+        from . import thread_modes
+        stored = thread_modes.get(workspace, thread_id)
+        if stored is not None:
+            return bool(stored["web"])
+    return is_enabled(workspace)
+
+
 def admin_allows() -> bool:
     from . import admin_policy
     return admin_policy.feature_enabled("web_egress")
@@ -56,12 +70,16 @@ def effective_enabled(workspace: Path) -> bool:
     return is_enabled(workspace)
 
 
-def public_view(workspace: Path) -> dict[str, Any]:
+def public_view(
+    workspace: Path, *, thread_id: str | None = None,
+) -> dict[str, Any]:
     admin = admin_allows()
-    enabled = bool(admin and is_enabled(workspace))
+    requested = enabled_for(workspace, thread_id)
+    enabled = bool(admin and requested)
     return {
         "enabled": enabled,
         "admin_allows": admin,
-        "requested": is_enabled(workspace),
+        "requested": requested,
         "workspace": str(workspace),
+        "thread_id": thread_id,
     }

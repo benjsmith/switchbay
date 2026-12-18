@@ -113,9 +113,11 @@ Playwright 1.65.1's `playwright cli`, the `playwright-cli` skill, and
 the same browser builds the UI tests use. Skip the browser with
 `make install NO_BROWSER=1`. Details: [`docs/browser.md`](docs/browser.md).
 
-Browser use and Computer use are separate per-workspace switches.
-The rail header's Permissions button opens them, together with Web.
-Both start off. They do not change the local browser.
+Browser use and Computer use are separate from the local browser.
+The rail header's Permissions button opens them, together with Web,
+for the thread you are looking at. Both start off. A new thread
+copies the last thread where you set the three, unless Settings
+starts new threads with all three off.
 
 The locked Python install includes kuzu, which the first graph rebuild
 uses when the workspace does not yet have its own `.venv`.

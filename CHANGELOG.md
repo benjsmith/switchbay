@@ -3,11 +3,11 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
-## 2026-12-16 — v0.34.0
+## 2026-12-18 — v0.35.0
 
 **Migration:** none. Browser use still starts off. The Act browser
-does not start, and its tools are not offered, until you turn Browser
-use on for a workspace.
+does not start, and its tools are not offered, until Browser use is
+on for the thread you are looking at.
 
 Works with curiosity-engine v1.11.1
 (45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
@@ -15,16 +15,45 @@ Works with curiosity-engine v1.11.1
 
 ### Added
 
-- **Act browser.** With Browser use on, the assistant can read a page
-  as controls and run a short batch of steps in a separate browser
-  profile for that workspace. The profile starts empty. Scrolling and
-  moving run on their own. A reversible change on a site you have
-  allowed can be remembered. Sending, paying, deleting, posting, or
-  uploading asks every time and is never remembered. Reading a
-  password store, solving a captcha, or turning the checks off is
-  refused. Screenshots of changes and commits are kept for 30 days
-  and removed when you purge that conversation. See
-  [Local browser](docs/browser.md#act-browser).
+- **Act browser.** With Browser use on for the thread you are looking
+  at, the assistant can read a page as controls and run a short batch
+  of steps in a separate browser profile for that workspace. The
+  profile starts empty. Scrolling and moving run on their own. A
+  reversible change on a site you have allowed can be remembered.
+  Sending, paying, deleting, posting, or uploading asks every time
+  and is never remembered. Reading a password store, solving a
+  captcha, or turning the checks off is refused. Screenshots of
+  changes and commits are kept for 30 days and removed when you purge
+  that conversation. See [Local browser](docs/browser.md#act-browser).
+
+## 2026-12-16 — v0.34.0
+
+**Migration:** none. Approvals you already remembered stay
+workspace-wide. Allow all this session still lasts until the daemon
+restarts. Web, Browser use, and Computer use that were set for a
+workspace stay the starting point for threads that do not have their
+own yet. A new thread copies the last thread where you set those
+three, unless you turn on **New threads: off** in Settings.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Approvals in three scopes.** Settings → Permissions lists Turn,
+  Thread, and Workspace separately. Promote widens one step. Demote
+  narrows one step, onto the thread you are looking at and then onto
+  its current turn. Rescind removes the approval. The list refreshes
+  while Settings stays open. Allow all this session is under
+  Workspace and lasts until the daemon restarts. Promote on that row
+  keeps it after the daemon restarts.
+- **Web, Browser use, and Computer use follow the visible thread.**
+  Each thread keeps its own three settings when you bring another
+  thread forward. A new thread starts from the last thread where you
+  set them. Settings → Permissions has **New threads**, which can
+  start all three off instead. The Permissions button in the rail
+  and in Zen chat is unchanged.
 
 ## 2026-12-16 — v0.33.1
 

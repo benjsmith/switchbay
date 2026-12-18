@@ -153,6 +153,8 @@ async def _resume_orchestration(
     await _daemon_ns._broadcast(app, protocol.run_started(
         thread_id, orchestration_id, pid, str(model), str(workspace),
     ))
+    from switchbay import permissions as _permissions
+    _permissions.note_run_started(workspace, thread_id, orchestration_id)
     snap = await asyncio.to_thread(
         orchestration.load_snapshot, workspace, orchestration_id,
     )
@@ -203,6 +205,8 @@ async def _resume_orchestration(
                 workspace, thread_id,
                 parent_run_id=orchestration_id, merged=merged,
             )
+        from switchbay import permissions as _permissions
+        _permissions.end_turn(workspace, thread_id, orchestration_id)
         await _daemon_ns._broadcast(app, protocol.run_finished(
             thread_id, orchestration_id,
             result.telemetry.get("input_tokens"),
@@ -214,12 +218,16 @@ async def _resume_orchestration(
         if rec is not None:
             rec["status"] = "cancelled"
             rec["user_cancel"] = True
+        from switchbay import permissions as _permissions
+        _permissions.end_turn(workspace, thread_id, orchestration_id)
         await _daemon_ns._broadcast(app, protocol.run_error(
             orchestration_id, "cancelled", "resume cancelled", thread_id,
         ))
         raise
     except Exception as e:  # noqa: BLE001
         log.exception("resume %s failed", orchestration_id)
+        from switchbay import permissions as _permissions
+        _permissions.end_turn(workspace, thread_id, orchestration_id)
         await _daemon_ns._broadcast(app, protocol.run_error(
             orchestration_id, "server", str(e), thread_id,
         ))

@@ -369,7 +369,10 @@ async def _chat_stream(
     # No MCP support, so no Switch Bay tool bridge to pass the record to.
     # Drop ids from Switch Bay's own environment so they are not passed on.
     from .. import tool_calls as _tool_calls
-    for _k in (_tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV):
+    for _k in (
+        _tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV,
+        _tool_calls.TURN_ENV,
+    ):
         env.pop(_k, None)
     from .. import cebridge
     env = cebridge.inject_skill_env(env)

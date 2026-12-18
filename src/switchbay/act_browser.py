@@ -190,8 +190,15 @@ def should_forward() -> bool:
 
 
 def browser_enabled(workspace: Path) -> bool:
-    from . import act_policy
-    browser, _computer = act_policy.effective_flags(workspace)
+    """Browser use for the thread this call belongs to.
+
+    A thread with its own record uses that switch. A thread with no
+    record uses the workspace file. The thread is the one the seat
+    posted, or the thread the chat turn bound.
+    """
+    from . import act_policy, thread_modes
+    thread_id = (current_turn().thread_id or "").strip() or thread_modes.current()
+    browser, _computer = act_policy.flags_for(workspace, thread_id)
     return bool(browser)
 
 

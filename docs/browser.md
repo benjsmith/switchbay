@@ -68,16 +68,22 @@ command). Install, sign-in, and pasted screenshots:
 The assistant uses the pinned 1.65.1 install. It does not fetch a
 newer Playwright or `@playwright/cli`.
 
-## Workspace browser use and computer use
+## Web, browser use, and computer use
 
-These switches are separate from Local browser above. Each workspace
-has **Browser use** and **Computer use**. In the rail header and in
-Zen chat, **Permissions** opens Web, Browser use, and Computer use.
-Settings shows the same switches, and lists the approvals in force
-for the workspace: those you remembered (Approve + remember) and those
-that last for this session. Both new switches
-start off. You can turn on either or both. The rail header stays one
-row. Type `/permissions` in the rail to open that list.
+These switches are separate from Local browser above. In the rail
+header and in Zen chat, **Permissions** opens **Web**, **Browser use**,
+and **Computer use**. They follow the thread you are looking at. Each
+thread keeps its own three settings when you bring a different thread
+forward. A new thread starts with the three settings from the last
+thread where you set them. Settings can instead make all three start
+off on a new thread.
+
+Settings → Permissions lists approvals in three sections: **Turn**,
+**Thread**, and **Workspace**. Promote widens one step. Demote narrows
+one step. Rescind removes the approval. Approvals you remembered
+(Approve + remember) are workspace-wide. Allow all this session is
+listed under Workspace and lasts until the daemon restarts. The rail
+header stays one row. Type `/permissions` in the rail to open that list.
 
 While a switch is on, the assistant is asked to use that mode only
 when it is the best way to meet your request. It is told to prefer an
@@ -95,11 +101,12 @@ See [Enterprise packaging](enterprise.md).
 
 ## Act browser
 
-Browser use starts a separate browser for the workspace. It does not
-use the browser you are signed into. The profile starts empty, with
-no extensions, and downloads land in the workspace. Computer use does
-not start it. With Browser use off, the assistant does not receive
-these tools and the browser does not start.
+Browser use for the thread you are looking at starts a separate
+browser for the workspace. It does not use the browser you are signed
+into. The profile starts empty, with no extensions, and downloads land
+in the workspace. Computer use does not start it. With Browser use off
+for that thread, the assistant does not receive these tools and the
+browser does not start.
 
 The assistant reads the page as a list of controls (buttons, fields,
 links) and acts on those. A screenshot is for a surface that list

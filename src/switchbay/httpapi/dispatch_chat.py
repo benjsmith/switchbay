@@ -260,6 +260,15 @@ async def _dispatch_chat(
         else:
             await _daemon_ns._broadcast(app, notice)
         return None
+    from switchbay import permissions as _permissions
+    from switchbay import thread_modes
+    mode_token = thread_modes.bind(thread_id)
+    turn_token = thread_modes.bind_turn(run_id)
+    _permissions.note_run_started(workspace, thread_id, run_id)
+
+    def _end_this_turn() -> None:
+        _permissions.end_turn(workspace, thread_id, run_id)
+
     await _daemon_ns._broadcast(app, protocol.run_started(
         thread_id, run_id, pid, model, str(workspace),
     ))
@@ -451,6 +460,7 @@ async def _dispatch_chat(
                 and micro_meta is None
                 and (not command or bool(command_template))
             ),
+            thread_id=thread_id,
         )
     except Exception:  # noqa: BLE001
         log.exception("act policy prompt skipped")
@@ -1122,6 +1132,7 @@ async def _dispatch_chat(
                     "reason": f"it reached the {turns_cap}-turn safety limit",
                     "next": "",
                 }))
+            _end_this_turn()
             await _daemon_ns._broadcast(
                 app,
                 protocol.run_error(
@@ -1132,6 +1143,7 @@ async def _dispatch_chat(
             )
             return run_id
 
+        _end_this_turn()
         await _daemon_ns._broadcast(app, protocol.run_finished(thread_id, run_id, *final_done))
         # First micro-edit calibration card (non-blocking rail card).
         try:
@@ -1195,9 +1207,11 @@ async def _dispatch_chat(
     except asyncio.CancelledError:
         # User-initiated cancel via the Agent Dashboard's kill button.
         # Re-raise after broadcasting so the task actually terminates.
+        _end_this_turn()
         await _daemon_ns._broadcast(app, protocol.run_error(run_id, "cancelled", "run cancelled", thread_id))
         raise
     except llmgateway.ProviderError as e:
+        _end_this_turn()
         await _daemon_ns._broadcast(app, protocol.run_error(run_id, e.code, str(e), thread_id))
         # If this looks transient/capacity/billing and another provider is
         # keyed, offer a one-click retry (audit #12).
@@ -1210,8 +1224,11 @@ async def _dispatch_chat(
             log.exception("provider-retry offer failed")
     except Exception as e:  # noqa: BLE001
         log.exception("chat stream crashed")
+        _end_this_turn()
         await _daemon_ns._broadcast(app, protocol.run_error(run_id, "server", str(e), thread_id))
     finally:
+        thread_modes.unbind_turn(turn_token)
+        thread_modes.unbind(mode_token)
         if desk_id:
             from switchbay import kernel as sbk
             try:

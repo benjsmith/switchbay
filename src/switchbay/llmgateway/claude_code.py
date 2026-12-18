@@ -315,6 +315,9 @@ async def _chat_stream(
     )
     from .. import tool_calls as _tool_calls
     record = _tool_calls.record_env(req.run_id, req.attempt_id, req.record_thread)
+    turn = req.turn_id or req.run_id
+    if turn:
+        record = {**record, "CSWY_TURN_ID": turn}
     mcp_config_file = None if req.no_tools else await asyncio.to_thread(
         claude_code_settings.write_mcp_config, workspace,
         allowed_tools=req.allowed_tools, record_env=record,
@@ -360,9 +363,18 @@ async def _chat_stream(
     # it unset and their cards render in the "other approvals" strip.
     if req.origin_thread:
         env["CSWY_THREAD_ID"] = req.origin_thread
-    for _k in (_tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV):
+    for _k in (
+        _tool_calls.RUN_ENV, _tool_calls.ATTEMPT_ENV, _tool_calls.THREAD_ENV,
+        _tool_calls.TURN_ENV,
+    ):
         env.pop(_k, None)
     env.update(record)
+    # The hook and any child that does not get ``record`` still need
+    # the daemon run id. It is the turn identity, not the CLI session.
+    if req.run_id:
+        env["CSWY_RUN_ID"] = req.run_id
+    if turn:
+        env["CSWY_TURN_ID"] = turn
     from .. import cebridge
     env = cebridge.inject_skill_env(env)
 
