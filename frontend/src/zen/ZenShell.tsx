@@ -3,6 +3,7 @@ import type { TabSpec, Workspaces } from "../ws";
 import type { GraphData } from "../lib/graphTypes";
 import type { TerminalWsApi } from "../rail/PtyThreadSurface";
 import type { ActiveRun } from "../center/activeRun";
+import { threadIsBusy } from "../rail/voiceTalk";
 import CeGraphSurface from "../widgets/embed/CeGraphSurface";
 import ZenSurfaceHost, { type ZenArtifact } from "./ZenSurfaceHost";
 import ZenChatBox from "./ZenChatBox";
@@ -54,7 +55,9 @@ type Props = {
   artifact: ZenArtifact | null;
   onJumpArtifact: () => void;
   entries: RailEntry[];
-  onSubmit: (text: string, opts: { n: number; preference?: number }) => void;
+  onSubmit: (text: string, opts: {
+    n: number; preference?: number; threadId?: string | null; workspace?: string | null;
+  }) => void;
   focusedThread: string | null;
   focusedThreadKind: string | null;
   onSwitchThread: (threadId: string, kind: string) => void;
@@ -141,6 +144,8 @@ export default function ZenShell({
     setSurface(prev && prev !== "chat" ? prev : "browser");
   }, [setSurface]);
 
+  const turnBusy = threadIsBusy(activeRuns, focusedThread);
+
   const dockedRail = (
     <Rail
       entries={entries}
@@ -152,6 +157,9 @@ export default function ZenShell({
       pinnedAction={pinnedAction ?? null}
       otherPerms={otherPerms}
       activeRunIds={activeRunIds}
+      turnBusy={turnBusy}
+      activeRuns={activeRuns}
+      workspace={workspace}
       focusedThread={focusedThread}
       focusedThreadKind={focusedThreadKind}
       onSwitchThread={onSwitchThread}
@@ -172,6 +180,9 @@ export default function ZenShell({
       onNewThread={onNewThread}
       termWs={termWs}
       activeRunIds={activeRunIds}
+      turnBusy={turnBusy}
+      activeRuns={activeRuns}
+      workspace={workspace}
       artifactPending={artifact !== null}
       artifactLabel={artifact?.label ?? null}
       onJumpArtifact={onJumpArtifact}

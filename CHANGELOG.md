@@ -3,6 +3,38 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-18 — v0.36.0
+
+**Migration:** none. Dictation is unchanged. Voice chat stays off
+until you start it. Browser use and Computer use are unchanged.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Voice chat.** The waveform on the rail and in Zen chat listens
+  and speaks. The microphone beside it is still dictation: it types
+  into the box, and you send. The call stays on the thread where it
+  started. On the browser path, what you say is a chat message, and
+  the microphone audio goes to the browser's speech service. On
+  native voice, only a task handed to the model is written into the
+  thread, and the whole reply is spoken when that turn finishes.
+  If the thread is already streaming, the next thing you say waits.
+  The row wraps on a narrow window.
+- **Native Grok voice when it is actually selected.** With the xAI
+  provider, grok-4.7, and a key saved in Settings, Grok Voice listens
+  and speaks and the selected model does the work. The key is not
+  sent to the page. Grok Build speaks through the browser: the
+  `grok` command has no voice channel, so the call stays on the
+  subscription and does not call the Voice API. An API key in the
+  environment is not read for voice.
+- **The model warning names voice.** If the selected model is
+  unlikely to handle voice chat, browser use, or computer use, the
+  picker and the composer say so, and they name every one of those
+  that is on. grok-4.7 does not warn.
+
 ## 2026-12-18 — v0.35.0
 
 **Migration:** none. Browser use still starts off. The Act browser

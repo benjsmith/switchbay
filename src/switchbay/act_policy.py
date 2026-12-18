@@ -10,6 +10,10 @@ profile: allowed; enterprise: denied).
 
 An interactive chat turn reads that thread's switches once. Both modes
 off, or a background turn, adds no prompt text and starts nothing.
+
+Voice chat is not one of these switches. It is a live call. While the
+call is up, the same warning names voice together with whichever of
+these modes is on. The call does not add prompt text of its own.
 """
 
 from __future__ import annotations
@@ -221,12 +225,19 @@ def unfit(provider_id: str, model: str) -> Unfit | None:
     return None
 
 
-def _mode_phrase(browser: bool, computer: bool) -> str:
-    if browser and computer:
-        return "browser use and computer use"
+def _mode_phrase(browser: bool, computer: bool, *, voice: bool = False) -> str:
+    parts: list[str] = []
+    if voice:
+        parts.append("voice")
     if browser:
-        return "browser use"
-    return "computer use"
+        parts.append("browser use")
+    if computer:
+        parts.append("computer use")
+    if len(parts) <= 1:
+        return parts[0] if parts else ""
+    if len(parts) == 2:
+        return f"{parts[0]} and {parts[1]}"
+    return f"{parts[0]}, {parts[1]}, and {parts[2]}"
 
 
 def warning_text(
@@ -235,15 +246,16 @@ def warning_text(
     *,
     browser: bool,
     computer: bool,
+    voice: bool = False,
 ) -> str | None:
-    if not browser and not computer:
+    if not browser and not computer and not voice:
         return None
     why = unfit(provider_id, model)
     if why is None:
         return None
     return (
         "The model selection is unlikely to handle the selected modes "
-        f"({_mode_phrase(browser, computer)}). {why.detail}"
+        f"({_mode_phrase(browser, computer, voice=voice)}). {why.detail}"
     )
 
 
@@ -260,15 +272,25 @@ def routing_warning(
     model, message). ``thread_id`` uses that thread's switches.
     """
     browser, computer = flags_for(workspace, thread_id)
-    if not browser and not computer:
+    from . import voice_talk
+    voice = voice_talk.is_active(workspace, thread_id)
+    if not browser and not computer and not voice:
         return None
     text = warning_text(
-        provider_id, model, browser=browser, computer=computer,
+        provider_id, model, browser=browser, computer=computer, voice=voice,
     )
     if not text:
         return None
     why = unfit(provider_id, model)
-    if browser and computer:
+    if voice and browser and computer:
+        scope = "voice-browser-and-computer-use"
+    elif voice and browser:
+        scope = "voice-and-browser-use"
+    elif voice and computer:
+        scope = "voice-and-computer-use"
+    elif voice:
+        scope = "voice"
+    elif browser and computer:
         scope = "browser-and-computer-use"
     elif browser:
         scope = "browser-use"
@@ -325,20 +347,30 @@ def prepare_turn(
     """(prompt, warning or None, act tool names).
 
     A background turn returns ``base`` itself and does not read the
-    policy file. An interactive turn with both modes off returns
-    ``base`` itself after one local read: no prompt text, no warning,
-    no tool names. The returned prompt is ``base`` when nothing is added.
-    ``thread_id`` uses that thread's switches.
+    policy file. An interactive turn with both modes off and no voice
+    call returns ``base`` itself after one local read: no prompt text,
+    no warning, no tool names. A voice call with both modes off still
+    returns ``base`` and may attach a warning. The returned prompt is
+    ``base`` when nothing is added. ``thread_id`` uses that thread's
+    switches.
     """
     if not interactive:
         return base, None, ()
     browser, computer = flags_for(workspace, thread_id)
+    from . import voice_talk
+    voice = voice_talk.is_active(workspace, thread_id)
+    # Voice is a call, not a tool instruction. The prompt object stays
+    # `base` when browser use and computer use are both off.
     if not browser and not computer:
-        return base, None, ()
+        if not voice:
+            return base, None, ()
+        return base, warning_text(
+            provider_id, model, browser=False, computer=False, voice=True,
+        ), ()
     return (
         f"{base}\n\n{_guidance(browser, computer, thread=bool(thread_id))}",
         warning_text(
-            provider_id, model, browser=browser, computer=computer,
+            provider_id, model, browser=browser, computer=computer, voice=voice,
         ),
         tool_names_for(browser, computer),
     )
@@ -363,10 +395,13 @@ def public_view(
         stored = load(workspace)
     browser = bool(admin and stored["browser"])
     computer = bool(admin and stored["computer"])
+    from . import voice_talk
+    voice = voice_talk.is_active(workspace, thread_id)
     warning = None
-    if (browser or computer) and provider_id:
+    if (browser or computer or voice) and provider_id:
         warning = warning_text(
-            provider_id, model or "", browser=browser, computer=computer,
+            provider_id, model or "",
+            browser=browser, computer=computer, voice=voice,
         )
     return {
         "browser": browser,
@@ -391,11 +426,14 @@ def view_for_ui(
 ) -> dict[str, Any]:
     """public_view plus the headline model warning when a mode is on.
 
-    Both off does not resolve the provider (that walk can stat a model
-    cache). The chat turn does not call this.
+    Browser use, computer use, and a live voice call all count. All
+    three off does not resolve the provider (that walk can stat a
+    model cache). The chat turn does not call this.
     """
+    from . import voice_talk
+    voice = voice_talk.is_active(workspace, thread_id)
     view = public_view(workspace, thread_id=thread_id)
-    if not view["browser"] and not view["computer"]:
+    if not view["browser"] and not view["computer"] and not voice:
         return view
     from .httpapi.llm_http import _effective_model, _resolve_default_provider
     pid = _resolve_default_provider()

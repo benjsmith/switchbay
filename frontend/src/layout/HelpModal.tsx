@@ -87,7 +87,7 @@ export default function HelpModal({ open, onClose }: Props) {
           <p>The prefix on the first character decides where your input goes:</p>
           <dl className="sy-help-dl">
             <dt>(no prefix)</dt>
-            <dd>Chat with the agent (the model picked in the Rail header). Paste a screenshot or copied image into the box to attach it; a thumbnail appears on the unsent message, and you can remove it before sending.</dd>
+            <dd>Chat with the agent (the model picked in the Rail header). Paste a screenshot or copied image into the box to attach it; a thumbnail appears on the unsent message, and you can remove it before sending. The microphone types into the box (dictation). The waveform next to it is voice chat: you talk, and the reply is spoken. The call stays on the thread where you started it. Dictation keeps working when voice chat is off. Voice chat uses native Grok voice when xAI is the selected provider and a key is saved in Settings. Otherwise it speaks through the browser, which sends the microphone audio to the browser's speech service, and does not read an API key from the environment. On that path, what you say is a chat message. On native voice, only a task handed to the model is written into the thread. If the selected model is unlikely to handle voice chat, browser use, or computer use, the box says so.</dd>
             <dt><code>!</code> <span className="sy-help-dim">command</span></dt>
             <dd>Run a shell command in the workspace — opens a new shell <em>thread</em> (the rail becomes an interactive terminal; switch back via the thread bar).</dd>
             <dt><code>!py</code></dt>

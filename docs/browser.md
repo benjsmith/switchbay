@@ -91,9 +91,12 @@ API or a command-line tool over the screen, and to use a screenshot
 last.
 
 If the selected model is unlikely to handle the mode, the model picker
-warns you. grok-4.7 does not warn, and neither does Claude's API.
-A local model does. So does Gemini, which is not given tools. The
-same warning is shown if you send a chat message with the mode on.
+warns you. The same warning covers voice chat, and it names every one
+of voice, browser use, and computer use that is on. grok-4.7 does not
+warn, and neither does Claude's API. A local model does. So does
+Gemini, which is not given tools. The same warning is shown if you
+send a chat message with the mode on, and under the composer when you
+start voice chat. See [Voice chat](voice.md).
 
 An administrator can turn both switches off with `features.computer_use`
 (off in the enterprise profile). That flag does not change Local browser.

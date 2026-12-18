@@ -285,12 +285,27 @@ async def _dispatch_auto(
             conversations.new_thread, workspace,
         )
     else:
-        thread_id = app.get("thread_id")
-        if not thread_id:
-            thread_id = await asyncio.to_thread(conversations.new_thread, workspace)
-            app["thread_id"] = thread_id
-            app["thread_kind"] = "structured-agent"
-        if app.get("thread_kind") == "interactive-pty":
+        if thread_id_override:
+            thread_id = thread_id_override
+            kind = await asyncio.to_thread(
+                conversations.thread_kind, workspace, thread_id,
+            )
+            if kind == "interactive-pty":
+                runs.pop(parent_run_id, None)
+                await _daemon_ns._chat_notice(
+                    app, ws,
+                    "this is a shell thread — start a new thread for chat.",
+                    kind="chat",
+                )
+                return None
+        else:
+            thread_id = app.get("thread_id")
+        if not thread_id_override:
+            if not thread_id:
+                thread_id = await asyncio.to_thread(conversations.new_thread, workspace)
+                app["thread_id"] = thread_id
+                app["thread_kind"] = "structured-agent"
+        if not thread_id_override and app.get("thread_kind") == "interactive-pty":
             runs.pop(parent_run_id, None)
             await _daemon_ns._chat_notice(
                 app, ws,

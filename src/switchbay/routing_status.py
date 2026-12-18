@@ -265,8 +265,8 @@ def compute(
                     "tools even when small.)"
                 ),
             })
-    # Workspace browser / computer use. Both off: no warning and no
-    # extra entry. The check is a local policy read.
+    # Workspace browser / computer use, plus a live voice call.
+    # All three off: no warning and no extra entry.
     from . import act_policy
     act_warn = act_policy.routing_warning(
         workspace, default_provider, default_model, thread_id=thread_id,
