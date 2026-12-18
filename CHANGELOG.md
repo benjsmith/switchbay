@@ -3,6 +3,29 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-18 — v0.35.0
+
+**Migration:** none. Browser use still starts off. The Act browser
+does not start, and its tools are not offered, until Browser use is
+on for the thread you are looking at.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Act browser.** With Browser use on for the thread you are looking
+  at, the assistant can read a page as controls and run a short batch
+  of steps in a separate browser profile for that workspace. The
+  profile starts empty. Scrolling and moving run on their own. A
+  reversible change on a site you have allowed can be remembered.
+  Sending, paying, deleting, posting, or uploading asks every time
+  and is never remembered. Reading a password store, solving a
+  captcha, or turning the checks off is refused. Screenshots of
+  changes and commits are kept for 30 days and removed when you purge
+  that conversation. See [Local browser](docs/browser.md#act-browser).
+
 ## 2026-12-16 — v0.34.0
 
 **Migration:** none. Approvals you already remembered stay

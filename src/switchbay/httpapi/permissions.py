@@ -144,6 +144,7 @@ async def handle_permission_request(request: web.Request) -> web.Response:
         tool_input=tool_input,
         run_id=str(run_id) if isinstance(run_id, str) else None,
         thread_id=thread_id, origin=origin, origin_path=origin_path,
+        wait_id=str(body.get("wait_id") or ""),
     )
     await _daemon_ns._broadcast(request.app, protocol.permission_request(
         req_id=rec.req_id, provider=provider, tool=tool,
@@ -162,6 +163,7 @@ async def handle_permission_request(request: web.Request) -> web.Response:
         "decision": decision,
         "remember": rec.remember,
         "pattern": rec.pattern,
+        "req_id": rec.req_id,
     }
     why = permissions.deny_reason_for_agent(rec, decision)
     if why:

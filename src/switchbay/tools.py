@@ -3603,3 +3603,5 @@ _workspace_plan.register_tools()
 _orchestration_report.register_tools()
 from .federation.tools_reg import register_federated_tools as _register_federated_tools  # noqa: E402
 _register_federated_tools()
+from . import act_browser as _act_browser  # noqa: E402
+_act_browser.register_tools()

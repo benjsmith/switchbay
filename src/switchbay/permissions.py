@@ -59,6 +59,13 @@ WEB_SEARCH_TOOLS = frozenset({
 RESEARCH_EGRESS_TOOLS = frozenset({
     "research_search", "research_fetch",
 })
+# Act commits, a new browser host, and a limit pause. Once/deny:
+# remember and session are ignored, the same way as web egress.
+# act_change is not here — a reversible change can be remembered
+# per site and verb.
+ACT_PROTECTED_TOOLS = frozenset({
+    "act_commit", "act_navigate", "act_limit",
+})
 CODEX_WEB_SEARCH_SENTINEL = "_codex:web-search"
 
 
@@ -78,14 +85,14 @@ def _tool_basename(tool: str) -> str:
 
 
 def is_protected_egress(tool: str) -> bool:
-    """True for native web search/fetch, research_*, and MCP aliases."""
+    """True for native web search/fetch, research_*, Act commits, and MCP aliases."""
     t = str(tool or "")
-    if t in WEB_SEARCH_TOOLS or t in RESEARCH_EGRESS_TOOLS:
+    if t in WEB_SEARCH_TOOLS or t in RESEARCH_EGRESS_TOOLS or t in ACT_PROTECTED_TOOLS:
         return True
     if t == CODEX_WEB_SEARCH_SENTINEL:
         return True
     base = _tool_basename(t)
-    if base in WEB_SEARCH_TOOLS or base in RESEARCH_EGRESS_TOOLS:
+    if base in WEB_SEARCH_TOOLS or base in RESEARCH_EGRESS_TOOLS or base in ACT_PROTECTED_TOOLS:
         return True
     low = base.lower().replace("-", "_")
     if low in {"websearch", "webfetch", "web_search", "web_fetch"}:
@@ -289,6 +296,9 @@ class PendingRequest:
     """Absolute cwd of an external session, when known — lets the UI
     open a shell there to watch it. None for thread-owned requests or
     old hooks that don't forward cwd."""
+    wait_id: str = ""
+    """Set by the Act call that is blocked on this card. A disconnect
+    withdraws that card and no other."""
     event: asyncio.Event = field(default_factory=asyncio.Event)
     decision: str | None = None
     remember: bool = False
@@ -824,6 +834,14 @@ def pattern_for(tool: str, tool_input: dict[str, Any]) -> str:
             return f"{tool}(*)"
         shown = "Read" if tool in _WORKSPACE_READ_TOOLS else tool
         return f"{shown}({path})"
+    if tool == "act_change":
+        host = str(tool_input.get("host") or "").strip().lower()
+        verb = str(tool_input.get("verb") or "").strip().lower()
+        return f"act-change({host} {verb})"
+    if tool in ACT_PROTECTED_TOOLS:
+        host = str(tool_input.get("host") or "").strip().lower()
+        verb = str(tool_input.get("verb") or tool_input.get("limit") or "").strip().lower()
+        return f"{tool}({host} {verb})"
     if tool == "Orchestration":
         action = str(tool_input.get("action") or "").strip() or "unknown"
         return f"Orchestration({action})"
@@ -1094,10 +1112,21 @@ def hard_deny_reason(tool: str, tool_input: dict[str, Any]) -> str | None:
     Returns None when the call may proceed to the normal allow/card
     path. Workspace-local scans stay allowed (`find . …`, `ls wiki`).
 
-    `tool` is accepted for call-site symmetry with the permission hook
-    but the decision is based on the shell command string.
+    An Act step that opens browser password settings or a captcha
+    frame is denied here too. Shell commands are not. A search for
+    the word captcha, or a filename that says keychain, stays allowed.
     """
-    _ = tool
+    from . import act_tiers
+    if tool in {"act_step", "act_run"} or _tool_basename(tool) in {"act_step", "act_run"}:
+        reason = act_tiers.step_never_reason(tool_input)
+        if reason is None and isinstance(tool_input.get("steps"), list):
+            for step in tool_input.get("steps") or []:
+                if isinstance(step, dict):
+                    reason = act_tiers.step_never_reason(step)
+                    if reason:
+                        break
+        if reason:
+            return reason
     cmd = str(
         tool_input.get("command")
         or tool_input.get("cmd")
@@ -1147,7 +1176,7 @@ def register(
     *, workspace: Path, provider: str, tool: str,
     tool_input: dict[str, Any], run_id: str | None,
     thread_id: str | None = None, origin: str | None = None,
-    origin_path: str | None = None,
+    origin_path: str | None = None, wait_id: str = "",
 ) -> PendingRequest:
     """Create a new pending request. Caller is responsible for awaiting
     the returned `req.event` and reading `req.decision`."""
@@ -1165,6 +1194,7 @@ def register(
         thread_id=thread_id,
         origin=origin,
         origin_path=origin_path,
+        wait_id=wait_id,
     )
     _PENDING[req_id] = rec
     return rec
@@ -1180,6 +1210,24 @@ def list_pending() -> list[PendingRequest]:
     answered yet."""
     _expire_stale_pending()
     return list(_PENDING.values())
+
+
+def deny_waiting(wait_id: str, reason: str = "") -> list[str]:
+    """Deny the one Act card this call is waiting on.
+
+    Other cards on the same thread, including another provider's, stay
+    pending. The reason is not a decision the user made.
+    """
+    if not wait_id:
+        return []
+    why = reason or "the seat disconnected"
+    ids: list[str] = []
+    for rec in list_pending():
+        if rec.decision is not None or rec.wait_id != wait_id or rec.provider != "act":
+            continue
+        if resolve(rec.req_id, decision="deny", remember=False, reason=why) is not None:
+            ids.append(rec.req_id)
+    return ids
 
 
 def resolve(
@@ -1326,5 +1374,7 @@ def deny_reason_for_agent(rec: PendingRequest, decision: str) -> str:
     if decision == "approve":
         return ""
     if rec.reason:
-        return rec.reason if rec.reason.startswith("no answer") else f"denied by the user: {rec.reason}"
+        if rec.reason.startswith("no answer") or rec.reason == "the seat disconnected":
+            return rec.reason
+        return f"denied by the user: {rec.reason}"
     return "denied by the user in the Switch Bay rail"

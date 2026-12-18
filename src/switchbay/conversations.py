@@ -710,6 +710,11 @@ def purge_threads(workspace: Path, thread_ids: list[str]) -> dict[str, int]:
         permissions.forget_thread_grants(workspace, list(thread_ids))
     except OSError:
         log.exception("could not drop permissions for purged threads")
+    try:
+        from . import act_browser
+        act_browser.purge_recordings(workspace, list(thread_ids))
+    except Exception:  # noqa: BLE001
+        log.exception("act recording purge failed")
     return {"threads": cur.rowcount, "events": len(event_ids)}
 
 

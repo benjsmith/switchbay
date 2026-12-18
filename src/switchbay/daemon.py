@@ -280,6 +280,8 @@ from .httpapi.permissions import (
     handle_packs_pip_install,
 )
 
+from .httpapi.act_call import handle_act_call, _turn_from
+
 from .httpapi.chrome import (
     handle_user_tabs_list,
     handle_user_tabs_toggle,
@@ -1191,6 +1193,9 @@ _FRONTEND_MISSING_HTML = """\
 
 
 def build_app(workspace: Path) -> web.Application:
+    # This process owns the Act browser. Seats forward their calls.
+    from . import act_browser
+    act_browser.claim_owner()
     # _origin_guard rejects any request whose Origin/Host isn't loopback
     # (drive-by websites + DNS-rebinding); see the middleware above.
     app = web.Application(middlewares=[_origin_guard])
@@ -1400,6 +1405,7 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/web-policy", handle_web_policy_post)
     app.router.add_get("/api/act-policy", handle_act_policy_get)
     app.router.add_post("/api/act-policy", handle_act_policy_post)
+    app.router.add_post("/api/act", handle_act_call)
     app.router.add_get(
         "/api/packs/{name}/files/{path:.*}", handle_pack_file,
     )
@@ -1877,6 +1883,12 @@ def build_app(workspace: Path) -> web.Application:
         except OSError:
             pass
     app.on_cleanup.append(_cleanup_children)
+
+    async def _stop_act_browsers(_app: web.Application) -> None:
+        from . import act_browser
+        await asyncio.to_thread(act_browser.stop_all)
+
+    app.on_cleanup.append(_stop_act_browsers)
 
     # Tier-3 conversation memory: drain pending event embeddings on a
     # slow timer. No-op if sqlite-vec / sentence-transformers aren't

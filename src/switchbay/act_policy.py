@@ -2,10 +2,11 @@
 
 A thread with its own record uses that. Otherwise the workspace file.
 
-The switches record a choice and gate Act tools. The driver is not
-registered yet, so the tool tuples below stay empty and a turn's tool
-list does not change. Admin ``features.computer_use`` can force both
-off (open profile: allowed; enterprise: denied).
+The switches record a choice and gate Act tools. Browser tools are
+filled when the browser driver registers; they are offered only while
+Browser use is on. Computer tools stay empty until a desktop driver
+exists. Admin ``features.computer_use`` can force both off (open
+profile: allowed; enterprise: denied).
 
 An interactive chat turn reads that thread's switches once. Both modes
 off, or a background turn, adds no prompt text and starts nothing.
@@ -30,8 +31,8 @@ APPROVED_COMPUTER_USE_MODELS: tuple[str, ...] = (
     "grok-4.7",
 )
 
-# Filled when the Act driver registers tools. Offered only for a mode
-# that is on. Empty means the turn's tool list is unchanged.
+# The browser driver replaces this tuple at registration. Offered only
+# while Browser use is on. Empty means the turn's tool list is unchanged.
 _BROWSER_TOOLS: tuple[str, ...] = ()
 _COMPUTER_TOOLS: tuple[str, ...] = ()
 
