@@ -3,6 +3,44 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-18 — v0.37.0
+
+**Migration:** none. Sharing stays off until you set a sync server
+URL, or until an admin file sets one. Existing threads stay on this
+machine.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Shared threads.** Share the thread you are looking at from the
+  rail. People join with a signed invite that expires in 24 hours.
+  Roles are owner, editor, and viewer. A viewer can read and cannot
+  post. See [Thread sharing](docs/thread-sharing.md).
+- **Self-hosted sync server.** `switchbay sync-server` stores
+  ciphertext and fans it out over HTTPS and WebSocket. SQLite is the
+  default. Postgres is selected with a connection URL. A Dockerfile
+  is included. The server does not see message text or file bytes.
+- **Offline queue.** Replies typed while the server is unreachable
+  wait in `conversations.db` and send on reconnect. The server
+  numbers them in arrival order.
+- **Encrypted attachments.** Files are encrypted with the thread key
+  before upload. The default limit is 25 MB. Retention is optional.
+- **Member removal.** Removing someone revokes them on the server,
+  closes their live connection, and rotates the thread key. Older
+  messages stay readable to the people who remain.
+- **Local agents.** An editor's assistant posts back as an agent
+  identity signed by that editor. Tool traces stay on the editor's
+  machine unless the editor shares one. Tools still run only under
+  the local permission checks.
+- **Enterprise lock.** `features.thread_sharing` and `thread_sync`
+  in the admin file can turn sharing off, limit the backend to the
+  self-hosted server (Teams and Slack names are reserved), and lock
+  the server URL. Optional OIDC on the sync server checks a bearer
+  token before a device key is accepted.
+
 ## 2026-12-18 — v0.36.0
 
 **Migration:** none. Dictation is unchanged. Voice chat stays off

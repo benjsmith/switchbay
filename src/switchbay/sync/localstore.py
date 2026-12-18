@@ -1,0 +1,448 @@
+"""Sync tables inside the workspace ``conversations.db``.
+
+The rail history database is the only database. These tables hold the
+shared-thread metadata, the local copy of each epoch's thread key, the
+outbound queue, and the local audit log.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+from switchbay import app_settings, statedir
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sync_threads (
+    local_thread_id  TEXT PRIMARY KEY,
+    remote_thread_id TEXT NOT NULL UNIQUE,
+    backend          TEXT NOT NULL,
+    server_url       TEXT NOT NULL,
+    role             TEXT NOT NULL,
+    key_epoch        INTEGER NOT NULL,
+    last_seq         INTEGER NOT NULL DEFAULT 0,
+    created_at       REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_keys (
+    remote_thread_id TEXT NOT NULL,
+    key_epoch        INTEGER NOT NULL,
+    key_raw          BLOB NOT NULL,
+    PRIMARY KEY (remote_thread_id, key_epoch)
+);
+CREATE TABLE IF NOT EXISTS sync_members (
+    remote_thread_id TEXT NOT NULL,
+    member_id        TEXT NOT NULL,
+    role             TEXT NOT NULL,
+    sign_pub         BLOB NOT NULL,
+    kx_pub           BLOB NOT NULL,
+    kind             TEXT NOT NULL,
+    editor_id        TEXT,
+    display_name     TEXT,
+    status           TEXT NOT NULL,
+    PRIMARY KEY (remote_thread_id, member_id)
+);
+CREATE TABLE IF NOT EXISTS sync_log (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    remote_thread_id TEXT NOT NULL,
+    seq              INTEGER,
+    client_id        TEXT NOT NULL UNIQUE,
+    key_epoch        INTEGER NOT NULL,
+    sender_id        TEXT NOT NULL,
+    sender_kind      TEXT NOT NULL,
+    plaintext        TEXT,
+    status           TEXT NOT NULL,
+    created_at       REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_outbox (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    remote_thread_id TEXT NOT NULL,
+    client_id        TEXT NOT NULL UNIQUE,
+    body_json        TEXT NOT NULL,
+    created_at       REAL NOT NULL,
+    attempts         INTEGER NOT NULL DEFAULT 0,
+    last_error       TEXT
+);
+CREATE TABLE IF NOT EXISTS sync_audit (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    remote_thread_id TEXT NOT NULL,
+    at               REAL NOT NULL,
+    action           TEXT NOT NULL,
+    actor_id         TEXT,
+    detail_json      TEXT
+);
+CREATE TABLE IF NOT EXISTS sync_agents (
+    remote_thread_id TEXT NOT NULL,
+    agent_id         TEXT NOT NULL,
+    name             TEXT NOT NULL,
+    sign_priv        BLOB NOT NULL,
+    sign_pub         BLOB NOT NULL,
+    cert             TEXT NOT NULL,
+    PRIMARY KEY (remote_thread_id, agent_id)
+);
+CREATE INDEX IF NOT EXISTS sync_log_thread_idx
+    ON sync_log(remote_thread_id, seq);
+CREATE INDEX IF NOT EXISTS sync_outbox_thread_idx
+    ON sync_outbox(remote_thread_id, id);
+"""
+
+
+def db_path(workspace: Path) -> Path:
+    return statedir.conversations_db(
+        workspace, local=app_settings.get_rail_history_local(),
+    )
+
+
+class LocalStore:
+    def __init__(self, workspace: Path):
+        self.workspace = Path(workspace)
+
+    @contextmanager
+    def _conn(self) -> Iterator[sqlite3.Connection]:
+        path = db_path(self.workspace)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
+        try:
+            conn.executescript(_SCHEMA)
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _tables(self) -> set[str]:
+        """Table names, without creating the database or the sync schema.
+
+        A GET must be able to answer "not shared" without writing.
+        """
+        path = db_path(self.workspace)
+        if not path.is_file():
+            return set()
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            return {
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+        finally:
+            conn.close()
+
+    def shared_count(self) -> int:
+        if "sync_threads" not in self._tables():
+            return 0
+        with self._conn() as conn:
+            row = conn.execute("SELECT COUNT(*) AS n FROM sync_threads").fetchone()
+        return int(row["n"])
+
+    def upsert_thread(
+        self,
+        *,
+        local_thread_id: str,
+        remote_thread_id: str,
+        backend: str,
+        server_url: str,
+        role: str,
+        key_epoch: int,
+    ) -> None:
+        now = time.time()
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO sync_threads (
+                    local_thread_id, remote_thread_id, backend, server_url,
+                    role, key_epoch, last_seq, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+                ON CONFLICT(local_thread_id) DO UPDATE SET
+                    remote_thread_id=excluded.remote_thread_id,
+                    backend=excluded.backend,
+                    server_url=excluded.server_url,
+                    role=excluded.role,
+                    key_epoch=MAX(sync_threads.key_epoch, excluded.key_epoch)
+                """,
+                (local_thread_id, remote_thread_id, backend, server_url, role, int(key_epoch), now),
+            )
+
+    def thread_by_local(self, local_thread_id: str) -> dict[str, Any] | None:
+        if "sync_threads" not in self._tables():
+            return None
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM sync_threads WHERE local_thread_id = ?",
+                (local_thread_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def thread_by_remote(self, remote_thread_id: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM sync_threads WHERE remote_thread_id = ?",
+                (remote_thread_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def list_threads(self) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM sync_threads ORDER BY created_at",
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_role_epoch(self, remote_thread_id: str, *, role: str | None = None, key_epoch: int | None = None, last_seq: int | None = None) -> None:
+        sets: list[str] = []
+        args: list[Any] = []
+        if role is not None:
+            sets.append("role = ?")
+            args.append(role)
+        if key_epoch is not None:
+            sets.append("key_epoch = ?")
+            args.append(int(key_epoch))
+        if last_seq is not None:
+            sets.append("last_seq = ?")
+            args.append(int(last_seq))
+        if not sets:
+            return
+        args.append(remote_thread_id)
+        with self._conn() as conn:
+            conn.execute(
+                f"UPDATE sync_threads SET {', '.join(sets)} WHERE remote_thread_id = ?",
+                args,
+            )
+
+    def put_key(self, remote_thread_id: str, epoch: int, key: bytes) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO sync_keys (remote_thread_id, key_epoch, key_raw)
+                VALUES (?, ?, ?)
+                ON CONFLICT(remote_thread_id, key_epoch) DO UPDATE SET key_raw=excluded.key_raw
+                """,
+                (remote_thread_id, int(epoch), key),
+            )
+
+    def get_key(self, remote_thread_id: str, epoch: int) -> bytes | None:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT key_raw FROM sync_keys WHERE remote_thread_id = ? AND key_epoch = ?",
+                (remote_thread_id, int(epoch)),
+            ).fetchone()
+        if row is None:
+            return None
+        return bytes(row["key_raw"])
+
+    def epochs_held(self, remote_thread_id: str) -> set[int]:
+        if "sync_keys" not in self._tables():
+            return set()
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT key_epoch FROM sync_keys WHERE remote_thread_id = ?",
+                (remote_thread_id,),
+            ).fetchall()
+        return {int(row["key_epoch"]) for row in rows}
+
+    def upsert_member(self, remote_thread_id: str, member: dict[str, Any]) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO sync_members (
+                    remote_thread_id, member_id, role, sign_pub, kx_pub,
+                    kind, editor_id, display_name, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(remote_thread_id, member_id) DO UPDATE SET
+                    role=excluded.role,
+                    sign_pub=excluded.sign_pub,
+                    kx_pub=excluded.kx_pub,
+                    kind=excluded.kind,
+                    editor_id=excluded.editor_id,
+                    display_name=excluded.display_name,
+                    status=excluded.status
+                """,
+                (
+                    remote_thread_id,
+                    member["member_id"],
+                    member["role"],
+                    member["sign_pub"],
+                    member["kx_pub"],
+                    member.get("kind") or "person",
+                    member.get("editor_id"),
+                    member.get("display_name") or "",
+                    member.get("status") or "active",
+                ),
+            )
+
+    def members(self, remote_thread_id: str) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM sync_members WHERE remote_thread_id = ? ORDER BY display_name, member_id",
+                (remote_thread_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def has_client(self, client_id: str) -> bool:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM sync_log WHERE client_id = ?",
+                (client_id,),
+            ).fetchone()
+        return row is not None
+
+    def log_row(self, client_id: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM sync_log WHERE client_id = ?",
+                (client_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def insert_log(
+        self,
+        *,
+        remote_thread_id: str,
+        seq: int | None,
+        client_id: str,
+        key_epoch: int,
+        sender_id: str,
+        sender_kind: str,
+        plaintext: str | None,
+        status: str,
+    ) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO sync_log (
+                    remote_thread_id, seq, client_id, key_epoch, sender_id,
+                    sender_kind, plaintext, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    remote_thread_id, seq, client_id, int(key_epoch), sender_id,
+                    sender_kind, plaintext, status, time.time(),
+                ),
+            )
+
+    def mark_sent(self, client_id: str, seq: int) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE sync_log SET status = 'sent', seq = ? WHERE client_id = ?",
+                (int(seq), client_id),
+            )
+
+    def enqueue(self, remote_thread_id: str, client_id: str, body: dict[str, Any]) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO sync_outbox (
+                    remote_thread_id, client_id, body_json, created_at
+                ) VALUES (?, ?, ?, ?)
+                """,
+                (remote_thread_id, client_id, json.dumps(body, separators=(",", ":")), time.time()),
+            )
+
+    def outbox(self, remote_thread_id: str) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM sync_outbox
+                WHERE remote_thread_id = ?
+                ORDER BY id ASC
+                """,
+                (remote_thread_id,),
+            ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            item["body"] = json.loads(item.pop("body_json"))
+            out.append(item)
+        return out
+
+    def outbox_fail(self, client_id: str, error: str) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                UPDATE sync_outbox
+                SET attempts = attempts + 1, last_error = ?
+                WHERE client_id = ?
+                """,
+                (error[:500], client_id),
+            )
+
+    def outbox_done(self, client_id: str) -> None:
+        with self._conn() as conn:
+            conn.execute("DELETE FROM sync_outbox WHERE client_id = ?", (client_id,))
+
+    def audit(self, remote_thread_id: str, action: str, actor_id: str, detail: dict | None = None) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO sync_audit (remote_thread_id, at, action, actor_id, detail_json)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    remote_thread_id,
+                    time.time(),
+                    action,
+                    actor_id,
+                    json.dumps(detail or {}, separators=(",", ":")),
+                ),
+            )
+
+    def list_audit(self, remote_thread_id: str) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM sync_audit
+                WHERE remote_thread_id = ?
+                ORDER BY id ASC
+                """,
+                (remote_thread_id,),
+            ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["detail"] = json.loads(item.pop("detail_json") or "{}")
+            except json.JSONDecodeError:
+                item["detail"] = {}
+            out.append(item)
+        return out
+
+    def put_agent(
+        self,
+        *,
+        remote_thread_id: str,
+        agent_id: str,
+        name: str,
+        sign_priv: bytes,
+        sign_pub: bytes,
+        cert: str,
+    ) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO sync_agents (
+                    remote_thread_id, agent_id, name, sign_priv, sign_pub, cert
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(remote_thread_id, agent_id) DO UPDATE SET
+                    name=excluded.name,
+                    sign_priv=excluded.sign_priv,
+                    sign_pub=excluded.sign_pub,
+                    cert=excluded.cert
+                """,
+                (remote_thread_id, agent_id, name, sign_priv, sign_pub, cert),
+            )
+
+    def get_agent(self, remote_thread_id: str, name: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM sync_agents
+                WHERE remote_thread_id = ? AND name = ?
+                """,
+                (remote_thread_id, name),
+            ).fetchone()
+        return dict(row) if row else None

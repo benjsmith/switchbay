@@ -1,0 +1,701 @@
+"""Sync-server storage.
+
+SQLite is the default. A ``postgres://`` or ``postgresql://`` URL uses
+psycopg when that package is installed. The schema is the same: threads,
+members, ciphertext events, key wraps, invites, blobs, and the audit log.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from switchbay.sync.errors import SyncError
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS threads (
+    id TEXT PRIMARY KEY,
+    created_at DOUBLE PRECISION NOT NULL,
+    creator_id TEXT NOT NULL,
+    current_epoch INTEGER NOT NULL,
+    current_seq INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS members (
+    thread_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    sign_pub BLOB NOT NULL,
+    kx_pub BLOB NOT NULL,
+    kind TEXT NOT NULL,
+    editor_id TEXT,
+    display_name TEXT,
+    status TEXT NOT NULL,
+    oidc_sub TEXT,
+    PRIMARY KEY (thread_id, member_id)
+);
+CREATE TABLE IF NOT EXISTS events (
+    thread_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    client_id TEXT NOT NULL,
+    sender_id TEXT NOT NULL,
+    sender_kind TEXT NOT NULL,
+    editor_id TEXT,
+    key_epoch INTEGER NOT NULL,
+    nonce BLOB NOT NULL,
+    ciphertext BLOB NOT NULL,
+    signature BLOB NOT NULL,
+    agent_cert TEXT,
+    created_at DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (thread_id, seq),
+    UNIQUE (thread_id, client_id)
+);
+CREATE TABLE IF NOT EXISTS wraps (
+    thread_id TEXT NOT NULL,
+    epoch INTEGER NOT NULL,
+    member_id TEXT NOT NULL,
+    wrap BLOB NOT NULL,
+    PRIMARY KEY (thread_id, epoch, member_id)
+);
+CREATE TABLE IF NOT EXISTS invites (
+    token_hash TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    jti TEXT NOT NULL,
+    role TEXT NOT NULL,
+    exp DOUBLE PRECISION NOT NULL,
+    recipient_id TEXT,
+    inviter_id TEXT NOT NULL,
+    wrap BLOB,
+    epoch INTEGER,
+    used_at DOUBLE PRECISION
+);
+CREATE TABLE IF NOT EXISTS audit (
+    id INTEGER PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    at DOUBLE PRECISION NOT NULL,
+    action TEXT NOT NULL,
+    actor_id TEXT,
+    detail TEXT
+);
+CREATE TABLE IF NOT EXISTS blobs (
+    thread_id TEXT NOT NULL,
+    blob_id TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    plain_size INTEGER NOT NULL,
+    created_at DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (thread_id, blob_id)
+);
+"""
+
+
+class ServerStore:
+    def __init__(self, conn: Any, dialect: str):
+        self._conn = conn
+        self.dialect = dialect
+        self._lock = threading.Lock()
+        self._init()
+
+    def _q(self, sql: str) -> str:
+        if self.dialect == "postgres":
+            return sql.replace("?", "%s")
+        return sql
+
+    def _exec(self, sql: str, args: tuple = ()):
+        if self.dialect == "sqlite":
+            return self._conn.execute(self._q(sql), args)
+        cur = self._conn.cursor()
+        cur.execute(self._q(sql), args)
+        return cur
+
+    def _one(self, sql: str, args: tuple = ()):
+        cur = self._exec(sql, args)
+        row = cur.fetchone()
+        return _as_dict(row)
+
+    def _all(self, sql: str, args: tuple = ()):
+        cur = self._exec(sql, args)
+        return [_as_dict(row) for row in cur.fetchall()]
+
+    def _begin(self) -> None:
+        if self.dialect == "sqlite":
+            self._conn.execute("BEGIN IMMEDIATE")
+
+    def _commit(self) -> None:
+        self._conn.commit()
+
+    def _rollback(self) -> None:
+        self._conn.rollback()
+
+    def _init(self) -> None:
+        schema = _SCHEMA.replace("BLOB", "BYTEA") if self.dialect == "postgres" else _SCHEMA
+        statements = [part.strip() for part in schema.split(";") if part.strip()]
+        with self._lock:
+            for statement in statements:
+                self._exec(statement)
+            if self.dialect == "postgres":
+                self._commit()
+
+    def _audit(self, thread_id: str, action: str, actor_id: str, detail: str = "") -> None:
+        row = self._one("SELECT COALESCE(MAX(id), 0) + 1 AS n FROM audit")
+        self._exec(
+            """
+            INSERT INTO audit (id, thread_id, at, action, actor_id, detail)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (int(row["n"]), thread_id, time.time(), action, actor_id, detail),
+        )
+
+    def create_thread(
+        self,
+        *,
+        thread_id: str,
+        owner_id: str,
+        sign_pub: bytes,
+        kx_pub: bytes,
+        display_name: str,
+        epoch: int,
+        wraps: dict[str, bytes],
+        oidc_sub: str | None = None,
+    ) -> None:
+        with self._lock:
+            try:
+                self._begin()
+                if self._one("SELECT id FROM threads WHERE id = ?", (thread_id,)):
+                    raise SyncError("thread already exists", code="exists", status=409)
+                now = time.time()
+                self._exec(
+                    """
+                    INSERT INTO threads (id, created_at, creator_id, current_epoch, current_seq)
+                    VALUES (?, ?, ?, ?, 0)
+                    """,
+                    (thread_id, now, owner_id, int(epoch)),
+                )
+                self._exec(
+                    """
+                    INSERT INTO members (
+                        thread_id, member_id, role, sign_pub, kx_pub, kind,
+                        editor_id, display_name, status, oidc_sub
+                    ) VALUES (?, ?, 'owner', ?, ?, 'person', NULL, ?, 'active', ?)
+                    """,
+                    (thread_id, owner_id, sign_pub, kx_pub, display_name, oidc_sub),
+                )
+                for member_id, wrap in wraps.items():
+                    self._exec(
+                        """
+                        INSERT INTO wraps (thread_id, epoch, member_id, wrap)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (thread_id, int(epoch), member_id, wrap),
+                    )
+                self._audit(thread_id, "join", owner_id, "owner")
+                self._commit()
+            except Exception:
+                self._rollback()
+                raise
+
+    def register_invite(
+        self,
+        *,
+        token_hash: str,
+        thread_id: str,
+        jti: str,
+        role: str,
+        exp: float,
+        recipient_id: str,
+        inviter_id: str,
+        wrap: bytes | None,
+    ) -> None:
+        with self._lock:
+            try:
+                self._begin()
+                inviter = self._active(thread_id, inviter_id)
+                if inviter is None or inviter["role"] != "owner":
+                    raise SyncError("only an owner can invite", code="forbidden", status=403)
+                if self._one("SELECT token_hash FROM invites WHERE token_hash = ?", (token_hash,)):
+                    raise SyncError("invite already registered", code="exists", status=409)
+                thread = self._one("SELECT current_epoch FROM threads WHERE id = ?", (thread_id,))
+                if thread is None:
+                    raise SyncError("thread not found", code="not_found", status=404)
+                # The wrap, when present, is of the key epoch current at invite time.
+                self._exec(
+                    """
+                    INSERT INTO invites (
+                        token_hash, thread_id, jti, role, exp, recipient_id,
+                        inviter_id, wrap, epoch, used_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                    """,
+                    (
+                        token_hash, thread_id, jti, role, float(exp), recipient_id,
+                        inviter_id, wrap, int(thread["current_epoch"]),
+                    ),
+                )
+                self._commit()
+            except Exception:
+                self._rollback()
+                raise
+
+    def consume_invite(
+        self,
+        *,
+        token_hash: str,
+        member_id: str,
+        sign_pub: bytes,
+        kx_pub: bytes,
+        display_name: str,
+        now: float | None = None,
+        oidc_sub: str | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            try:
+                self._begin()
+                invite = self._one("SELECT * FROM invites WHERE token_hash = ?", (token_hash,))
+                if invite is None:
+                    raise SyncError("invite is not registered", code="invite_unknown", status=404)
+                if invite["used_at"] is not None:
+                    raise SyncError("invite was already used", code="invite_used", status=409)
+                current = time.time() if now is None else now
+                if current > float(invite["exp"]):
+                    raise SyncError("invite link has expired", code="invite_expired", status=410)
+                recipient = str(invite["recipient_id"] or "")
+                if recipient and recipient != member_id:
+                    raise SyncError("invite is locked to a different recipient", code="invite_locked", status=403)
+                thread = self._one("SELECT * FROM threads WHERE id = ?", (invite["thread_id"],))
+                if thread is None:
+                    raise SyncError("thread not found", code="not_found", status=404)
+                existing = self._one(
+                    "SELECT status FROM members WHERE thread_id = ? AND member_id = ?",
+                    (invite["thread_id"], member_id),
+                )
+                if existing and existing["status"] == "revoked":
+                    raise SyncError("this member was removed", code="revoked", status=403)
+                if existing is None:
+                    self._exec(
+                        """
+                        INSERT INTO members (
+                            thread_id, member_id, role, sign_pub, kx_pub, kind,
+                            editor_id, display_name, status, oidc_sub
+                        ) VALUES (?, ?, ?, ?, ?, 'person', NULL, ?, 'active', ?)
+                        """,
+                        (
+                            invite["thread_id"], member_id, invite["role"], sign_pub, kx_pub,
+                            display_name, oidc_sub,
+                        ),
+                    )
+                invite_epoch = invite.get("epoch")
+                if (
+                    invite["wrap"]
+                    and invite_epoch is not None
+                    and int(invite_epoch) == int(thread["current_epoch"])
+                ):
+                    self._exec(
+                        """
+                        INSERT INTO wraps (thread_id, epoch, member_id, wrap)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(thread_id, epoch, member_id) DO UPDATE SET wrap=excluded.wrap
+                        """,
+                        (invite["thread_id"], int(invite_epoch), member_id, invite["wrap"]),
+                    )
+                self._exec(
+                    "UPDATE invites SET used_at = ? WHERE token_hash = ?",
+                    (current, token_hash),
+                )
+                self._audit(invite["thread_id"], "join", member_id, str(invite["role"]))
+                self._commit()
+                return {
+                    "thread_id": invite["thread_id"],
+                    "role": invite["role"],
+                    "epoch": int(thread["current_epoch"]),
+                }
+            except Exception:
+                self._rollback()
+                raise
+
+    def append_event(
+        self,
+        *,
+        thread_id: str,
+        actor_id: str,
+        client_id: str,
+        sender_id: str,
+        sender_kind: str,
+        editor_id: str | None,
+        key_epoch: int,
+        nonce: bytes,
+        ciphertext: bytes,
+        signature: bytes,
+        agent_cert: str,
+    ) -> dict[str, Any]:
+        with self._lock:
+            try:
+                self._begin()
+                actor = self._active(thread_id, actor_id)
+                if actor is None:
+                    revoked = self._one(
+                        "SELECT status FROM members WHERE thread_id = ? AND member_id = ?",
+                        (thread_id, actor_id),
+                    )
+                    if revoked and revoked["status"] == "revoked":
+                        raise SyncError("this member was removed", code="revoked", status=403)
+                    raise SyncError("not a member of this thread", code="forbidden", status=403)
+                if actor["role"] not in ("owner", "editor"):
+                    raise SyncError("viewers cannot post", code="read_only", status=403)
+                existing = self._one(
+                    "SELECT * FROM events WHERE thread_id = ? AND client_id = ?",
+                    (thread_id, client_id),
+                )
+                if existing is not None:
+                    self._commit()
+                    existing["created"] = False
+                    return existing
+                thread = self._one("SELECT current_seq, current_epoch FROM threads WHERE id = ?", (thread_id,))
+                if thread is None:
+                    raise SyncError("thread not found", code="not_found", status=404)
+                if self.dialect == "postgres":
+                    self._exec("SELECT current_seq FROM threads WHERE id = ? FOR UPDATE", (thread_id,))
+                    thread = self._one(
+                        "SELECT current_seq, current_epoch FROM threads WHERE id = ?",
+                        (thread_id,),
+                    )
+                seq = int(thread["current_seq"]) + 1
+                now = time.time()
+                self._exec(
+                    "UPDATE threads SET current_seq = ? WHERE id = ?",
+                    (seq, thread_id),
+                )
+                self._exec(
+                    """
+                    INSERT INTO events (
+                        thread_id, seq, client_id, sender_id, sender_kind, editor_id,
+                        key_epoch, nonce, ciphertext, signature, agent_cert, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        thread_id, seq, client_id, sender_id, sender_kind, editor_id,
+                        int(key_epoch), nonce, ciphertext, signature, agent_cert, now,
+                    ),
+                )
+                self._commit()
+                return {
+                    "thread_id": thread_id,
+                    "seq": seq,
+                    "client_id": client_id,
+                    "sender_id": sender_id,
+                    "sender_kind": sender_kind,
+                    "editor_id": editor_id,
+                    "key_epoch": int(key_epoch),
+                    "nonce": nonce,
+                    "ciphertext": ciphertext,
+                    "signature": signature,
+                    "agent_cert": agent_cert,
+                    "created_at": now,
+                    "created": True,
+                }
+            except Exception:
+                self._rollback()
+                raise
+
+    def events_since(self, thread_id: str, member_id: str, since: int, limit: int = 500) -> list[dict[str, Any]]:
+        with self._lock:
+            self._require_reader(thread_id, member_id)
+            return self._all(
+                """
+                SELECT * FROM events
+                WHERE thread_id = ? AND seq > ?
+                ORDER BY seq ASC
+                LIMIT ?
+                """,
+                (thread_id, int(since), int(limit)),
+            )
+
+    def members(self, thread_id: str, member_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            self._require_reader(thread_id, member_id)
+            return self._all(
+                "SELECT * FROM members WHERE thread_id = ? ORDER BY display_name, member_id",
+                (thread_id,),
+            )
+
+    def set_role(self, thread_id: str, actor_id: str, member_id: str, role: str) -> None:
+        if role not in ("owner", "editor", "viewer"):
+            raise SyncError("unknown role")
+        with self._lock:
+            try:
+                self._begin()
+                actor = self._active(thread_id, actor_id)
+                if actor is None or actor["role"] != "owner":
+                    raise SyncError("only an owner can change roles", code="forbidden", status=403)
+                target = self._active(thread_id, member_id)
+                if target is None:
+                    raise SyncError("member not found", code="not_found", status=404)
+                if target["role"] == "owner" and role != "owner":
+                    owners = self._all(
+                        """
+                        SELECT member_id FROM members
+                        WHERE thread_id = ? AND role = 'owner' AND status = 'active'
+                        """,
+                        (thread_id,),
+                    )
+                    if len(owners) <= 1:
+                        raise SyncError("the thread would have no owner")
+                self._exec(
+                    "UPDATE members SET role = ? WHERE thread_id = ? AND member_id = ?",
+                    (role, thread_id, member_id),
+                )
+                self._audit(thread_id, "role", actor_id, f"{member_id} {role}")
+                self._commit()
+            except Exception:
+                self._rollback()
+                raise
+
+    def remove_member(
+        self,
+        *,
+        thread_id: str,
+        actor_id: str,
+        member_id: str,
+        epoch: int,
+        wraps: dict[str, bytes],
+    ) -> None:
+        with self._lock:
+            try:
+                self._begin()
+                actor = self._active(thread_id, actor_id)
+                if actor is None or actor["role"] != "owner":
+                    raise SyncError("only an owner can remove a member", code="forbidden", status=403)
+                if member_id == actor_id:
+                    raise SyncError("an owner cannot remove themselves this way")
+                target = self._active(thread_id, member_id)
+                if target is None:
+                    raise SyncError("member not found", code="not_found", status=404)
+                self._exec(
+                    "UPDATE members SET status = 'revoked' WHERE thread_id = ? AND member_id = ?",
+                    (thread_id, member_id),
+                )
+                remaining = self._all(
+                    """
+                    SELECT member_id, role, kind FROM members
+                    WHERE thread_id = ? AND status = 'active'
+                    """,
+                    (thread_id,),
+                )
+                if not any(row["role"] == "owner" for row in remaining):
+                    raise SyncError("the thread would have no owner")
+                people = {row["member_id"] for row in remaining if row["kind"] == "person"}
+                if set(wraps) != people:
+                    raise SyncError("key wraps must cover every remaining member")
+                thread = self._one("SELECT current_epoch FROM threads WHERE id = ?", (thread_id,))
+                if int(epoch) <= int(thread["current_epoch"]):
+                    raise SyncError("replacement key epoch must increase")
+                self._exec(
+                    "UPDATE threads SET current_epoch = ? WHERE id = ?",
+                    (int(epoch), thread_id),
+                )
+                for mid, wrap in wraps.items():
+                    self._exec(
+                        """
+                        INSERT INTO wraps (thread_id, epoch, member_id, wrap)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(thread_id, epoch, member_id)
+                        DO UPDATE SET wrap = excluded.wrap
+                        """,
+                        (thread_id, int(epoch), mid, wrap),
+                    )
+                self._audit(thread_id, "remove", actor_id, member_id)
+                self._audit(thread_id, "rotate", actor_id, str(int(epoch)))
+                self._commit()
+            except Exception:
+                self._rollback()
+                raise
+
+    def put_wraps(self, thread_id: str, actor_id: str, epoch: int, wraps: dict[str, bytes]) -> None:
+        with self._lock:
+            try:
+                self._begin()
+                actor = self._active(thread_id, actor_id)
+                if actor is None or actor["role"] != "owner":
+                    raise SyncError("only an owner can publish keys", code="forbidden", status=403)
+                thread = self._one("SELECT current_epoch FROM threads WHERE id = ?", (thread_id,))
+                if thread is None:
+                    raise SyncError("thread not found", code="not_found", status=404)
+                if int(epoch) != int(thread["current_epoch"]):
+                    raise SyncError("wraps must use the current key epoch")
+                active = {
+                    row["member_id"]
+                    for row in self._all(
+                        """
+                        SELECT member_id FROM members
+                        WHERE thread_id = ? AND status = 'active' AND kind = 'person'
+                        """,
+                        (thread_id,),
+                    )
+                }
+                unknown = set(wraps) - active
+                if unknown:
+                    raise SyncError("wrap addressed to a member who is not active")
+                for mid, wrap in wraps.items():
+                    self._exec(
+                        """
+                        INSERT INTO wraps (thread_id, epoch, member_id, wrap)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(thread_id, epoch, member_id)
+                        DO UPDATE SET wrap = excluded.wrap
+                        """,
+                        (thread_id, int(epoch), mid, wrap),
+                    )
+                self._commit()
+            except Exception:
+                self._rollback()
+                raise
+
+    def wraps_for(self, thread_id: str, member_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            self._require_reader(thread_id, member_id)
+            return self._all(
+                """
+                SELECT epoch, wrap FROM wraps
+                WHERE thread_id = ? AND member_id = ?
+                ORDER BY epoch ASC
+                """,
+                (thread_id, member_id),
+            )
+
+    def audit_rows(self, thread_id: str, member_id: str, since: int) -> list[dict[str, Any]]:
+        with self._lock:
+            self._require_reader(thread_id, member_id)
+            return self._all(
+                """
+                SELECT * FROM audit
+                WHERE thread_id = ? AND id > ?
+                ORDER BY id ASC
+                """,
+                (thread_id, int(since)),
+            )
+
+    def member_row(self, thread_id: str, member_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            return self._one(
+                "SELECT * FROM members WHERE thread_id = ? AND member_id = ?",
+                (thread_id, member_id),
+            )
+
+    def active_member(self, thread_id: str, member_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            return self._active(thread_id, member_id)
+
+    def record_blob(self, thread_id: str, member_id: str, blob_id: str, size: int, plain_size: int) -> None:
+        with self._lock:
+            try:
+                self._begin()
+                actor = self._active(thread_id, member_id)
+                if actor is None or actor["role"] not in ("owner", "editor"):
+                    raise SyncError("viewers cannot upload", code="read_only", status=403)
+                self._exec(
+                    """
+                    INSERT INTO blobs (thread_id, blob_id, size, plain_size, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(thread_id, blob_id) DO UPDATE SET
+                        size=excluded.size,
+                        plain_size=excluded.plain_size
+                    """,
+                    (thread_id, blob_id, int(size), int(plain_size), time.time()),
+                )
+                self._commit()
+            except Exception:
+                self._rollback()
+                raise
+
+    def blob_visible(self, thread_id: str, member_id: str, blob_id: str) -> bool:
+        with self._lock:
+            self._require_reader(thread_id, member_id)
+            row = self._one(
+                "SELECT blob_id FROM blobs WHERE thread_id = ? AND blob_id = ?",
+                (thread_id, blob_id),
+            )
+            return row is not None
+
+    def pop_expired(self, now: float, retention_seconds: float | None) -> list[tuple[str, str]]:
+        if not retention_seconds or retention_seconds <= 0:
+            return []
+        cutoff = now - retention_seconds
+        with self._lock:
+            try:
+                self._begin()
+                rows = self._all(
+                    "SELECT thread_id, blob_id FROM blobs WHERE created_at < ?",
+                    (cutoff,),
+                )
+                self._exec("DELETE FROM blobs WHERE created_at < ?", (cutoff,))
+                self._commit()
+            except Exception:
+                self._rollback()
+                raise
+        return [(row["thread_id"], row["blob_id"]) for row in rows]
+
+    def _active(self, thread_id: str, member_id: str) -> dict[str, Any] | None:
+        row = self._one(
+            "SELECT * FROM members WHERE thread_id = ? AND member_id = ?",
+            (thread_id, member_id),
+        )
+        if row is None or row["status"] != "active":
+            return None
+        return row
+
+    def _require_reader(self, thread_id: str, member_id: str) -> dict[str, Any]:
+        row = self._one(
+            "SELECT * FROM members WHERE thread_id = ? AND member_id = ?",
+            (thread_id, member_id),
+        )
+        if row is None:
+            raise SyncError("not a member of this thread", code="forbidden", status=403)
+        if row["status"] == "revoked":
+            raise SyncError("this member was removed", code="revoked", status=403)
+        if row["status"] != "active":
+            raise SyncError("not a member of this thread", code="forbidden", status=403)
+        return row
+
+
+def _as_dict(row: Any) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    if isinstance(row, sqlite3.Row):
+        return {key: row[key] for key in row.keys()}
+    if isinstance(row, dict):
+        return dict(row)
+    return dict(row)
+
+
+def postgres_schema_sql() -> str:
+    """The Postgres DDL. Tests check it without a live server."""
+    return _SCHEMA.replace("BLOB", "BYTEA")
+
+
+def open_store(url: str) -> ServerStore:
+    if url.startswith("postgres://") or url.startswith("postgresql://"):
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:
+            raise SyncError(
+                "Postgres support needs the optional psycopg package "
+                "(pip install 'psycopg[binary]'). SQLite is the default and "
+                "does not need it.",
+                code="postgres_unavailable",
+            ) from exc
+        conn = psycopg.connect(url, row_factory=dict_row)
+        return ServerStore(conn, "postgres")
+    path = _sqlite_path(url)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=5000")
+    return ServerStore(conn, "sqlite")
+
+
+def _sqlite_path(url: str) -> Path:
+    if url.startswith("sqlite:///"):
+        return Path(url[len("sqlite:///"):])
+    if url.startswith("sqlite://"):
+        return Path(url[len("sqlite://"):])
+    return Path(url)

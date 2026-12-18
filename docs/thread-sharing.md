@@ -1,0 +1,184 @@
+# Thread sharing
+
+A thread can be shared with other Switch Bay installs. The bytes that
+leave the machine are ciphertext. The sync server stores them and
+forwards them. It does not get the thread key.
+
+There is no peer-to-peer connection. Everyone talks to one server over
+HTTPS and WebSocket. The same client interface is what a later
+Microsoft Teams or Slack adapter will implement. This version ships
+the self-hosted server.
+
+## Roles
+
+| Role | Post messages | Invite and remove | Bring a local agent |
+|---|---|---|---|
+| Owner | yes | yes | yes |
+| Editor | yes | no | yes |
+| Viewer | no | no | no |
+
+A viewer can read the thread. The composer on their machine is told
+the thread is read-only, and the server rejects a post from them.
+
+## What stays on the machine
+
+An editor's assistant runs on that editor's computer, with that
+editor's own keys and model credentials. Replies are posted back as
+an agent. The agent key is signed by the editor.
+
+Tool calls and their traces stay on that computer. They are not
+uploaded with the reply. An editor can share a trace on purpose; that
+sends the text they chose, not a live tool channel. A guest cannot
+run a tool on someone else's machine. Local tools still go through
+the permission checks on the machine where they run.
+
+## Set a server
+
+Sharing stays off until a server URL is saved.
+
+1. Run a sync server (below).
+2. In Settings → Thread sharing, set the server URL and save.
+3. On the thread bar, choose Share, then Share this thread.
+
+An admin file can set the URL and lock it. Until then, each install
+chooses its own server. See [Enterprise packaging](enterprise.md#thread-sharing).
+
+The install creates a signing key and a key-exchange key the first
+time it needs them. They are stored under the Switch Bay state
+directory in `sync/sync-identity.json`, readable only by that user.
+Linking a second device to the same key is not in this version.
+
+## Invites
+
+An owner creates an invite from the share panel. The link looks like
+`switchbay-share:v1.…`. It carries the role, the server URL, the
+thread id, and a 24-hour expiry. It can optionally name the
+recipient's public id, in which case only that install can use it.
+Each link works once.
+
+The recipient pastes the link into Join on their share panel. Their
+install opens a local thread and pulls the history it can decrypt.
+The owner publishes the current thread key to them on the next sync.
+Messages from before they joined use that key. After a removal, a new
+key is used and the removed person does not receive it.
+
+## Run the server
+
+From a checkout:
+
+```bash
+python -m switchbay sync-server --http --host 127.0.0.1 --port 8443 --data ./sync-data
+```
+
+`--http` is refused on a non-loopback address unless
+`--allow-insecure-http` is set. Without `--http` the process writes a
+self-signed certificate into the data directory and serves HTTPS.
+Point `--cert` and `--key` at a certificate you already have when you
+have one.
+
+Useful flags and environment variables:
+
+| Flag | Environment | Default |
+|---|---|---|
+| `--data` | `SWITCHBAY_SYNC_DATA` | `./switchbay-sync-data` |
+| `--host` | `SWITCHBAY_SYNC_HOST` | `127.0.0.1` |
+| `--port` | `SWITCHBAY_SYNC_PORT` | `8443` |
+| `--database` | `SWITCHBAY_SYNC_DATABASE` | SQLite file in the data directory |
+| `--max-bytes` | `SWITCHBAY_SYNC_MAX_BYTES` | 26214400 (25 MB) |
+| `--retention-days` | `SWITCHBAY_SYNC_RETENTION_DAYS` | 0, keep blobs |
+| `--blob-backend` | `SWITCHBAY_SYNC_BLOB_BACKEND` | `disk` |
+| `--oidc-issuer` | `SWITCHBAY_SYNC_OIDC_ISSUER` | unset |
+| `--oidc-audience` | `SWITCHBAY_SYNC_OIDC_AUDIENCE` | unset |
+| `--oidc-jwks-url` | `SWITCHBAY_SYNC_OIDC_JWKS` | unset |
+
+`SWITCHBAY_SYNC_RETENTION_SECONDS` overrides the day count when you
+need a shorter window.
+
+Postgres: set `--database` to a `postgresql://` URL. The process
+imports `psycopg` at startup. SQLite does not need it.
+
+```bash
+pip install 'psycopg[binary]'
+python -m switchbay sync-server --database 'postgresql://sync:secret@db/switchbay'
+```
+
+S3-compatible blobs:
+
+```bash
+python -m switchbay sync-server \
+  --blob-backend s3 \
+  --s3-bucket switchbay-sync \
+  --s3-region us-east-1 \
+  --s3-endpoint https://s3.example \
+  --s3-access-key "$ACCESS" \
+  --s3-secret-key "$SECRET"
+```
+
+The same values exist as `SWITCHBAY_SYNC_S3_BUCKET`,
+`SWITCHBAY_SYNC_S3_REGION`, `SWITCHBAY_SYNC_S3_ENDPOINT`,
+`SWITCHBAY_SYNC_S3_ACCESS_KEY`, and `SWITCHBAY_SYNC_S3_SECRET_KEY`.
+
+### Docker
+
+The image in `Dockerfile` runs the server as a non-root user and keeps
+SQLite and blobs under `/var/lib/switchbay-sync`.
+
+```bash
+docker build -t switchbay-sync .
+docker run --rm -p 8443:8443 -v switchbay-sync:/var/lib/switchbay-sync switchbay-sync
+```
+
+The container listens on HTTPS with a certificate generated on first
+start. Mount your own `tls.crt` and `tls.key` into the data directory,
+or pass `--cert` and `--key`.
+
+### OIDC
+
+When `--oidc-issuer` is set, every request except `GET /health` needs
+`Authorization: Bearer` for a token whose issuer, audience, and
+signature match the JWKS, and the usual device signature. `GET /health`
+stays open for a load balancer.
+
+## Encryption and removal
+
+Each thread has a symmetric key, AES-256-GCM. The owner wraps that key
+to each member's key-exchange key. Every message records the
+`key_epoch` it was sealed with, so a member who still holds an old
+epoch can read those messages.
+
+Removing a member does four things, in one server operation:
+
+1. The member is marked revoked. Further requests from them are refused.
+2. Any WebSocket they have open is closed.
+3. The owner generates a new thread key and a new epoch.
+4. The new key is wrapped only to the members who remain.
+
+The audit log on the server, and a copy on each install, records
+joins, role changes, key rotations, and removals.
+
+## Offline
+
+If the server cannot be reached, new replies are stored in the
+workspace `conversations.db` and sent when the connection returns.
+The server assigns the sequence number when the event arrives. Two
+messages queued on one machine keep the order they were queued in.
+A message another person sent while you were offline is numbered
+ahead of yours if it arrived first. There is no merge of conflicting
+edits; the log is append-only.
+
+## Attachments
+
+A file is encrypted with the current thread key and uploaded as one
+blob. The server enforces the size limit on the plaintext size the
+client declares, and on the uploaded length. The default is 25 MB.
+Set `--retention-days` to delete stored blobs older than that. `0`
+keeps them.
+
+## Teams and Slack
+
+Those names can appear in `thread_sync.backends` so an admin file can
+name them. Selecting one does not share a thread in this version. The
+rail will say the backend is not available. An adapter registers
+against the same transport methods the self-hosted server uses
+(connect, push, fetch, attachments, membership, health) without a
+change to the thread log or the share panel.

@@ -450,7 +450,13 @@ def append_event(
                     "  OR title GLOB 'New thread [0-9]*')",
                     (title, thread_id),
                 )
-    return int(event_id or 0)
+    event_id = int(event_id or 0)
+    # After the rail transaction commits. Tool rows are not shared.
+    # source="sync" is a remote echo and must not be queued again.
+    if kind in ("user", "assistant") and source != "sync":
+        from switchbay.sync.bridge import note_local_message
+        note_local_message(workspace, thread_id, kind, summary, actor)
+    return event_id
 
 
 def thread_exists(workspace: Path, thread_id: str) -> bool:

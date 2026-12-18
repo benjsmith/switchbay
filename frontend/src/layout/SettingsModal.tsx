@@ -5,6 +5,7 @@ import WebPolicyToggle from "../widgets/WebPolicyToggle";
 import { setNewThreadsStartOff, useActPolicy } from "../lib/actPolicy";
 import { getFocusedThreadId } from "../lib/focusedThread";
 import { ExclusionRules, PresidioSetting } from "./LeakageControls";
+import ThreadSyncSettings from "./ThreadSyncSettings";
 
 type ProviderInfo = {
   auth_flow?: string;
@@ -475,6 +476,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           <WorkspacesHomePanel open={open} />
           <CuratorPanel open={open} />
           <WikiHealthPanel open={open} />
+          <ThreadSyncSettings open={open} />
           {feat(info, "watch_folders") && (
             <WatchFoldersPanel open={open} />
           )}

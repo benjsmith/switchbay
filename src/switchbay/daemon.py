@@ -753,6 +753,29 @@ from .httpapi.share import (
     handle_share_preview,
     handle_share_publish,
 )
+from .httpapi.thread_sync import (
+    _body,
+    _broadcast_new,
+    _client,
+    _pump,
+    _slot,
+    handle_audit,
+    handle_download,
+    handle_invite,
+    handle_join,
+    handle_pull,
+    handle_remove,
+    handle_role,
+    handle_settings,
+    handle_share_get,
+    handle_share_post,
+    handle_status,
+    handle_trace,
+    handle_upload,
+    register_routes,
+    start_sync_pump,
+    stop_sync_pump,
+)
 
 from .httpapi.workspace_home import (
     _workspaces_home_body,
@@ -1329,6 +1352,7 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/share/status", handle_share_status)
     app.router.add_get("/api/share/preview", handle_share_preview)
     app.router.add_post("/api/share/publish", handle_share_publish)
+    register_routes(app)
     app.router.add_post("/api/workspaces/merge", handle_workspaces_merge)
     app.router.add_get("/api/workspaces/merge/status", handle_workspaces_merge_status)
     app.router.add_post("/api/workspaces/split", handle_workspaces_split)
@@ -1725,6 +1749,8 @@ def build_app(workspace: Path) -> web.Application:
 
         _app["_seed_graph_task"] = asyncio.create_task(_run())
     app.on_startup.append(_seed_graph)
+    app.on_startup.append(start_sync_pump)
+    app.on_cleanup.append(stop_sync_pump)
 
     # Start the rail-log write-serializer (drains app["conv_writes"]).
     async def _start_conv_writer(_app: web.Application) -> None:

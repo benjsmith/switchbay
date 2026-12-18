@@ -6,8 +6,6 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import daemon
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="switchbay")
@@ -45,10 +43,21 @@ def main(argv: list[str] | None = None) -> int:
              "the browsers that CLI needs.",
     )
 
+    sync = sub.add_parser(
+        "sync-server",
+        help="Run the self-hosted end-to-end encrypted sync server.",
+    )
+    sync.add_argument("args", nargs=argparse.REMAINDER)
+
     args = parser.parse_args(argv)
+
+    if args.cmd == "sync-server":
+        from .syncserver.cli import main as sync_main
+        return sync_main(list(args.args))
 
     if args.cmd == "serve":
         from . import admin_policy
+        from . import daemon
         host, port = args.host, args.port
         if admin_policy.profile() == "enterprise":
             host = admin_policy.bind_host() or host
