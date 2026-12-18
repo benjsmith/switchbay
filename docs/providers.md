@@ -12,7 +12,7 @@ so Copilot / Anthropic / xAI / local models can curate without a
 CE-aware sandbox. A CLI with `shell` + `file_write` can still run
 the skill's own bash allowlist (see `llmgateway.can_execute`).
 
-Last updated **2026-12-15**. Remaining Muse Code work waits on a live
+Last updated **2026-12-18**. Remaining Muse Code work waits on a live
 `muse` install. `/curate` and Deck run through the host tool loop on
 any provider with `tools: true` (Copilot, MLX, llama.cpp). Ollama is
 chat-only (`tools: false`) and cannot curate.
@@ -30,7 +30,7 @@ chat-only (`tools: false`) and cannot curate.
 | Provider | Status | MCP | Rail card | Notes |
 |---|---|---|---|---|
 | **Claude Code** (`claude-code`) | First-class | per-workspace `--mcp-config` | PreToolUse hook → rail | Scoped allowlist + CE toolscope. The reference CLI integration. A PostToolUse hook logs each tool it runs itself. Signed-in check: `claude auth status`. |
-| **Grok Build** (`grok-build`) | First-class | `grok mcp add` (project) | PreToolUse + `bypassPermissions` | Live `grok models` list (grok-4.6 as of CLI 1.0.3). Hook **fails open** — every error path emits deny. |
+| **Grok Build** (`grok-build`) | First-class | `grok mcp add` (project) | PreToolUse + `bypassPermissions` | Live `grok models` list (grok-4.6 as of CLI 1.0.3). Hook **fails open** — every error path emits deny. Voice chat speaks through the browser: the CLI has no voice channel, and Switch Bay does not call the Voice API. |
 | **OpenAI Codex** (`openai-codex`) | Usable | per-launch profile (`--profile`) | no | Workspace-write sandbox only. Its hooks only log; they never approve or deny a call, so there is no rail card. Native web search is off. Signed-in check: `codex login status`. Needs a Codex CLI with profiles (0.134 or later); tested with 0.172.0. |
 | **Muse Code** (`muse-code`) | Preview | **no** | **no** | See [Muse Code](#muse-code) below. |
 | **GitHub Copilot** (`github_copilot`) | Usable | n/a (HTTP) | n/a | Device-flow + Enterprise SSO. Chat completions or Responses per model catalog. HTTP tools; host executes `ce_*` / `create_slideshow`. No shell. |
@@ -86,7 +86,7 @@ every tool call itself.
 | Provider | Status | Tools | Live model list | Notes |
 |---|---|---|---|---|
 | **Anthropic** (`anthropic`) | First-class | native | yes | Canonical tool dialect. |
-| **xAI Grok** (`xai`) | First-class | OpenAI-compat | `GET /v1/models` | Sibling of Grok Build, not a substitute for it. |
+| **xAI Grok** (`xai`) | First-class | OpenAI-compat | `GET /v1/models` | Sibling of Grok Build, not a substitute for it. With grok-4.7 and a key saved in Settings, voice chat uses Grok Voice and bills that key. A key only in the environment is not used for voice. |
 | **OpenAI** (`openai`) | First-class | OpenAI-compat | yes | Sibling of Codex. |
 | **Meta (Muse Spark)** (`meta`) | Usable | OpenAI-compat | `GET /v1/models` | Docs-validated (`https://api.meta.ai/v1`). Sibling of Muse Code. `reasoning_effort: none` is a 400 — Muse Spark always reasons. Contributor-tier ids may train on your data; default is `muse-spark-1.2`. Not live-keyed in this tree yet. |
 | **Google Gemini** (`gemini`) | Usable | **no** | static + fetch | Chat/stream only; no tool loop. |

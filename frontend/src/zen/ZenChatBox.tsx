@@ -10,6 +10,7 @@ import {
   WikiPageJump,
 } from "../rail/Rail";
 import PtyThreadSurface, { type TerminalWsApi } from "../rail/PtyThreadSurface";
+import TalkButton, { TalkStatus } from "../rail/TalkButton";
 import VoiceButton from "../rail/VoiceButton";
 import ReasoningPicker from "../rail/ReasoningPicker";
 import { useOrchestrationControl } from "../rail/OrchestrationSlider";
@@ -61,6 +62,7 @@ type Props = {
   onNewThread: (kind?: "structured-agent" | "interactive-pty") => void;
   termWs: TerminalWsApi | null;
   activeRunIds: Set<string>;
+  turnBusy?: boolean;
   /** True while a produced artifact awaits the user (go-to arrow on
    *  the response half's last row — one of the three one-click paths). */
   artifactPending: boolean;
@@ -94,7 +96,7 @@ type ThreadRow = {
 
 export default function ZenChatBox({
   entries, onSubmit, focusedThread, focusedThreadKind,
-  onSwitchThread, onNewThread, termWs, activeRunIds,
+  onSwitchThread, onNewThread, termWs, activeRunIds, turnBusy = false,
   artifactPending, artifactLabel, onJumpArtifact,
   ptyPromoted, onPromotePty,
   hasMoreHistory, loadingOlder, onLoadOlder,
@@ -683,6 +685,11 @@ export default function ZenChatBox({
               <PermissionsMenu />
               <div className="sy-zen-composer-end">
                 <ReasoningPicker />
+                <TalkButton
+                  busy={turnBusy}
+                  threadId={focusedThread}
+                  onUtterance={(text) => onSubmit(text, orch.opts)}
+                />
                 <VoiceButton
                   onText={(text) =>
                     setInput((cur) => (cur.trim() ? `${cur.replace(/\s+$/, "")} ${text}` : text))
@@ -690,6 +697,7 @@ export default function ZenChatBox({
                 />
               </div>
             </div>
+            <TalkStatus />
           </div>
         </div>
         <div className="sy-zen-chat-right">

@@ -5,6 +5,7 @@ import { sanitizeHtml } from "../lib/sanitizeHtml";
 import type { ParsedKind, WikiHealthSummary } from "../ws";
 import ProviderPicker from "./ProviderPicker";
 import PtyThreadSurface, { type TerminalWsApi } from "./PtyThreadSurface";
+import TalkButton, { TalkStatus } from "./TalkButton";
 import VoiceButton from "./VoiceButton";
 import ReasoningPicker from "./ReasoningPicker";
 import { useOrchestrationControl } from "./OrchestrationSlider";
@@ -183,6 +184,8 @@ type Props = {
   // Run ids currently executing (from /api/runs/active). Drives the
   // live-vs-done state of run blocks + the focus-switcher chips.
   activeRunIds?: Set<string>;
+  /** True while this thread already has a streaming run. */
+  turnBusy?: boolean;
   // Focused thread (Workspace → Thread → Run → Turn) + switcher
   // callbacks. The ThreadBar renders the picker; App owns the state.
   focusedThread: string | null;
@@ -477,7 +480,7 @@ function ThreadBar({
 export default function Rail({
   entries, onSubmit, onReset,
   onLoadOlder, hasMoreHistory, loadingOlder,
-  pinnedAction, otherPerms, activeRunIds,
+  pinnedAction, otherPerms, activeRunIds, turnBusy = false,
   focusedThread, focusedThreadKind, onSwitchThread, onNewThread,
   termWs, poppedOutTab, onPopOutTerminal, onPopInTerminalTab, onJumpToTab,
   embedded = false, onFloat,
@@ -1460,6 +1463,11 @@ export default function Rail({
             {orch.node}
             <div className="sy-rail-composer-end">
               <ReasoningPicker />
+              <TalkButton
+                busy={turnBusy}
+                threadId={focusedThread}
+                onUtterance={(text) => onSubmit(text, orch.opts)}
+              />
               <VoiceButton
                 onText={(text) =>
                   setInput((cur) => (cur.trim() ? `${cur.replace(/\s+$/, "")} ${text}` : text))
@@ -1467,6 +1475,7 @@ export default function Rail({
               />
             </div>
           </div>
+          <TalkStatus />
           <div
             className="sy-rail-hint"
             title="Prefixes are optional for shell commands — typed commands are auto-detected (the chip above the box; Tab flips chat ↔ shell)."

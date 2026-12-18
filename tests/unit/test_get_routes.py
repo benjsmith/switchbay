@@ -103,7 +103,7 @@ READ = {
     "/api/skill", "/api/skills", "/api/slideshows", "/api/slideshows/{slug}",
     "/api/slideshows/{slug}/{path}", "/api/sources", "/api/streams",
     "/api/threads", "/api/tools", "/api/tree", "/api/ui/focus", "/api/user-tabs",
-    "/api/verbs", "/api/walkthrough/status", "/api/watch-folders",
+    "/api/verbs", "/api/voice/plan", "/api/walkthrough/status", "/api/watch-folders",
     "/api/web-policy", "/api/worksheets", "/api/worksheets/snapshot",
     "/api/workspaces", "/api/workspaces/home", "/api/workspaces/merge/status",
     "/api/workspaces/split/status", "/figures/{path}",
@@ -113,6 +113,7 @@ REVIEWED: dict[str, str] = {
     **{p: "probe" for p in PROBES},
     **{p: "proxy" for p in PROXIES},
     "/ws": "socket",
+    "/ws/voice": "socket",
     "/{tail}": "shell",
     "/api/streams/oauth/callback": "oauth",
 }

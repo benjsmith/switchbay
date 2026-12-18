@@ -3,6 +3,7 @@ import type { TabSpec, Workspaces } from "../ws";
 import type { GraphData } from "../lib/graphTypes";
 import type { TerminalWsApi } from "../rail/PtyThreadSurface";
 import type { ActiveRun } from "../center/activeRun";
+import { threadIsBusy } from "../rail/voiceTalk";
 import CeGraphSurface from "../widgets/embed/CeGraphSurface";
 import ZenSurfaceHost, { type ZenArtifact } from "./ZenSurfaceHost";
 import ZenChatBox from "./ZenChatBox";
@@ -141,6 +142,8 @@ export default function ZenShell({
     setSurface(prev && prev !== "chat" ? prev : "browser");
   }, [setSurface]);
 
+  const turnBusy = threadIsBusy(activeRuns, focusedThread);
+
   const dockedRail = (
     <Rail
       entries={entries}
@@ -152,6 +155,7 @@ export default function ZenShell({
       pinnedAction={pinnedAction ?? null}
       otherPerms={otherPerms}
       activeRunIds={activeRunIds}
+      turnBusy={turnBusy}
       focusedThread={focusedThread}
       focusedThreadKind={focusedThreadKind}
       onSwitchThread={onSwitchThread}
@@ -172,6 +176,7 @@ export default function ZenShell({
       onNewThread={onNewThread}
       termWs={termWs}
       activeRunIds={activeRunIds}
+      turnBusy={turnBusy}
       artifactPending={artifact !== null}
       artifactLabel={artifact?.label ?? null}
       onJumpArtifact={onJumpArtifact}

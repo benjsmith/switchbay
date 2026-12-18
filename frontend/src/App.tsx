@@ -26,6 +26,7 @@ import type { ZenArtifact } from "./zen/ZenSurfaceHost";
 import { ZEN_SYNTHETIC, isZenSynthetic } from "./zen/surfaces";
 import type { TerminalWsApi } from "./rail/PtyThreadSurface";
 import type { ActiveRun } from "./center/activeRun";
+import { noteAssistantDelta, noteAssistantSegmentEnd, threadIsBusy } from "./rail/voiceTalk";
 import { installKeyRegistry, registerChord, registerCombo } from "./keys";
 import { RailSocket, type Mode, type Selection, type ServerMessage, type TabSpec, type WikiHealthReview, type CurateCapReview, type Workspaces } from "./ws";
 import { applyActPolicy, bindActPolicy, loadActPolicy } from "./lib/actPolicy";
@@ -901,6 +902,7 @@ export default function App() {
         });
       } else if (msg.type === "TEXT_MESSAGE_CONTENT") {
         if (!belongsToFocusedRail(msg.runId)) return;
+        if (typeof msg.delta === "string") noteAssistantDelta(msg.delta);
         setEntries((prev) => {
           // Find the assistant entry for this messageId (almost always
           // the last one). Foreign runs never opened a message, so
@@ -946,6 +948,7 @@ export default function App() {
         // stop this bubble's streaming cursor. The run-level wrap-up
         // (token meta, error notices) arrives with RUN_FINISHED/ERROR.
         if (!belongsToFocusedRail(msg.runId)) return;
+        noteAssistantSegmentEnd();
         setEntries((prev) =>
           prev.map((e) =>
             e.source === "assistant" && e.message_id === msg.messageId
@@ -2786,6 +2789,7 @@ export default function App() {
               pinnedAction={noWikiAction}
               otherPerms={otherPerms}
               activeRunIds={activeRunIds}
+              turnBusy={threadIsBusy(activeRuns, focusedThread)}
               focusedThread={focusedThread}
               focusedThreadKind={focusedThreadKind}
               onSwitchThread={onSwitchThread}
