@@ -174,15 +174,18 @@ def _hello_payload(app: web.Application) -> dict:
     workspace: Path = app["workspace"]
     from switchbay import act_policy as act_policy_mod
     from switchbay import web_policy as web_policy_mod
+    thread_id = app.get("thread_id")
+    if not isinstance(thread_id, str) or not thread_id.strip():
+        thread_id = None
     return protocol.hello(
         workspace=str(workspace),
         default_file=_daemon_ns._pick_default_file(workspace),
         mode=_daemon_ns._compose_mode(workspace),
         selection=selection.load(workspace),
         workspaces=workspaces.load(),
-        thread_id=app.get("thread_id"),
-        web_policy=web_policy_mod.public_view(workspace),
-        act_policy=act_policy_mod.view_for_ui(workspace),
+        thread_id=thread_id,
+        web_policy=web_policy_mod.public_view(workspace, thread_id=thread_id),
+        act_policy=act_policy_mod.view_for_ui(workspace, thread_id=thread_id),
     )
 
 async def _enrich_graph_cache(app: web.Application, ws_key: str) -> None:

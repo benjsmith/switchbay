@@ -267,6 +267,10 @@ from .httpapi.permissions import (
     handle_permission_watch,
     handle_permission_allow_add,
     handle_permission_allow_delete,
+    handle_permission_scope,
+    _active_run_id,
+    _policy_view_thread,
+    _request_thread_id,
     handle_web_policy_get,
     handle_web_policy_post,
     handle_act_policy_get,
@@ -1391,6 +1395,7 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_get("/api/permission/allow", handle_permission_allow_list)
     app.router.add_post("/api/permission/allow", handle_permission_allow_add)
     app.router.add_delete("/api/permission/allow", handle_permission_allow_delete)
+    app.router.add_post("/api/permission/scope", handle_permission_scope)
     app.router.add_get("/api/web-policy", handle_web_policy_get)
     app.router.add_post("/api/web-policy", handle_web_policy_post)
     app.router.add_get("/api/act-policy", handle_act_policy_get)

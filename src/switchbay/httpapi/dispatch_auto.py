@@ -319,6 +319,8 @@ async def _dispatch_auto(
     await _daemon_ns._broadcast(app, protocol.run_started(
         thread_id, parent_run_id, pid, str(model), str(workspace),
     ))
+    from switchbay import permissions as _permissions
+    _permissions.note_run_started(workspace, thread_id, parent_run_id)
 
     try:
         await _daemon_ns._chat_notice(
@@ -618,6 +620,8 @@ async def _dispatch_auto(
             if parent_run_id in runs:
                 runs[parent_run_id]["status"] = "cancelled"
                 runs[parent_run_id]["user_cancel"] = True
+            from switchbay import permissions as _permissions
+            _permissions.end_turn(workspace, thread_id, parent_run_id)
             await _daemon_ns._broadcast(app, protocol.run_error(
                 parent_run_id, "cancelled", "orchestration cancelled", thread_id,
             ))
@@ -646,6 +650,8 @@ async def _dispatch_auto(
                     "verification_conflicts",
                 )
                 runs[parent_run_id]["tokens"] = result.telemetry.get("tokens")
+            from switchbay import permissions as _permissions
+            _permissions.end_turn(workspace, thread_id, parent_run_id)
             await _daemon_ns._broadcast(app, protocol.run_finished(
                 thread_id, parent_run_id,
                 result.telemetry.get("input_tokens"),
@@ -657,6 +663,8 @@ async def _dispatch_auto(
             runs[parent_run_id]["status"] = "cancelled"
             runs[parent_run_id]["user_cancel"] = True
         _daemon_ns._finish_desk(workspace, task_kind, parent_run_id, cancelled=True)
+        from switchbay import permissions as _permissions
+        _permissions.end_turn(workspace, thread_id, parent_run_id)
         await _daemon_ns._broadcast(app, protocol.run_error(
             parent_run_id, "cancelled", "orchestration cancelled", thread_id,
         ))
@@ -664,11 +672,15 @@ async def _dispatch_auto(
     except llmgateway.ProviderError as e:
         _note_outcome(app, parent_run_id, ok=False, cancelled=False, error=str(e))
         _daemon_ns._finish_desk(workspace, task_kind, parent_run_id, cancelled=False)
+        from switchbay import permissions as _permissions
+        _permissions.end_turn(workspace, thread_id, parent_run_id)
         await _daemon_ns._broadcast(app, protocol.run_error(parent_run_id, e.code, str(e), thread_id))
     except Exception as e:  # noqa: BLE001
         _note_outcome(app, parent_run_id, ok=False, cancelled=False, error=str(e))
         log.exception("auto orchestration crashed; falling back to single run")
         _daemon_ns._finish_desk(workspace, task_kind, parent_run_id, cancelled=False)
+        from switchbay import permissions as _permissions
+        _permissions.end_turn(workspace, thread_id, parent_run_id)
         await _daemon_ns._broadcast(app, protocol.run_error(
             parent_run_id, "server", str(e), thread_id,
         ))

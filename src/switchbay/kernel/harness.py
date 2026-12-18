@@ -29,6 +29,9 @@ class NodeRequest:
     run_id: str | None = None
     attempt_id: str | None = None
     thread_id: str | None = None
+    turn_id: str | None = None
+    """Parent run when this node is one part of a turn. Unset means
+    ``run_id`` is the turn."""
 
 
 @dataclass

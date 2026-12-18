@@ -2,6 +2,8 @@ import { loadProviders } from "../lib/daemonReads";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import ActModeToggles from "../widgets/ActModeToggles";
 import WebPolicyToggle from "../widgets/WebPolicyToggle";
+import { setNewThreadsStartOff, useActPolicy } from "../lib/actPolicy";
+import { getFocusedThreadId } from "../lib/focusedThread";
 import { ExclusionRules, PresidioSetting } from "./LeakageControls";
 
 type ProviderInfo = {
@@ -1941,44 +1943,181 @@ function OkstratrHarnessPanel({ open }: { open: boolean }) {
 // ── Permissions panel ──────────────────────────────────────────────
 
 
+type ScopeName = "turn" | "thread" | "workspace";
+type ScopeRow = { pattern: string; session?: boolean };
+
+function ScopeSection({
+  title, note, rows, scope, busy, onAct,
+}: {
+  title: string;
+  note: string;
+  rows: ScopeRow[];
+  scope: ScopeName;
+  busy: string | null;
+  onAct: (row: ScopeRow, scope: ScopeName, action: "promote" | "demote" | "rescind") => void;
+}) {
+  return (
+    <div className="sy-settings-perm-scope">
+      <h4 className="sy-settings-h4">{title}</h4>
+      <p className="sy-settings-blurb">{note}</p>
+      {rows.length === 0 ? (
+        <p className="sy-settings-blurb"><em>None.</em></p>
+      ) : (
+        <ul className="sy-settings-perm-list">
+          {rows.map((row) => {
+            const canPromote = scope !== "workspace" || Boolean(row.session);
+            const canDemote = scope !== "turn";
+            return (
+              <li key={`${scope}:${row.session ? "s:" : ""}${row.pattern}`} className="sy-settings-perm-row">
+                <code className="sy-settings-perm-pat">{row.pattern}</code>
+                {row.session && (
+                  <span className="sy-settings-blurb">until the daemon restarts</span>
+                )}
+                <span className="sy-spacer" />
+                <span className="sy-settings-perm-actions">
+                  {canPromote && (
+                    <button
+                      type="button"
+                      className="sy-confirm-btn"
+                      disabled={busy !== null}
+                      title={
+                        row.session
+                          ? "Keep this after the daemon restarts"
+                          : scope === "turn"
+                            ? "Widen this to the thread you are looking at"
+                            : "Widen this to the whole workspace"
+                      }
+                      onClick={() => onAct(row, scope, "promote")}
+                    >
+                      Promote
+                    </button>
+                  )}
+                  {canDemote && (
+                    <button
+                      type="button"
+                      className="sy-confirm-btn"
+                      disabled={busy !== null}
+                      title={
+                        scope === "workspace"
+                          ? "Narrow this to the thread you are looking at"
+                          : "Narrow this to the current turn"
+                      }
+                      onClick={() => onAct(row, scope, "demote")}
+                    >
+                      Demote
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="sy-confirm-btn"
+                    disabled={busy !== null}
+                    title="Remove this approval. The next matching call asks again."
+                    onClick={() => onAct(row, scope, "rescind")}
+                  >
+                    Rescind
+                  </button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function PermissionsPanel({ open }: { open: boolean }) {
   const [patterns, setPatterns] = useState<string[] | null>(null);
-  const [session, setSession] = useState<string[]>([]);
+  const [sections, setSections] = useState<Record<ScopeName, ScopeRow[]>>({
+    turn: [], thread: [], workspace: [],
+  });
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [scopeBusy, setScopeBusy] = useState<string | null>(null);
+  const modes = useActPolicy();
+  const startOff = Boolean(modes.new_threads_start_off);
+
+  const applyBody = (body: {
+    patterns?: string[];
+    session?: string[];
+    turn?: ScopeRow[];
+    thread?: ScopeRow[];
+    workspace?: ScopeRow[];
+  }) => {
+    const remembered = (Array.isArray(body.patterns) ? body.patterns : [])
+      .filter((p) => p !== "_codex:full-access");
+    const session = Array.isArray(body.session) ? body.session : [];
+    setPatterns(Array.isArray(body.patterns) ? body.patterns : []);
+    setSections({
+      turn: Array.isArray(body.turn) ? body.turn : [],
+      thread: Array.isArray(body.thread) ? body.thread : [],
+      workspace: Array.isArray(body.workspace) ? body.workspace : [
+        ...remembered.map((pattern) => ({ pattern, session: false })),
+        ...session.map((pattern) => ({ pattern, session: true })),
+      ],
+    });
+  };
 
   const reload = async () => {
     try {
-      const r = await fetch("/api/permission/allow");
+      const tid = getFocusedThreadId();
+      const q = tid ? `?thread_id=${encodeURIComponent(tid)}` : "";
+      const r = await fetch(`/api/permission/allow${q}`);
       if (!r.ok) return;
-      const body = (await r.json()) as { patterns?: string[]; session?: string[] };
-      setPatterns(Array.isArray(body.patterns) ? body.patterns : []);
-      setSession(Array.isArray(body.session) ? body.session : []);
+      applyBody(await r.json());
     } catch {
       setPatterns([]);
-      setSession([]);
+      setSections({ turn: [], thread: [], workspace: [] });
     }
   };
 
   useEffect(() => {
     if (!open) return;
     void reload();
+    const onChange = () => { void reload(); };
+    window.addEventListener("sy:permissions-changed", onChange);
+    return () => window.removeEventListener("sy:permissions-changed", onChange);
   }, [open]);
 
-  const revoke = async (pat: string, scope?: "session") => {
-    const which = scope === "session" ? "this session's approval" : "this remembered approval";
-    if (!window.confirm(`Revoke ${which} for "${pat}"?`)) return;
-    const q = `pattern=${encodeURIComponent(pat)}` + (scope === "session" ? "&scope=session" : "");
+  const changeScope = async (
+    row: ScopeRow, scope: ScopeName, action: "promote" | "demote" | "rescind",
+  ) => {
+    if (action === "rescind") {
+      const which = row.session ? "this session approval" : `this ${scope} approval`;
+      if (!window.confirm(`Rescind ${which} for "${row.pattern}"?`)) return;
+    }
+    const key = `${scope}:${row.pattern}:${action}`;
+    setScopeBusy(key);
+    setStatus(null);
     try {
-      const r = await fetch(
-        `/api/permission/allow?${q}`,
-        { method: "DELETE" },
-      );
+      const r = await fetch("/api/permission/scope", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pattern: row.pattern,
+          scope,
+          action,
+          session: Boolean(row.session),
+          thread_id: getFocusedThreadId() || undefined,
+        }),
+      });
+      const body = await r.json().catch(() => ({} as Record<string, string>));
       if (!r.ok) {
-        const body = await r.json().catch(() => ({} as Record<string, string>));
         setStatus({ ok: false, msg: body.error || `HTTP ${r.status}` });
         return;
       }
-      await reload();
+      applyBody(body);
+    } catch (e) {
+      setStatus({ ok: false, msg: (e as Error).message });
+    } finally {
+      setScopeBusy(null);
+    }
+  };
+
+  const setStartOff = async (enabled: boolean) => {
+    if (enabled === startOff) return;
+    setStatus(null);
+    try {
+      await setNewThreadsStartOff(enabled);
     } catch (e) {
       setStatus({ ok: false, msg: (e as Error).message });
     }
@@ -1991,7 +2130,21 @@ function PermissionsPanel({ open }: { open: boolean }) {
   const codexFullAccess = (patterns ?? []).includes("_codex:full-access");
   const toggleCodexFullAccess = async () => {
     if (codexFullAccess) {
-      await revoke("_codex:full-access");
+      if (!window.confirm("Revoke this remembered approval for \"_codex:full-access\"?")) return;
+      try {
+        const r = await fetch(
+          `/api/permission/allow?pattern=${encodeURIComponent("_codex:full-access")}`,
+          { method: "DELETE" },
+        );
+        if (!r.ok) {
+          const body = await r.json().catch(() => ({} as Record<string, string>));
+          setStatus({ ok: false, msg: body.error || `HTTP ${r.status}` });
+          return;
+        }
+        await reload();
+      } catch (e) {
+        setStatus({ ok: false, msg: (e as Error).message });
+      }
       return;
     }
     if (!window.confirm(
@@ -2019,16 +2172,43 @@ function PermissionsPanel({ open }: { open: boolean }) {
   return (
     <section className="sy-settings-packs">
       <h3 className="sy-settings-h3" id="sy-permissions">Permissions</h3>
+      <div className="sy-settings-perm-row sy-settings-perm-row--codex sy-settings-perm-row--new-threads">
+        <span>
+          <strong>New threads:</strong>{" "}
+          Web, Browser use, and Computer use start off, or follow the
+          last thread where you set them.
+        </span>
+        <span className="sy-spacer" />
+        <span className="sy-act-policy" role="group" aria-label="New thread permissions">
+          <button
+            type="button"
+            className={"sy-settings-pill" + (startOff ? " sy-settings-pill--on" : "")}
+            aria-pressed={startOff}
+            onClick={() => void setStartOff(true)}
+            title="New threads start with Web, Browser use, and Computer use off"
+          >
+            off
+          </button>
+          <button
+            type="button"
+            className={"sy-settings-pill" + (!startOff ? " sy-settings-pill--on" : "")}
+            aria-pressed={!startOff}
+            onClick={() => void setStartOff(false)}
+            title="New threads start with the three switches from the last thread where you set them"
+          >
+            last thread
+          </button>
+        </span>
+      </div>
       <p className="sy-settings-blurb">
-        Tool-call approvals you've remembered for this workspace.
-        When the rail's permission dialog asks you to allow a command
-        (e.g. <code>Bash(npm test*)</code>) and you click
-        <code> Approve + remember</code>, the pattern lands here.
-        <code> Allow all this session</code> lasts until Switch Bay
-        restarts and is listed separately. Pattern shape mirrors
-        claude-code's allowlist syntax — wildcards cover the trailing
-        arguments. Revoking drops the approval; the next matching tool
-        call will prompt again.
+        Tool-call approvals, in three scopes. Promote widens one step
+        (turn, then thread, then workspace). Demote narrows one step,
+        onto the thread you are looking at and then onto its current
+        turn. Rescind removes it; the next matching call asks again.
+        <code> Approve + remember</code> lands in Workspace.
+        <code> Allow all this session</code> is listed there too and
+        lasts until the daemon restarts. Promote on that row keeps it
+        after the daemon restarts.
       </p>
       {status && (
         <p className={"sy-settings-status" + (status.ok ? "" : " sy-settings-status--err")}>
@@ -2037,50 +2217,32 @@ function PermissionsPanel({ open }: { open: boolean }) {
       )}
       {patterns === null ? (
         <p className="sy-settings-blurb">Loading…</p>
-      ) : patterns.length === 0 && session.length === 0 ? (
-        <p className="sy-settings-blurb">
-          <em>No remembered approvals yet.</em> Approvals accumulate as
-          you grant agent tool calls in the rail.
-        </p>
       ) : (
         <>
-          {patterns.length > 0 && (
-            <ul className="sy-settings-perm-list">
-              {patterns.map((pat) => (
-                <li key={pat} className="sy-settings-perm-row">
-                  <code className="sy-settings-perm-pat">{pat}</code>
-                  <span className="sy-spacer" />
-                  <button
-                    type="button"
-                    className="sy-confirm-btn"
-                    onClick={() => void revoke(pat)}
-                    title="Drop this approval — the next matching tool call will prompt again"
-                  >
-                    Revoke
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {session.length > 0 && (
-            <ul className="sy-settings-perm-list">
-              {session.map((pat) => (
-                <li key={`session:${pat}`} className="sy-settings-perm-row">
-                  <code className="sy-settings-perm-pat">{pat}</code>
-                  <span className="sy-settings-blurb">this session</span>
-                  <span className="sy-spacer" />
-                  <button
-                    type="button"
-                    className="sy-confirm-btn"
-                    onClick={() => void revoke(pat, "session")}
-                    title="Drop this session approval — it lasts until Switch Bay restarts"
-                  >
-                    Revoke
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          <ScopeSection
+            title="Turn"
+            note="The current turn of the thread you are looking at. It ends with the turn, and when the daemon restarts."
+            rows={sections.turn}
+            scope="turn"
+            busy={scopeBusy}
+            onAct={changeScope}
+          />
+          <ScopeSection
+            title="Thread"
+            note="The thread you are looking at. It stays when you bring another thread forward."
+            rows={sections.thread}
+            scope="thread"
+            busy={scopeBusy}
+            onAct={changeScope}
+          />
+          <ScopeSection
+            title="Workspace"
+            note="Every thread in this workspace."
+            rows={sections.workspace}
+            scope="workspace"
+            busy={scopeBusy}
+            onAct={changeScope}
+          />
         </>
       )}
       <div className="sy-settings-perm-row sy-settings-perm-row--codex">
@@ -2109,9 +2271,10 @@ function PermissionsPanel({ open }: { open: boolean }) {
       </div>
       <div className="sy-settings-perm-row sy-settings-perm-row--codex">
         <span>
-          <strong>Web search / fetch:</strong>{" "}
-          off by default. On means each search or fetch may ask once —
-          never a blanket grant. Codex native search stays disabled.
+          <strong>Web:</strong>{" "}
+          this thread. Off until you turn it on. On means each search
+          or fetch may ask once — never a blanket grant. Codex native
+          search stays disabled.
         </span>
         <span className="sy-spacer" />
         <WebPolicyToggle />
@@ -2119,17 +2282,19 @@ function PermissionsPanel({ open }: { open: boolean }) {
       <div className="sy-settings-perm-row sy-settings-perm-row--codex">
         <span>
           <strong>Browser use and computer use:</strong>{" "}
-          off until you turn them on, and separate from Local browser.
-          On asks the assistant to use that mode only when it is the best
-          way to meet the request, and to prefer an API or a command over
-          the screen.
+          this thread. Off until you turn them on, and separate from
+          Local browser. On asks the assistant to use that mode only
+          when it is the best way to meet the request, and to prefer an
+          API or a command over the screen.
         </span>
         <span className="sy-spacer" />
         <ActModeToggles />
       </div>
       <p className="sy-settings-blurb" style={{ marginTop: 8 }}>
+        Web, Browser use, and Computer use follow the thread you are
+        looking at. Another thread keeps its own three settings.
         Native CLI web tools and Switch Bay research_search / research_fetch
-        share this workspace policy. Codex's hooks here only log, so its
+        use this thread's Web switch. Codex's hooks here only log, so its
         native web_search stays off. Model API traffic is unrelated.
       </p>
       <ExclusionRules />

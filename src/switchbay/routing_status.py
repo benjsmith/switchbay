@@ -192,6 +192,8 @@ def micro_edit_route(workspace: Path) -> tuple[str | None, str | None]:
 
 def compute(
     workspace: Path, default_provider: str, default_model: str,
+    *,
+    thread_id: str | None = None,
 ) -> dict[str, Any]:
     """Full routing summary for the picker.
 
@@ -267,7 +269,7 @@ def compute(
     # extra entry. The check is a local policy read.
     from . import act_policy
     act_warn = act_policy.routing_warning(
-        workspace, default_provider, default_model,
+        workspace, default_provider, default_model, thread_id=thread_id,
     )
     if act_warn:
         out["warnings"].append(act_warn)

@@ -44,7 +44,7 @@ export default function PermissionsMenu() {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="Permissions"
-        title="Web, browser use, and computer use for this workspace"
+        title="Web, browser use, and computer use for this thread"
         onClick={() => setOpen((v) => !v)}
       >
         Permissions
@@ -54,7 +54,7 @@ export default function PermissionsMenu() {
           <WebPolicyToggle />
           <ActModeToggles />
           <button type="button" className="sy-perm-menu-link" onClick={openList}>
-            Permissions in this workspace
+            All permissions
           </button>
         </div>
       )}
