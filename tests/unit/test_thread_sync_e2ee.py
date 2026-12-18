@@ -352,6 +352,59 @@ async def test_a_new_member_receives_history_after_the_key_is_published(home):
         await runner.cleanup()
 
 
+async def test_join_after_rotation_receives_the_current_epoch(home):
+    url, runner = await _serve(home)
+    ada, bea = _pair(home)
+    cara_ws = home / "cara-after-rotation"
+    cara_ws.mkdir()
+    cara = ThreadSync(cara_ws, identity=Identity.generate("Cara"))
+    try:
+        local = conversations.new_thread(ada.workspace, "rotated")
+        await ada.share_thread(local, server_url=url)
+        invited = await ada.create_invite(local, "editor")
+        await bea.join_invite(invited["invite"])
+        remote = ada.store.thread_by_local(local)["remote_thread_id"]
+        bea_local = bea.store.thread_by_remote(remote)["local_thread_id"]
+        await ada.pull(local)
+        await bea.pull(bea_local)
+        await ada.post_text(local, "epoch1 message")
+        await ada.remove_member(local, bea.identity.member_id)
+        await ada.post_text(local, "epoch2 message")
+        cara_invite = await ada.create_invite(local, "editor")
+        await cara.join_invite(cara_invite["invite"])
+        cara_local = cara.store.list_threads()[0]["local_thread_id"]
+        await ada.pull(local)
+        got = await cara.pull(cara_local)
+        assert [row["text"] for row in got] == ["epoch2 message"]
+        assert int(cara.store.thread_by_local(cara_local)["last_seq"]) > 0
+        await ada.post_text(local, "epoch2 later")
+        later = await cara.pull(cara_local)
+        assert [row["text"] for row in later] == ["epoch2 later"]
+        # An event sealed under an epoch this member does not hold yet
+        # must not move the cursor. The next pull still asks for it.
+        cursor = int(cara.store.thread_by_local(cara_local)["last_seq"])
+        runner.app["store"].append_event(
+            thread_id=remote,
+            actor_id=ada.identity.member_id,
+            client_id="f" * 16,
+            sender_id=ada.identity.member_id,
+            sender_kind="person",
+            editor_id=ada.identity.member_id,
+            key_epoch=3,
+            nonce=b"\x00" * 12,
+            ciphertext=b"\x01" * 16,
+            signature=b"\x02" * 64,
+            agent_cert="",
+        )
+        assert await cara.pull(cara_local) == []
+        assert int(cara.store.thread_by_local(cara_local)["last_seq"]) == cursor
+    finally:
+        await ada.aclose()
+        await bea.aclose()
+        await cara.aclose()
+        await runner.cleanup()
+
+
 async def test_removal_drops_one_thread_and_leaves_the_other_live(home):
     import asyncio
 

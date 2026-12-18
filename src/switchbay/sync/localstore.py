@@ -235,6 +235,16 @@ class LocalStore:
             return None
         return bytes(row["key_raw"])
 
+    def epochs_held(self, remote_thread_id: str) -> set[int]:
+        if "sync_keys" not in self._tables():
+            return set()
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT key_epoch FROM sync_keys WHERE remote_thread_id = ?",
+                (remote_thread_id,),
+            ).fetchall()
+        return {int(row["key_epoch"]) for row in rows}
+
     def upsert_member(self, remote_thread_id: str, member: dict[str, Any]) -> None:
         with self._conn() as conn:
             conn.execute(

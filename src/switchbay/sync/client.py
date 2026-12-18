@@ -430,17 +430,27 @@ class ThreadSync:
         events = await transport.fetch_since(row["remote_thread_id"], int(row["last_seq"]))
         applied: list[dict[str, Any]] = []
         remote_id = row["remote_thread_id"]
+        held = self.store.epochs_held(remote_id)
+        highest = max(held) if held else None
         for event in events:
             seq = int(event.get("seq") or 0)
             epoch = int(event.get("key_epoch") or 0)
             client_id = str(event.get("client_id") or "")
             known = bool(client_id and self.store.has_client(client_id))
-            # Stop before a gap. Advancing past a message we cannot
-            # decrypt yet drops it for good: the next pull asks for a
-            # later sequence. The usual case is a member who joined
-            # before the owner published their key wrap.
-            if self.store.get_key(remote_id, epoch) is None and not known:
-                break
+            # A missing key means one of two things. If this member has
+            # no key yet, or the event is newer than every key they
+            # hold, the wrap may still arrive: stop so the next pull
+            # asks for this sequence again. If they already hold a
+            # newer epoch, an older one was never wrapped to them
+            # (they joined after a rotation). Skip it and continue.
+            if not known and epoch not in held:
+                if highest is None or epoch > highest:
+                    break
+                self._skip_event(remote_id, event, seq, epoch, client_id)
+                if seq > int(row["last_seq"]):
+                    row["last_seq"] = seq
+                    self.store.set_role_epoch(remote_id, last_seq=seq)
+                continue
             plain = self._apply_event(row, event)
             if seq > int(row["last_seq"]):
                 row["last_seq"] = seq
@@ -654,6 +664,23 @@ class ThreadSync:
             row["key_epoch"] = highest
             self.store.set_role_epoch(row["remote_thread_id"], key_epoch=highest)
             self.store.audit(row["remote_thread_id"], "rotate", self.identity.member_id, {"epoch": highest})
+
+    def _skip_event(
+        self, remote_id: str, event: dict[str, Any], seq: int, epoch: int, client_id: str,
+    ) -> None:
+        """Remember an event this member can never decrypt."""
+        if not client_id:
+            return
+        self.store.insert_log(
+            remote_thread_id=remote_id,
+            seq=seq or None,
+            client_id=client_id,
+            key_epoch=epoch,
+            sender_id=str(event.get("sender_id") or ""),
+            sender_kind=str(event.get("sender_kind") or "person"),
+            plaintext=None,
+            status="skipped",
+        )
 
     def _apply_event(self, row: dict[str, Any], event: dict[str, Any]) -> dict[str, Any] | None:
         client_id = str(event.get("client_id") or "")
