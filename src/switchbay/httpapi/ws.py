@@ -121,9 +121,32 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                             pass
                         else:
                             # 2. Auto orchestration (may still be one Run).
+                            # A voice call names the thread it started on
+                            # so a later thread switch does not steal the line.
+                            from switchbay import voice_talk as _voice_talk
+                            from switchbay import workspaces as _workspaces
+                            target = request.app["workspace"]
+                            raw_ws = data.get("workspace")
+                            if isinstance(raw_ws, str) and raw_ws.strip():
+                                try:
+                                    resolved = _workspaces.resolve_path(
+                                        raw_ws.strip(), default=target,
+                                    )
+                                    if resolved.resolve() != Path(target).resolve():
+                                        target = resolved
+                                except (OSError, ValueError, _workspaces.OutsideHomeError):
+                                    target = request.app["workspace"]
+                            pinned = _voice_talk.accepted_thread(
+                                target, data.get("thread_id"),
+                            )
+                            ws_override = (
+                                target if target != request.app["workspace"] else None
+                            )
                             t = asyncio.create_task(
                                 _daemon_ns._dispatch_auto(
                                     request.app, ws, body, preference=pref,
+                                    thread_id_override=pinned,
+                                    workspace_override=ws_override,
                                 ),
                             )
                             t.add_done_callback(_daemon_ns._make_dispatch_error_surface(request.app, ws))

@@ -14,11 +14,22 @@ Click the waveform, **Start voice chat**, and allow the microphone if
 the browser asks. Click it again to hang up. Dictation stops while
 the call has the microphone, and works as before once you hang up.
 
-What you say is sent as a normal chat message, so browser use and
-computer use keep working on that turn. The thread can only run one
-turn at a time. If one is still going, the next thing you say waits,
-and the status line says it is holding that until the turn finishes.
+The call stays on the thread it started on. Switching to another
+thread does not move the call. The thread can only run one turn at
+a time. If one is still going, the next thing you say waits, and
+the status line says it is holding that until the turn finishes.
 The call itself stays up.
+
+## What is written in the thread
+
+On the browser path, each thing you say is a chat message on that
+thread, and the reply is written there and spoken.
+
+On native voice, Grok Voice hears you and answers out loud. Only a
+task it hands to the selected model is written into the thread.
+The rest of the spoken exchange stays on the call. When that task
+finishes, the whole written reply is spoken, including a reply that
+had to wait for an earlier turn.
 
 ## Native voice
 
@@ -36,12 +47,22 @@ key is not sent to the page.
 
 ## Speaking through the browser
 
-Every other selection speaks through the browser.
+Every other selection speaks through the browser. Listening uses the
+browser's speech recognition, which sends the microphone audio to
+that browser's speech service. In Chrome that service is Google's.
+Speaking the reply uses the browser's own speech synthesis, on this
+machine. A line is sent after a short pause (about two thirds of a
+second) once you stop talking. The reply is spoken a sentence at a
+time as it arrives, so you hear the start before the rest is written.
 
-Grok Build is the usual one. The `grok` command has no voice channel,
-so the call stays on the subscription and does not call the Voice
-API. The subscription still answers the turn. Install and sign-in are
-in [Grok on the rail](grok.md).
+Grok Build is the usual one. The `grok` command has no voice
+channel. Its subcommands are login, models, sessions, and the other
+text and tool commands. Voice chat in the Grok apps is the Agents
+window, the IDE, the web app, and the iOS app, not the command
+Switch Bay runs. So a Grok Build call stays on the subscription,
+speaks through the browser, and does not call the Voice API. The
+subscription still answers the turn. Install and sign-in are in
+[Grok on the rail](grok.md).
 
 If xAI is selected and no key is saved in Settings, the call also
 speaks through the browser. Saving a key is what turns native voice

@@ -55,7 +55,9 @@ function readBoxH(): number {
 
 type Props = {
   entries: RailEntry[];
-  onSubmit: (text: string, opts: { n: number; preference?: number }) => void;
+  onSubmit: (text: string, opts: {
+    n: number; preference?: number; threadId?: string | null; workspace?: string | null;
+  }) => void;
   focusedThread: string | null;
   focusedThreadKind: string | null;
   onSwitchThread: (threadId: string, kind: string) => void;
@@ -63,6 +65,8 @@ type Props = {
   termWs: TerminalWsApi | null;
   activeRunIds: Set<string>;
   turnBusy?: boolean;
+  activeRuns?: { thread_id?: string; provider?: string; status?: string; is_background?: boolean }[];
+  workspace?: string | null;
   /** True while a produced artifact awaits the user (go-to arrow on
    *  the response half's last row — one of the three one-click paths). */
   artifactPending: boolean;
@@ -97,6 +101,7 @@ type ThreadRow = {
 export default function ZenChatBox({
   entries, onSubmit, focusedThread, focusedThreadKind,
   onSwitchThread, onNewThread, termWs, activeRunIds, turnBusy = false,
+  activeRuns = [], workspace = null,
   artifactPending, artifactLabel, onJumpArtifact,
   ptyPromoted, onPromotePty,
   hasMoreHistory, loadingOlder, onLoadOlder,
@@ -687,8 +692,12 @@ export default function ZenChatBox({
                 <ReasoningPicker />
                 <TalkButton
                   busy={turnBusy}
+                  runs={activeRuns}
                   threadId={focusedThread}
-                  onUtterance={(text) => onSubmit(text, orch.opts)}
+                  workspace={workspace}
+                  onUtterance={(text, thread, space) => onSubmit(text, {
+                    ...orch.opts, threadId: thread, workspace: space,
+                  })}
                 />
                 <VoiceButton
                   onText={(text) =>

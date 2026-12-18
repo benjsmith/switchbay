@@ -16,10 +16,13 @@ Works with curiosity-engine v1.11.1
 
 - **Voice chat.** The waveform on the rail and in Zen chat listens
   and speaks. The microphone beside it is still dictation: it types
-  into the box, and you send. A call sends what you said as a normal
-  chat message, so browser use and computer use stay on that turn.
-  If the thread is already streaming, the next thing you say waits
-  until that turn finishes. The row wraps on a narrow window.
+  into the box, and you send. The call stays on the thread where it
+  started. On the browser path, what you say is a chat message, and
+  the microphone audio goes to the browser's speech service. On
+  native voice, only a task handed to the model is written into the
+  thread, and the whole reply is spoken when that turn finishes.
+  If the thread is already streaming, the next thing you say waits.
+  The row wraps on a narrow window.
 - **Native Grok voice when it is actually selected.** With the xAI
   provider, grok-4.7, and a key saved in Settings, Grok Voice listens
   and speaks and the selected model does the work. The key is not

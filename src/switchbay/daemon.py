@@ -282,10 +282,10 @@ from .httpapi.permissions import (
 
 from .httpapi.act_call import handle_act_call, _turn_from
 from .httpapi.voice_http import (
-    handle_voice_plan_get,
     handle_voice_session_post,
     handle_voice_ws,
-    _run_voice_ws,  # noqa: F401  re-exported so a monkeypatch of the daemon lands
+    _relay_voice,  # noqa: F401  re-exported so a monkeypatch of the daemon lands
+    _run_voice_ws,  # noqa: F401
 )
 
 from .httpapi.chrome import (
@@ -1412,7 +1412,6 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_get("/api/act-policy", handle_act_policy_get)
     app.router.add_post("/api/act-policy", handle_act_policy_post)
     app.router.add_post("/api/act", handle_act_call)
-    app.router.add_get("/api/voice/plan", handle_voice_plan_get)
     app.router.add_post("/api/voice/session", handle_voice_session_post)
     app.router.add_get("/ws/voice", handle_voice_ws)
     app.router.add_get(

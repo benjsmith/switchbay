@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  appendReply,
+  bindReplyRun,
   downsampleTo24k,
+  finishReply,
+  markHandoffSent,
   nextUtterance,
   pcm16Base64ToFloat,
   pcm16ToBase64,
+  replyTrack,
+  sessionRequestBody,
   speakableText,
   splitSpeakable,
   threadIsBusy,
+  utteranceMessage,
   utteranceReady,
 } from "./voiceTalk.ts";
 
@@ -85,8 +92,41 @@ test("pcm16 survives a base64 round trip", () => {
   assert.ok(back[2]! < 0);
 });
 
-test("a session body never carries a key", () => {
-  const body = JSON.stringify({ active: true, thread_id: "t1" });
-  assert.equal(body.includes("XAI_API_KEY"), false);
-  assert.equal(body.includes("xai-"), false);
+test("the session request names the thread and carries no key", () => {
+  const body = sessionRequestBody(true, "thread-a", "/home/me/ws");
+  const blob = JSON.stringify(body);
+  assert.deepEqual(body, { active: true, thread_id: "thread-a", workspace: "/home/me/ws" });
+  assert.equal(blob.includes("XAI_API_KEY"), false);
+  assert.equal(blob.includes("xai-"), false);
+  assert.equal(JSON.stringify(sessionRequestBody(false, null)), "{\"active\":false}");
+});
+
+test("a spoken line stays on the thread the call started on", () => {
+  const msg = utteranceMessage("check the form", "thread-a", { n: 0 });
+  assert.equal(msg.thread_id, "thread-a");
+  assert.equal(msg.text, "check the form");
+  assert.equal("n" in msg, false);
+});
+
+test("a queued hand-off speaks the whole later reply", () => {
+  let track = replyTrack();
+  const early = finishReply(appendReply(track, "run-a", "still working"), "run-a");
+  assert.equal(early.text, null);
+  track = markHandoffSent(track);
+  const ignored = finishReply(track, "run-a");
+  assert.equal(ignored.text, null);
+  assert.equal(ignored.track.pending, true);
+  track = bindReplyRun(track, "run-b", "thread-a", "thread-a");
+  track = bindReplyRun(track, "run-c", "thread-a", "thread-a");
+  assert.equal(track.runId, "run-b");
+  const long = "The invoice is paid. " + "detail ".repeat(80);
+  track = appendReply(track, "run-b", "The invoice is paid. ");
+  track = appendReply(track, "run-b", "detail ".repeat(80));
+  const done = finishReply(track, "run-b");
+  assert.ok(done.text);
+  assert.ok(done.text!.length > 500);
+  assert.equal(done.text!.startsWith("The invoice is paid."), true);
+  assert.equal(done.text!.includes("detail"), true);
+  assert.equal(done.track.pending, false);
+  assert.equal(long.length > 500, true);
 });

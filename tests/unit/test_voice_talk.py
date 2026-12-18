@@ -24,6 +24,19 @@ def _quiet_calls():
     voice_talk.clear()
 
 
+def test_a_spoken_line_only_targets_a_real_chat_thread(tmp_path: Path):
+    from switchbay import conversations
+    missing = voice_talk.accepted_thread(tmp_path, "no-such-thread")
+    assert missing is None
+    assert voice_talk.accepted_thread(tmp_path, "") is None
+    assert voice_talk.accepted_thread(tmp_path, None) is None
+    chat = conversations.new_thread(tmp_path, "chat")
+    shell = conversations.new_thread(tmp_path, "shell", kind="interactive-pty")
+    assert voice_talk.accepted_thread(tmp_path, chat) == chat
+    assert voice_talk.accepted_thread(tmp_path, f"  {chat}  ") == chat
+    assert voice_talk.accepted_thread(tmp_path, shell) is None
+
+
 def test_environment_key_is_not_a_voice_credential(monkeypatch):
     monkeypatch.setenv("XAI_API_KEY", "xai-env-secret")
     monkeypatch.setattr("switchbay.secrets.get", lambda _provider: None)
@@ -193,12 +206,13 @@ def test_browser_audio_is_capped_and_inform_is_short():
     ) == []
     forwarded = voice_realtime.handle_browser_event({"type": "audio", "pcm": "AAAA"})
     assert forwarded == [{"type": "input_audio_buffer.append", "audio": "AAAA"}]
+    long = "done " * 200
     informed = voice_realtime.handle_browser_event({
         "type": "inform",
-        "text": "done " * 200,
+        "text": long,
     })
     text = informed[0]["item"]["content"][0]["text"]
-    assert len(text) < 800
+    assert text.count("done") == 200
     assert "XAI_API_KEY" not in text
 
 
@@ -257,7 +271,9 @@ async def test_grok_build_socket_does_not_open_the_voice_api(tmp_path, monkeypat
     workspace = tmp_path / "ws"
     workspace.mkdir()
     async with TestClient(TestServer(_app(workspace))) as client:
-        resp = await client.get("/api/voice/plan")
+        missing = await client.get("/api/voice/plan")
+        assert missing.status == 404
+        resp = await client.post("/api/voice/session", json={"active": True})
         body = await resp.json()
         assert resp.status == 200
         assert body["path"] == "browser"

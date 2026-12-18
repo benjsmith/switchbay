@@ -9,6 +9,90 @@
 
 export const SILENCE_MS = 650;
 
+/** Body for POST /api/voice/session. Never includes a provider key. */
+export function sessionRequestBody(
+  active: boolean,
+  threadId: string | null,
+  workspace?: string | null,
+): { active: boolean; thread_id?: string; workspace?: string } {
+  const body: { active: boolean; thread_id?: string; workspace?: string } = { active };
+  if (threadId) body.thread_id = threadId;
+  if (workspace) body.workspace = workspace;
+  return body;
+}
+
+/** Chat message for one spoken line, aimed at the thread the call started on. */
+export function utteranceMessage(
+  text: string,
+  threadId: string | null,
+  opts: { n?: number; preference?: number } = {},
+): {
+  type: "user_input";
+  text: string;
+  thread_id?: string;
+  n?: number;
+  preference?: number;
+} {
+  const msg: {
+    type: "user_input";
+    text: string;
+    thread_id?: string;
+    n?: number;
+    preference?: number;
+  } = { type: "user_input", text };
+  if (threadId) msg.thread_id = threadId;
+  if (opts.n && opts.n >= 2) msg.n = opts.n;
+  if (typeof opts.preference === "number") msg.preference = opts.preference;
+  return msg;
+}
+
+/**
+ * Spoken reply for one handed-off task. Text is collected only after
+ * the task is actually sent, and only for the run that task started.
+ * A run already in progress does not count.
+ */
+export type ReplyTrack = {
+  pending: boolean;
+  runId: string | null;
+  text: string;
+};
+
+export function replyTrack(): ReplyTrack {
+  return { pending: false, runId: null, text: "" };
+}
+
+export function markHandoffSent(track: ReplyTrack): ReplyTrack {
+  void track;
+  return { pending: true, runId: null, text: "" };
+}
+
+export function bindReplyRun(
+  track: ReplyTrack,
+  runId: string,
+  threadId: string,
+  pinned: string | null,
+): ReplyTrack {
+  if (!track.pending || track.runId) return track;
+  if (pinned && threadId !== pinned) return track;
+  return { ...track, runId };
+}
+
+export function appendReply(track: ReplyTrack, runId: string, delta: string): ReplyTrack {
+  if (!track.runId || track.runId !== runId || !delta) return track;
+  return { ...track, text: track.text + delta };
+}
+
+export function finishReply(
+  track: ReplyTrack,
+  runId: string,
+): { track: ReplyTrack; text: string | null } {
+  if (!track.pending || !track.runId || track.runId !== runId) {
+    return { track, text: null };
+  }
+  const text = speakableText(track.text);
+  return { track: replyTrack(), text: text || null };
+}
+
 export type BusyRun = {
   is_background?: boolean;
   provider?: string;
@@ -123,6 +207,25 @@ export function pcm16Base64ToFloat(encoded: string): Float32Array {
 
 type Sink = (delta: string, ended: boolean) => void;
 let sink: Sink | null = null;
+
+export type RunNote = {
+  kind: "start" | "delta" | "end";
+  runId: string;
+  threadId?: string;
+  delta?: string;
+};
+
+type RunListener = (note: RunNote) => void;
+let runListener: RunListener | null = null;
+
+/** The chat stream calls this for runs, including ones off the focused thread. */
+export function noteVoiceRun(note: RunNote): void {
+  runListener?.(note);
+}
+
+export function setRunListener(next: RunListener | null): void {
+  runListener = next;
+}
 
 /** The chat stream calls this on every token. No listener, no work. */
 export function noteAssistantDelta(delta: string): void {

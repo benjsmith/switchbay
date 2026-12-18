@@ -1,9 +1,11 @@
 """Voice chat routes.
 
-``GET /api/voice/plan`` only reads the headline model and the saved
-key. It does not open a socket. ``POST /api/voice/session`` marks the
-call up or down in memory so the model warning can name voice.
+``POST /api/voice/session`` marks the call up or down in memory so
+the model warning can name voice. It is not a GET: resolving the
+headline provider can ask a subscription CLI whether it is signed
+in, and a plain GET must not start a process.
 ``GET /ws/voice`` relays audio only when the plan says native.
+When that socket closes, the call flag for its thread is cleared.
 
 Run: python -m switchbay serve --workspace PATH
 """
@@ -22,14 +24,6 @@ from switchbay.httpapi.permissions import _policy_view_thread
 log = logging.getLogger("switchbay.daemon")
 
 
-async def handle_voice_plan_get(request: web.Request) -> web.Response:
-    workspace = _daemon_ns._workspace_from_request(request)
-    if isinstance(workspace, web.Response):
-        return workspace
-    thread_id = _policy_view_thread(request)
-    return web.json_response(voice_talk.assemble(workspace, thread_id).public())
-
-
 async def handle_voice_session_post(request: web.Request) -> web.Response:
     try:
         body = await request.json()
@@ -42,7 +36,9 @@ async def handle_voice_session_post(request: web.Request) -> web.Response:
         return workspace
     thread_id = _policy_view_thread(request, body)
     voice_talk.set_active(workspace, thread_id, bool(body.get("active")))
-    return web.json_response(voice_talk.assemble(workspace, thread_id).public())
+    plan = voice_talk.assemble(workspace, thread_id).public()
+    plan["thread_id"] = thread_id
+    return web.json_response(plan)
 
 
 async def handle_voice_ws(request: web.Request) -> web.WebSocketResponse:
@@ -60,6 +56,7 @@ async def _run_voice_ws(
     request: web.Request, ws: web.WebSocketResponse,
 ) -> None:
     workspace = _daemon_ns._workspace_from_request(request)
+    thread_id: str | None = None
     if isinstance(workspace, web.Response):
         await ws.send_json({
             "type": "voice.status",
@@ -69,6 +66,16 @@ async def _run_voice_ws(
             "warning": None,
         })
         return
+    try:
+        await _relay_voice(request, ws, workspace)
+    finally:
+        thread_id = _policy_view_thread(request)
+        voice_talk.set_active(workspace, thread_id, False)
+
+
+async def _relay_voice(
+    request: web.Request, ws: web.WebSocketResponse, workspace,
+) -> None:
     thread_id = _policy_view_thread(request)
     current = voice_talk.assemble(workspace, thread_id)
     if current.path != "native":

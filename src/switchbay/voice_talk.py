@@ -59,6 +59,24 @@ def clear() -> None:
         _active.clear()
 
 
+def accepted_thread(workspace: Path, raw: object) -> str | None:
+    """A chat thread id this workspace actually has.
+
+    A missing id and a shell thread are not accepted, so a spoken
+    line cannot be aimed at a thread that is not this call's.
+    """
+    if not isinstance(raw, str):
+        return None
+    tid = raw.strip()
+    if not tid:
+        return None
+    from . import conversations
+    kind = conversations.thread_kind(workspace, tid)
+    if not kind or kind == "interactive-pty":
+        return None
+    return tid
+
+
 def settings_key() -> str | None:
     """The xAI key saved in Settings, or None.
 

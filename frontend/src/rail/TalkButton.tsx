@@ -1,13 +1,24 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import {
+  appendReply,
+  bindReplyRun,
   downsampleTo24k,
+  finishReply,
+  markHandoffSent,
   nextUtterance,
   pcm16Base64ToFloat,
   pcm16ToBase64,
+  replyTrack,
+  sessionRequestBody,
   setAssistantSink,
+  setRunListener,
   speakableText,
   splitSpeakable,
+  threadIsBusy,
   utteranceReady,
+  type BusyRun,
+  type ReplyTrack,
+  type RunNote,
 } from "./voiceTalk";
 
 /**
@@ -77,27 +88,43 @@ function socketUrl(threadId: string | null): string {
 }
 
 type Props = {
-  onUtterance: (text: string) => void;
-  busy: boolean;
+  onUtterance: (text: string, threadId: string | null, workspace: string | null) => void;
+  /** Runs on the workbench. Busy is judged for the thread the call started on. */
+  runs?: BusyRun[];
+  busy?: boolean;
   threadId: string | null;
+  workspace?: string | null;
 };
 
-export default function TalkButton({ onUtterance, busy, threadId }: Props) {
+export default function TalkButton({
+  onUtterance, runs = [], busy = false, threadId, workspace = null,
+}: Props) {
   const live = useTalkView().live;
   const onUtteranceRef = useRef(onUtterance);
+  const runsRef = useRef(runs);
   const busyRef = useRef(busy);
-  const threadRef = useRef(threadId);
+  const focusThreadRef = useRef(threadId);
+  const focusWorkspaceRef = useRef(workspace);
+  const pinRef = useRef<{ threadId: string | null; workspace: string | null } | null>(null);
   const heldRef = useRef<string | null>(null);
   const saidHoldRef = useRef(false);
   const nativeRef = useRef(false);
   const startingRef = useRef(false);
   const stopRef = useRef<((notice?: string) => void) | null>(null);
   onUtteranceRef.current = onUtterance;
+  runsRef.current = runs;
   busyRef.current = busy;
-  threadRef.current = threadId;
+  focusThreadRef.current = threadId;
+  focusWorkspaceRef.current = workspace;
 
-  const deliver = (text: string | null) => {
-    const next = nextUtterance(heldRef.current, text, busyRef.current);
+  const callBusy = () => {
+    const pinned = pinRef.current?.threadId;
+    if (pinned) return threadIsBusy(runsRef.current, pinned);
+    return busyRef.current;
+  };
+
+  const deliver = (text: string | null, nativeHandoff = false) => {
+    const next = nextUtterance(heldRef.current, text, callBusy());
     heldRef.current = next.held;
     if (next.held && !next.send) {
       publish({ ...view, line: "Holding that until this turn finishes." });
@@ -114,14 +141,24 @@ export default function TalkButton({ onUtterance, busy, threadId }: Props) {
       return;
     }
     saidHoldRef.current = false;
-    if (next.send) onUtteranceRef.current(next.send);
+    if (next.send) {
+      const pin = pinRef.current;
+      if (nativeHandoff) trackRef.current = markHandoffSent(trackRef.current);
+      if (pin && !pin.threadId) adoptRef.current = true;
+      onUtteranceRef.current(next.send, pin?.threadId ?? null, pin?.workspace ?? null);
+    }
   };
 
+  const trackRef = useRef<ReplyTrack>(replyTrack());
+  const adoptRef = useRef(false);
+
   useEffect(() => {
-    if (busy) return;
+    const id = pinRef.current?.threadId;
+    if (!id) return;
+    if (threadIsBusy(runs, id)) return;
     if (!heldRef.current) return;
-    deliver(null);
-  }, [busy]);
+    deliver(null, nativeRef.current);
+  }, [runs]);
 
   useEffect(() => () => { stopRef.current?.(); }, []);
 
@@ -135,19 +172,37 @@ export default function TalkButton({ onUtterance, busy, threadId }: Props) {
     void start().finally(() => { startingRef.current = false; });
   };
 
-  async function start() {
-    window.dispatchEvent(new CustomEvent("sy:voice-talk", { detail: { active: true } }));
-    let plan: VoicePlan | null = null;
+  async function postSession(active: boolean, thread: string | null, space: string | null) {
+    const body = JSON.stringify(sessionRequestBody(active, thread, space));
     try {
-      const payload: Record<string, unknown> = { active: true };
-      if (threadRef.current) payload.thread_id = threadRef.current;
       const r = await fetch("/api/voice/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body,
+        keepalive: !active,
       });
-      if (r.ok) plan = await r.json() as VoicePlan;
-    } catch { /* the call can still use the browser */ }
+      if (!r.ok) return null;
+      return await r.json() as VoicePlan & { thread_id?: string | null };
+    } catch {
+      return null;
+    }
+  }
+
+  async function start() {
+    const startedThread = focusThreadRef.current;
+    const startedWorkspace = focusWorkspaceRef.current;
+    pinRef.current = { threadId: startedThread, workspace: startedWorkspace };
+    trackRef.current = replyTrack();
+    adoptRef.current = false;
+    window.dispatchEvent(new CustomEvent("sy:voice-talk", { detail: { active: true } }));
+    let plan: VoicePlan | null = null;
+    const posted = await postSession(true, startedThread, startedWorkspace);
+    if (posted) {
+      plan = posted;
+      if (typeof posted.thread_id === "string" && posted.thread_id) {
+        pinRef.current = { threadId: posted.thread_id, workspace: startedWorkspace };
+      }
+    }
     window.dispatchEvent(new CustomEvent("sy-routing-changed"));
     const warning = typeof plan?.warning === "string" ? plan.warning : "";
     const line = plan?.status || "Speaking through the browser.";
@@ -158,15 +213,59 @@ export default function TalkButton({ onUtterance, busy, threadId }: Props) {
     let socket: WebSocket | null = null;
     let audioCtx: AudioContext | null = null;
     let stream: MediaStream | null = null;
+    let proc: ScriptProcessorNode | null = null;
+    let micSource: MediaStreamAudioSourceNode | null = null;
+    let micGain: GainNode | null = null;
+    let captureGen = 0;
     let finalBuf = "";
     let interim = "";
     let lastAt = 0;
     let silence: number | null = null;
     let native = false;
-    let handoffPending = false;
-    let collected = "";
+    let pauseForSpeech = false;
+    let faults = 0;
     const sources: AudioBufferSourceNode[] = [];
     let playAt = 0;
+
+    const releaseCapture = () => {
+      captureGen += 1;
+      try { proc?.disconnect(); } catch { /* already gone */ }
+      try { micSource?.disconnect(); } catch { /* already gone */ }
+      try { micGain?.disconnect(); } catch { /* already gone */ }
+      proc = null;
+      micSource = null;
+      micGain = null;
+      stream?.getTracks().forEach((track) => track.stop());
+      stream = null;
+      for (const source of sources) {
+        try { source.stop(); } catch { /* already ended */ }
+      }
+      sources.length = 0;
+      playAt = 0;
+      const ctx = audioCtx;
+      audioCtx = null;
+      if (ctx) void ctx.close();
+    };
+
+    const endSession = () => {
+      const pin = pinRef.current;
+      pinRef.current = null;
+      const body = JSON.stringify(sessionRequestBody(false, pin?.threadId ?? null, pin?.workspace ?? null));
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon("/api/voice/session", new Blob([body], { type: "application/json" }));
+      }
+      void fetch("/api/voice/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        keepalive: true,
+      }).finally(() => {
+        window.dispatchEvent(new CustomEvent("sy-routing-changed"));
+      });
+    };
+
+    const onLeave = () => { if (!closed) endSession(); };
+    window.addEventListener("pagehide", onLeave);
 
     const stop = (notice?: string) => {
       if (closed) return;
@@ -175,33 +274,60 @@ export default function TalkButton({ onUtterance, busy, threadId }: Props) {
       if (silence !== null) window.clearTimeout(silence);
       try { rec?.stop(); } catch { /* already stopped */ }
       try { socket?.close(); } catch { /* already closed */ }
-      stream?.getTracks().forEach((track) => track.stop());
-      void audioCtx?.close();
+      releaseCapture();
       window.speechSynthesis?.cancel();
       setAssistantSink(null);
+      setRunListener(null);
+      window.removeEventListener("pagehide", onLeave);
       heldRef.current = null;
+      trackRef.current = replyTrack();
       publish(notice
         ? { live: false, warning: "", line: notice, caption: "" }
         : IDLE);
       window.dispatchEvent(new CustomEvent("sy:voice-talk", { detail: { active: false } }));
-      const payload: Record<string, unknown> = { active: false };
-      if (threadRef.current) payload.thread_id = threadRef.current;
-      void fetch("/api/voice/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      }).finally(() => {
-        window.dispatchEvent(new CustomEvent("sy-routing-changed"));
-      });
+      endSession();
     };
     stopRef.current = stop;
 
+    setRunListener((note: RunNote) => {
+      const pin = pinRef.current;
+      if (!pin || closed) return;
+      if (note.kind === "start") {
+        if (!pin.threadId && adoptRef.current && note.threadId) {
+          pinRef.current = { ...pin, threadId: note.threadId };
+          adoptRef.current = false;
+          void postSession(true, note.threadId, pin.workspace);
+        }
+        trackRef.current = bindReplyRun(
+          trackRef.current, note.runId, note.threadId || "", pinRef.current?.threadId ?? null,
+        );
+        return;
+      }
+      if (note.kind === "delta") {
+        trackRef.current = appendReply(trackRef.current, note.runId, note.delta || "");
+        return;
+      }
+      const done = finishReply(trackRef.current, note.runId);
+      trackRef.current = done.track;
+      if (done.text && nativeRef.current && socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "inform", text: done.text }));
+      }
+    });
+
+    let reopen = () => {};
     const speak = (text: string) => {
       const clean = speakableText(text);
       const synth = window.speechSynthesis;
       if (!clean || !synth || native) return;
+      pauseForSpeech = true;
+      try { rec?.stop(); } catch { /* not listening */ }
       const utter = new SpeechSynthesisUtterance(clean);
       utter.rate = 1.05;
+      utter.onend = () => {
+        if (synth.speaking || synth.pending) return;
+        pauseForSpeech = false;
+        if (!closed) reopen();
+      };
       synth.speak(utter);
     };
 
@@ -258,6 +384,8 @@ export default function TalkButton({ onUtterance, busy, threadId }: Props) {
             if (row?.isFinal) added += text;
             else pending += text;
           }
+          if (pauseForSpeech || window.speechSynthesis?.speaking) return;
+          faults = 0;
           if (added) finalBuf += added;
           interim = pending;
           lastAt = Date.now();
@@ -267,16 +395,31 @@ export default function TalkButton({ onUtterance, busy, threadId }: Props) {
           silence = window.setTimeout(commit, 680);
         };
         next.onerror = (ev) => {
-          if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+          const err = ev.error || "";
+          if (err === "aborted" || err === "no-speech") return;
+          if (err === "not-allowed" || err === "service-not-allowed") {
             stop("Microphone blocked. Allow it in the browser settings, then start voice chat again.");
+            return;
           }
+          faults += 1;
+          pauseForSpeech = true;
+          if (faults <= 2) {
+            publish({ ...view, line: `Voice chat hit ${err}. Trying again.` });
+            window.setTimeout(() => {
+              pauseForSpeech = false;
+              if (!closed) open();
+            }, 700 * faults);
+            return;
+          }
+          stop(`Voice chat stopped (${err}). Start it again to keep talking.`);
         };
         next.onend = () => {
-          if (!closed) open();
+          if (!closed && !pauseForSpeech) open();
         };
         rec = next;
         try { next.start(); } catch { /* already started */ }
       };
+      reopen = open;
       open();
     };
 
@@ -313,19 +456,9 @@ export default function TalkButton({ onUtterance, busy, threadId }: Props) {
     if (plan?.path === "native") {
       native = true;
       nativeRef.current = true;
-      setAssistantSink((delta, ended) => {
-        if (!native || closed) return;
-        if (delta) collected += delta;
-        if (!ended) return;
-        const text = speakableText(collected).slice(0, 500);
-        collected = "";
-        if (handoffPending && text && socket && socket.readyState === WebSocket.OPEN) {
-          handoffPending = false;
-          socket.send(JSON.stringify({ type: "inform", text }));
-        }
-      });
       try {
-        socket = new WebSocket(socketUrl(threadRef.current));
+        socket = new WebSocket(socketUrl(pinRef.current?.threadId ?? null));
+        let opening = true;
         const opened = await new Promise<boolean>((resolve) => {
           const sock = socket!;
           const timer = window.setTimeout(() => resolve(false), 8000);
@@ -349,15 +482,22 @@ export default function TalkButton({ onUtterance, busy, threadId }: Props) {
               publish({ ...view, caption: msg.text });
             }
             if (msg.type === "voice.handoff" && msg.task) {
-              handoffPending = true;
-              deliver(msg.task);
+              deliver(msg.task, true);
             }
           };
           sock.onerror = () => { window.clearTimeout(timer); resolve(false); };
           sock.onclose = () => {
+            if (opening) {
+              window.clearTimeout(timer);
+              resolve(false);
+              return;
+            }
             if (!closed && nativeRef.current) {
               native = false;
               nativeRef.current = false;
+              releaseCapture();
+              const pin = pinRef.current;
+              void postSession(true, pin?.threadId ?? null, pin?.workspace ?? null);
               publish({
                 ...view,
                 line: "Native voice ended. Speaking through the browser.",
@@ -366,6 +506,7 @@ export default function TalkButton({ onUtterance, busy, threadId }: Props) {
             }
           };
         });
+        opening = false;
         if (closed) return;
         if (!opened || !socket || socket.readyState !== WebSocket.OPEN) {
           native = false;
@@ -375,26 +516,33 @@ export default function TalkButton({ onUtterance, busy, threadId }: Props) {
           startBrowser();
           return;
         }
+        const gen = ++captureGen;
         stream = await navigator.mediaDevices.getUserMedia({
           audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
         });
+        if (closed || gen !== captureGen) {
+          stream.getTracks().forEach((track) => track.stop());
+          stream = null;
+          return;
+        }
         if (!audioCtx) audioCtx = new AudioContext();
-        const source = audioCtx.createMediaStreamSource(stream);
-        const proc = audioCtx.createScriptProcessor(1024, 1, 1);
-        const gain = audioCtx.createGain();
-        gain.gain.value = 0;
+        micSource = audioCtx.createMediaStreamSource(stream);
+        proc = audioCtx.createScriptProcessor(1024, 1, 1);
+        micGain = audioCtx.createGain();
+        micGain.gain.value = 0;
         proc.onaudioprocess = (ev) => {
-          if (!socket || socket.readyState !== WebSocket.OPEN) return;
+          if (!socket || socket.readyState !== WebSocket.OPEN || closed) return;
           const pcm = downsampleTo24k(ev.inputBuffer.getChannelData(0), audioCtx!.sampleRate);
           socket.send(JSON.stringify({ type: "audio", pcm: pcm16ToBase64(pcm) }));
         };
-        source.connect(proc);
-        proc.connect(gain);
-        gain.connect(audioCtx.destination);
+        micSource.connect(proc);
+        proc.connect(micGain);
+        micGain.connect(audioCtx.destination);
         return;
       } catch {
         native = false;
         nativeRef.current = false;
+        releaseCapture();
         try { socket?.close(); } catch { /* gone */ }
         socket = null;
         publish({

@@ -21,7 +21,6 @@ from .voice_talk import REALTIME_MODEL
 REALTIME_URL = "wss://api.grok.com/v1/realtime"
 HAND_OFF = "hand_off"
 _MAX_PCM_CHARS = 200_000
-_MAX_INFORM_CHARS = 500
 
 
 class VoiceConnectError(Exception):
@@ -198,7 +197,7 @@ def handle_browser_event(event: dict[str, Any]) -> list[dict[str, Any]]:
         text = event.get("text")
         if not isinstance(text, str):
             return []
-        text = " ".join(text.split())[:_MAX_INFORM_CHARS].strip()
+        text = " ".join(text.split()).strip()
         if not text:
             return []
         return [
@@ -295,11 +294,14 @@ async def relay(browser: Any, upstream: Any) -> None:
         )
         for task in pending:
             task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
         for task in done:
             exc = task.exception()
             if exc:
                 raise exc
     finally:
-        for task in tasks:
-            if not task.done():
-                task.cancel()
+        leftover = [task for task in tasks if not task.done()]
+        for task in leftover:
+            task.cancel()
+        if leftover:
+            await asyncio.gather(*leftover, return_exceptions=True)

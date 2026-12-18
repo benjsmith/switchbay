@@ -55,7 +55,9 @@ type Props = {
   artifact: ZenArtifact | null;
   onJumpArtifact: () => void;
   entries: RailEntry[];
-  onSubmit: (text: string, opts: { n: number; preference?: number }) => void;
+  onSubmit: (text: string, opts: {
+    n: number; preference?: number; threadId?: string | null; workspace?: string | null;
+  }) => void;
   focusedThread: string | null;
   focusedThreadKind: string | null;
   onSwitchThread: (threadId: string, kind: string) => void;
@@ -156,6 +158,8 @@ export default function ZenShell({
       otherPerms={otherPerms}
       activeRunIds={activeRunIds}
       turnBusy={turnBusy}
+      activeRuns={activeRuns}
+      workspace={workspace}
       focusedThread={focusedThread}
       focusedThreadKind={focusedThreadKind}
       onSwitchThread={onSwitchThread}
@@ -177,6 +181,8 @@ export default function ZenShell({
       termWs={termWs}
       activeRunIds={activeRunIds}
       turnBusy={turnBusy}
+      activeRuns={activeRuns}
+      workspace={workspace}
       artifactPending={artifact !== null}
       artifactLabel={artifact?.label ?? null}
       onJumpArtifact={onJumpArtifact}
