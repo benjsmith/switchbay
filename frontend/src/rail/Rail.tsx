@@ -5,6 +5,7 @@ import { sanitizeHtml } from "../lib/sanitizeHtml";
 import type { ParsedKind, WikiHealthSummary } from "../ws";
 import ProviderPicker from "./ProviderPicker";
 import PtyThreadSurface, { type TerminalWsApi } from "./PtyThreadSurface";
+import TalkButton, { TalkStatus } from "./TalkButton";
 import VoiceButton from "./VoiceButton";
 import ReasoningPicker from "./ReasoningPicker";
 import { useOrchestrationControl } from "./OrchestrationSlider";
@@ -167,7 +168,9 @@ export type RailEntry =
 
 type Props = {
   entries: RailEntry[];
-  onSubmit: (text: string, opts: { n: number; preference?: number }) => void;
+  onSubmit: (text: string, opts: {
+    n: number; preference?: number; threadId?: string | null; workspace?: string | null;
+  }) => void;
   onReset: () => void;
   onLoadOlder: () => void;
   hasMoreHistory: boolean;
@@ -184,6 +187,11 @@ type Props = {
   // Run ids currently executing (from /api/runs/active). Drives the
   // live-vs-done state of run blocks + the focus-switcher chips.
   activeRunIds?: Set<string>;
+  /** True while this thread already has a streaming run. */
+  turnBusy?: boolean;
+  /** Live runs, so a voice call can tell whether its own thread is busy. */
+  activeRuns?: { thread_id?: string; provider?: string; status?: string; is_background?: boolean }[];
+  workspace?: string | null;
   // Focused thread (Workspace → Thread → Run → Turn) + switcher
   // callbacks. The ThreadBar renders the picker; App owns the state.
   focusedThread: string | null;
@@ -481,7 +489,7 @@ function ThreadBar({
 export default function Rail({
   entries, onSubmit, onReset,
   onLoadOlder, hasMoreHistory, loadingOlder,
-  pinnedAction, otherPerms, activeRunIds,
+  pinnedAction, otherPerms, activeRunIds, turnBusy = false, activeRuns = [], workspace = null,
   focusedThread, focusedThreadKind, onSwitchThread, onNewThread,
   termWs, poppedOutTab, onPopOutTerminal, onPopInTerminalTab, onJumpToTab,
   embedded = false, onFloat,
@@ -1464,6 +1472,15 @@ export default function Rail({
             {orch.node}
             <div className="sy-rail-composer-end">
               <ReasoningPicker />
+              <TalkButton
+                busy={turnBusy}
+                runs={activeRuns}
+                threadId={focusedThread}
+                workspace={workspace}
+                onUtterance={(text, thread, space) => onSubmit(text, {
+                  ...orch.opts, threadId: thread, workspace: space,
+                })}
+              />
               <VoiceButton
                 onText={(text) =>
                   setInput((cur) => (cur.trim() ? `${cur.replace(/\s+$/, "")} ${text}` : text))
@@ -1471,6 +1488,7 @@ export default function Rail({
               />
             </div>
           </div>
+          <TalkStatus />
           <div
             className="sy-rail-hint"
             title="Prefixes are optional for shell commands — typed commands are auto-detected (the chip above the box; Tab flips chat ↔ shell)."

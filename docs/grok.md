@@ -51,3 +51,17 @@ prompt when the attachment is an image.
 Tool calls the CLI prints as `tool_call` or `tool_use` events are
 shown in the rail. Switch Bay tools also run through the workspace MCP
 server the CLI loads.
+
+## Voice chat
+
+The waveform next to the composer is voice chat, separate from the
+dictation microphone. On Grok Build the call speaks through the
+browser. The browser's speech recognition sends the microphone audio
+to the browser's speech service. The `grok` command has no voice
+channel, so Switch Bay does not call the Voice API and does not read
+`XAI_API_KEY`. The subscription still answers the turn. What you say
+is a chat message on the thread the call started on.
+
+Native Grok Voice is only used when the selected provider is xAI
+Grok, the model is grok-4.7, and a key is saved in Settings. See
+[Voice chat](voice.md).

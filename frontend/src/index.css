@@ -7015,6 +7015,7 @@ a.sy-source-cite { color: var(--accent-text); }
 .sy-rail-composer-tools {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   min-height: 28px;
 }
@@ -7027,7 +7028,8 @@ a.sy-source-cite { color: var(--accent-text); }
 /* In the composer toolbar these are in-flow, not overlaid on the
  * textarea — the Auto slider used to collide with them. */
 .sy-rail-input-wrap .sy-effort,
-.sy-rail-input-wrap .sy-mic {
+.sy-rail-input-wrap .sy-mic,
+.sy-rail-input-wrap .sy-talk {
   position: static;
   right: auto;
   bottom: auto;
@@ -7133,6 +7135,45 @@ a.sy-source-cite { color: var(--accent-text); }
 @keyframes sy-mic-pulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(243, 139, 168, 0.35); }
   50% { box-shadow: 0 0 0 5px rgba(243, 139, 168, 0); }
+}
+
+/* Voice chat. Sits beside the dictation mic and stays in the row,
+ * so a narrow composer wraps the row instead of covering the text. */
+.sy-talk {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  color: var(--text-faint);
+  opacity: 0.55;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.sy-talk:hover { opacity: 1; color: var(--text); border-color: var(--line); }
+.sy-talk--live {
+  opacity: 1;
+  color: var(--accent);
+  border-color: var(--accent);
+  animation: sy-mic-pulse 1.4s ease-in-out infinite;
+}
+.sy-talk-status {
+  min-width: 0;
+  flex: 1 1 100%;
+}
+.sy-talk-status p {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sy-talk--live { animation: none; }
 }
 
 /* Slash autocomplete menu — anchored above the textarea like Claude
@@ -8732,7 +8773,8 @@ a.sy-source-cite { color: var(--accent-text); }
 .sy-zen-composer-meta {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   margin-top: 8px;
   min-height: 28px;
 }
@@ -8743,7 +8785,8 @@ a.sy-source-cite { color: var(--accent-text); }
   flex: 0 0 auto;
 }
 .sy-zen-composer .sy-effort,
-.sy-zen-composer .sy-mic {
+.sy-zen-composer .sy-mic,
+.sy-zen-composer .sy-talk {
   position: static;
   right: auto;
   bottom: auto;

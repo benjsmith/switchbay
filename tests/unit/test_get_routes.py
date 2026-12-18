@@ -117,6 +117,7 @@ REVIEWED: dict[str, str] = {
     **{p: "probe" for p in PROBES},
     **{p: "proxy" for p in PROXIES},
     "/ws": "socket",
+    "/ws/voice": "socket",
     "/{tail}": "shell",
     "/api/streams/oauth/callback": "oauth",
 }

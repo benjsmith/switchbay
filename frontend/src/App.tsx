@@ -26,6 +26,7 @@ import type { ZenArtifact } from "./zen/ZenSurfaceHost";
 import { ZEN_SYNTHETIC, isZenSynthetic } from "./zen/surfaces";
 import type { TerminalWsApi } from "./rail/PtyThreadSurface";
 import type { ActiveRun } from "./center/activeRun";
+import { noteAssistantDelta, noteAssistantSegmentEnd, noteVoiceRun, threadIsBusy } from "./rail/voiceTalk";
 import { installKeyRegistry, registerChord, registerCombo } from "./keys";
 import { RailSocket, type Mode, type Selection, type ServerMessage, type TabSpec, type WikiHealthReview, type CurateCapReview, type Workspaces } from "./ws";
 import { applyActPolicy, bindActPolicy, loadActPolicy } from "./lib/actPolicy";
@@ -861,6 +862,7 @@ export default function App() {
         }
         // Investigators post findings JSON to the blackboard. Keep that
         // off the parent rail; Agent Space / the expander still have it.
+        noteVoiceRun({ kind: "start", runId: msg.runId, threadId: msg.threadId });
         if (msg.hide_from_rail) return;
         if (focusedThreadRef.current === null) {
           // Our own dispatch on a fresh rail lazily created this
@@ -918,7 +920,11 @@ export default function App() {
           ];
         });
       } else if (msg.type === "TEXT_MESSAGE_CONTENT") {
+        if (typeof msg.delta === "string") {
+          noteVoiceRun({ kind: "delta", runId: msg.runId, delta: msg.delta });
+        }
         if (!belongsToFocusedRail(msg.runId)) return;
+        if (typeof msg.delta === "string") noteAssistantDelta(msg.delta);
         setEntries((prev) => {
           // Find the assistant entry for this messageId (almost always
           // the last one). Foreign runs never opened a message, so
@@ -964,6 +970,7 @@ export default function App() {
         // stop this bubble's streaming cursor. The run-level wrap-up
         // (token meta, error notices) arrives with RUN_FINISHED/ERROR.
         if (!belongsToFocusedRail(msg.runId)) return;
+        noteAssistantSegmentEnd();
         setEntries((prev) =>
           prev.map((e) =>
             e.source === "assistant" && e.message_id === msg.messageId
@@ -982,6 +989,7 @@ export default function App() {
           ]);
         }
       } else if (msg.type === "RUN_FINISHED") {
+        noteVoiceRun({ kind: "end", runId: msg.runId });
         const finished = runMetaRef.current.get(msg.runId);
         if (!finished?.threadId || finished.threadId === focusedThreadRef.current) {
           window.dispatchEvent(new CustomEvent("sy:permissions-changed"));
@@ -1015,6 +1023,7 @@ export default function App() {
           return prev;
         });
       } else if (msg.type === "RUN_ERROR") {
+        noteVoiceRun({ kind: "end", runId: msg.runId });
         const failed = runMetaRef.current.get(msg.runId);
         if (!failed?.threadId || failed.threadId === focusedThreadRef.current) {
           window.dispatchEvent(new CustomEvent("sy:permissions-changed"));
@@ -2136,20 +2145,28 @@ export default function App() {
     return () => window.removeEventListener("sy:open-agents-run", onJump);
   }, []);
 
-  const onSubmit = (text: string, opts: { n: number; preference?: number }) => {
+  const onSubmit = (text: string, opts: {
+    n: number; preference?: number; threadId?: string | null; workspace?: string | null;
+  }) => {
     if (/^\/permissions\b/i.test(text.trim())) {
       window.dispatchEvent(new CustomEvent("sy:open-settings", {
         detail: { section: "permissions" },
       }));
       return;
     }
-    setEntries((e) => [...e, { id: ++idRef.current, source: "user", text }]);
+    const aimed = opts.threadId || "";
+    if (!aimed || aimed === focusedThreadRef.current) {
+      setEntries((e) => [...e, { id: ++idRef.current, source: "user", text }]);
+    }
     const payload: {
       type: "user_input"; text: string; n?: number; preference?: number;
+      thread_id?: string; workspace?: string;
     } = { type: "user_input", text };
     // Explicit N is an advanced override. Missing / 0 / 1 → Auto.
     if (opts.n >= 2) payload.n = opts.n;
     if (typeof opts.preference === "number") payload.preference = opts.preference;
+    if (opts.threadId) payload.thread_id = opts.threadId;
+    if (opts.workspace) payload.workspace = opts.workspace;
     socketRef.current?.send(payload);
   };
 
@@ -2804,6 +2821,9 @@ export default function App() {
               pinnedAction={noWikiAction}
               otherPerms={otherPerms}
               activeRunIds={activeRunIds}
+              turnBusy={threadIsBusy(activeRuns, focusedThread)}
+              activeRuns={activeRuns}
+              workspace={workspace}
               focusedThread={focusedThread}
               focusedThreadKind={focusedThreadKind}
               onSwitchThread={onSwitchThread}

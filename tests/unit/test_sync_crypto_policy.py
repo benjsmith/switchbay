@@ -112,8 +112,10 @@ def test_identity_file_is_owner_only(home):
     path = identity_path()
     again = load_or_create()
     assert again.member_id == ident.member_id
-    mode = stat.S_IMODE(os.stat(path).st_mode)
-    assert mode == 0o600
+    assert path.is_file()
+    # Windows only has a read-only flag, so st_mode stays 0o666 there.
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
 
 def test_sync_tables_live_in_conversations_db(home):

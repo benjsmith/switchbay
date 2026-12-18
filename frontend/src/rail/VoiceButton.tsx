@@ -41,6 +41,17 @@ export default function VoiceButton({ onText }: { onText: (text: string) => void
   useEffect(() => { onTextRef.current = onText; }, [onText]);
   // Stop dictation when the composer unmounts (thread switch to pty).
   useEffect(() => () => { try { recRef.current?.stop(); } catch { /* gone */ } }, []);
+  // A voice call uses the microphone. Dictation stops for the call
+  // and is unchanged once the call hangs up.
+  useEffect(() => {
+    const onTalk = (ev: Event) => {
+      if (!(ev as CustomEvent<{ active?: boolean }>).detail?.active) return;
+      try { recRef.current?.stop(); } catch { /* already stopped */ }
+      setListening(false);
+    };
+    window.addEventListener("sy:voice-talk", onTalk);
+    return () => window.removeEventListener("sy:voice-talk", onTalk);
+  }, []);
 
   const Ctor = recognitionCtor();
   if (!Ctor) return null;
