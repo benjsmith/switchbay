@@ -790,6 +790,24 @@ export default function App() {
           ...e,
           { id: ++idRef.current, source: "notice", text: msg.text, kind: msg.kind },
         ]);
+      } else if (msg.type === "shared_message") {
+        if (msg.thread_id !== focusedThreadRef.current) return;
+        const text = msg.text;
+        if (!text) return;
+        if (msg.kind === "assistant") {
+          setEntries((e) => [
+            ...e,
+            {
+              id: ++idRef.current,
+              source: "assistant",
+              text,
+              run_id: `shared-${msg.seq ?? "x"}`,
+              done: true,
+            },
+          ]);
+        } else {
+          setEntries((e) => [...e, { id: ++idRef.current, source: "user", text }]);
+        }
       } else if (msg.type === "selection_state") {
         // Echo of our own broadcast OR change from another connected client.
         // Ignore a stale page echo just after the user closed the modal —

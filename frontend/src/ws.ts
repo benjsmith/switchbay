@@ -140,6 +140,17 @@ export type Notice = {
   thread_id?: string;
 };
 
+/** A message that arrived on a shared thread. */
+export type SharedMessage = {
+  type: "shared_message";
+  thread_id: string;
+  kind: "user" | "assistant";
+  text: string;
+  sender_name?: string;
+  sender_kind?: "person" | "agent";
+  seq?: number;
+};
+
 export type UserInput = {
   type: "user_input";
   text: string;
@@ -692,6 +703,7 @@ export type PublicWritePrompt = {
 export type ServerMessage =
   | Hello
   | Notice
+  | SharedMessage
   | PublicWritePrompt
   | SelectionState
   | ThreadFocused

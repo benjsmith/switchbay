@@ -100,6 +100,16 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                     kind = parsed.get("kind", "chat")
                     body = parsed.get("body", "")
                     if kind == "chat" and body.strip():
+                        from switchbay.sync.bridge import posting_blocked
+                        blocked = posting_blocked(
+                            request.app.get("workspace"),
+                            request.app.get("thread_id"),
+                        )
+                        if blocked:
+                            await ws.send_json(protocol.notice(
+                                blocked, thread_id=request.app.get("thread_id"),
+                            ))
+                            continue
                         if fanout_n >= 2:
                             # Advanced override: explicit fixed-N fan-out.
                             t = asyncio.create_task(

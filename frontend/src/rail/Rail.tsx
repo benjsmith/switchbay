@@ -12,6 +12,7 @@ import { registerChord } from "../keys";
 import { useComposerDraft } from "../lib/composerDraft";
 import { attachmentsPending, planComposerSubmit, uploadChatAttachment } from "../lib/imagePaste";
 import PermissionsMenu from "../widgets/PermissionsMenu";
+import ThreadShareButton from "./ThreadShareButton";
 import { SessionBadge } from "../layout/LeakageControls";
 import {
   PendingImageChips,
@@ -378,6 +379,9 @@ function ThreadBar({
       >
         {">_"}
       </button>
+      {focusedThread && focused?.kind !== "interactive-pty" && (
+        <ThreadShareButton threadId={focusedThread} />
+      )}
       {focusedThread && (projects.length > 0 || focused?.project) && (
         <div className="sy-thread-proj-wrap">
           <button
