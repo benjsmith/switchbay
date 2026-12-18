@@ -270,9 +270,14 @@ async def test_grok_build_socket_does_not_open_the_voice_api(tmp_path, monkeypat
     )
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    async with TestClient(TestServer(_app(workspace))) as client:
-        missing = await client.get("/api/voice/plan")
-        assert missing.status == 404
+    app = _app(workspace)
+    paths = {
+        route.resource.canonical
+        for route in app.router.routes()
+        if route.resource is not None
+    }
+    assert "/api/voice/plan" not in paths
+    async with TestClient(TestServer(app)) as client:
         resp = await client.post("/api/voice/session", json={"active": True})
         body = await resp.json()
         assert resp.status == 200
