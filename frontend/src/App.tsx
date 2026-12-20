@@ -27,6 +27,8 @@ import { ZEN_SYNTHETIC, isZenSynthetic } from "./zen/surfaces";
 import type { TerminalWsApi } from "./rail/PtyThreadSurface";
 import type { ActiveRun } from "./center/activeRun";
 import { noteAssistantDelta, noteAssistantSegmentEnd, noteVoiceRun, threadIsBusy } from "./rail/voiceTalk";
+import { speakIfLive } from "./rail/TalkButton";
+import { shouldSpeakShared } from "./lib/threadShare";
 import { installKeyRegistry, registerChord, registerCombo } from "./keys";
 import { RailSocket, type Mode, type Selection, type ServerMessage, type TabSpec, type WikiHealthReview, type CurateCapReview, type Workspaces } from "./ws";
 import { applyActPolicy, bindActPolicy, loadActPolicy } from "./lib/actPolicy";
@@ -791,6 +793,54 @@ export default function App() {
           ...e,
           { id: ++idRef.current, source: "notice", text: msg.text, kind: msg.kind },
         ]);
+      } else if (msg.type === "shared_message") {
+        if (msg.thread_id !== focusedThreadRef.current) return;
+        const text = msg.text;
+        if (!text) return;
+        if (msg.kind === "assistant") {
+          setEntries((e) => [
+            ...e,
+            {
+              id: ++idRef.current,
+              source: "assistant",
+              text,
+              run_id: `shared-${msg.seq ?? "x"}`,
+              done: true,
+            },
+          ]);
+          void fetch("/api/thread-sync/status").then(async (response) => {
+            if (!response.ok) return;
+            const status = await response.json() as { member_id?: string };
+            if (shouldSpeakShared({
+              senderKind: msg.sender_kind,
+              invokedBy: msg.invoked_by,
+              selfId: status.member_id,
+            })) {
+              speakIfLive(text);
+            }
+          }).catch(() => undefined);
+        } else {
+          setEntries((e) => [...e, { id: ++idRef.current, source: "user", text }]);
+        }
+      } else if (msg.type === "shared_agent_confirm") {
+        if (msg.thread_id !== focusedThreadRef.current) return;
+        setEntries((e) => [
+          ...e,
+          {
+            id: ++idRef.current,
+            source: "notice",
+            text: `Confirm invoke @${msg.name || "agent"}: ${msg.hint || "Invoking runs on your model and uses your token quota."}`,
+            kind: "chat",
+          },
+        ]);
+      } else if (msg.type === "group_draft") {
+        if (msg.thread_id !== focusedThreadRef.current) return;
+        if (msg.text) {
+          setEntries((e) => [
+            ...e,
+            { id: ++idRef.current, source: "notice", text: `Draft for group: ${msg.text}`, kind: "chat" },
+          ]);
+        }
       } else if (msg.type === "selection_state") {
         // Echo of our own broadcast OR change from another connected client.
         // Ignore a stale page echo just after the user closed the modal —
@@ -1620,6 +1670,15 @@ export default function App() {
           if (tries > 0) window.setTimeout(() => focus(tries - 1), 60);
         };
         focus(10);
+      } else if (msg.type === "open_history") {
+        window.dispatchEvent(new CustomEvent("sy:history-refresh"));
+        const focus = (tries: number) => {
+          if (switchToKindRef.current?.("history")) return;
+          if (tries > 0) window.setTimeout(() => focus(tries - 1), 60);
+        };
+        focus(10);
+      } else if (msg.type === "thread.revived") {
+        window.dispatchEvent(new CustomEvent("sy:threads-changed"));
       } else if (msg.type === "open_html_deck") {
         const m = msg as { slug?: string; title?: string };
         if (m.slug) {

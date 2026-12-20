@@ -58,6 +58,14 @@ async def handle_verbs(request: web.Request) -> web.Response:
             "the app reconnects automatically"
         ),
     })
+    items.append({
+        "name": "thread-history",
+        "aliases": ["threadhistory"],
+        "description": (
+            "List archived threads in a History tab, or revive one · "
+            "/thread-history list · /thread-history revive <n|id|name>"
+        ),
+    })
     builtin_names = {i["name"] for i in items}
     user_cmds = await asyncio.to_thread(
         commands.list_commands, request.app["workspace"],

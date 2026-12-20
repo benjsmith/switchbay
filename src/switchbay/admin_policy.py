@@ -77,6 +77,9 @@ FEATURE_DEFAULTS_OPEN: dict[str, bool] = {
     # here means the user may enable them (still default-off in the
     # workspace file). Separate from browser_use (the Playwright CLI).
     "computer_use": True,
+    # Shared threads. On means the user may configure a sync server.
+    # Sharing stays off until a server URL or enterprise backend is set.
+    "thread_sharing": True,
     # First-use download of on-device voice models. Off in enterprise
     # until IT opts in. Files already on disk still work when this is off.
     "local_voice_download": True,
@@ -114,6 +117,9 @@ FEATURE_DEFAULTS_ENTERPRISE: dict[str, bool] = {
     # Workspace Browser use and Computer use. Off until IT opts in.
     # Separate from browser_use. A baked false cannot be turned back on.
     "computer_use": False,
+    # Shared threads leave the machine. Off until IT opts in and sets
+    # thread_sync.server_url (or allows the user to).
+    "thread_sharing": False,
     "local_voice_download": False,
 }
 
@@ -233,6 +239,43 @@ def _as_allowlist(raw: Any, default: str | list = "*") -> str | list[str]:
     if isinstance(raw, list):
         return [str(x).strip() for x in raw if str(x).strip()]
     return default
+
+
+_SYNC_BACKENDS = ("e2ee", "teams", "slack")
+
+
+def _parse_thread_sync(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {"backends": ["e2ee"], "server_url": "", "lock": False}
+    listed = raw.get("backends")
+    if isinstance(listed, list) and listed:
+        backends = [str(item) for item in listed if str(item) in _SYNC_BACKENDS]
+    else:
+        backends = ["e2ee"]
+    if not backends:
+        backends = ["e2ee"]
+    return {
+        "backends": backends,
+        "server_url": str(raw.get("server_url") or "").strip().rstrip("/"),
+        "lock": bool(raw.get("lock")),
+    }
+
+
+def _resolve_thread_sync(baked_data: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    """Locked policy wins. Otherwise the overlay replaces the baked block."""
+    baked = baked_data.get("thread_sync") if isinstance(baked_data.get("thread_sync"), dict) else None
+    over = overlay.get("thread_sync") if isinstance(overlay.get("thread_sync"), dict) else None
+    baked_parsed = _parse_thread_sync(baked) if baked is not None else None
+    over_parsed = _parse_thread_sync(over) if over is not None else None
+    if baked_parsed and baked_parsed["lock"]:
+        return baked_parsed
+    if over_parsed and over_parsed["lock"]:
+        return over_parsed
+    if over_parsed:
+        return over_parsed
+    if baked_parsed:
+        return baked_parsed
+    return {"backends": ["e2ee"], "server_url": "", "lock": False}
 
 
 def load(*, force: bool = False) -> dict[str, Any]:
@@ -362,6 +405,7 @@ def load(*, force: bool = False) -> dict[str, Any]:
         "orchestration": orchestration_admin,
         "allow_profile_override": allow_override,
         "tighten": tighten,
+        "thread_sync": _resolve_thread_sync(baked_data, overlay),
         **federation,
     }
     _cache, _cache_key = resolved, key
@@ -425,6 +469,7 @@ def public_view() -> dict[str, Any]:
         "mcp_allowlist": mcp_allowlist(),
         "skills_allowlist": skills_allowlist(),
         "pty_available": True,
+        "thread_sync": dict(data.get("thread_sync") or {}),
     }
 
 

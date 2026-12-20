@@ -37,7 +37,13 @@
     "user_mcp_servers": true,
     "watch_folders": true,
     "demo_workspace": false,
-    "browser_use": false
+    "browser_use": false,
+    "thread_sharing": false
+  },
+  "thread_sync": {
+    "lock": false,
+    "backends": ["e2ee"],
+    "server_url": ""
   },
   "mcp": { "allowlist": "*" },
   "skills": { "allowlist": "*" },

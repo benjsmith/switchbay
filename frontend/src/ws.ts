@@ -140,6 +140,36 @@ export type Notice = {
   thread_id?: string;
 };
 
+/** A message that arrived on a shared thread. */
+export type SharedMessage = {
+  type: "shared_message";
+  thread_id: string;
+  kind: "user" | "assistant";
+  text: string;
+  sender_name?: string;
+  sender_kind?: "person" | "agent";
+  sender_id?: string;
+  invoked_by?: string;
+  seq?: number;
+};
+
+export type GroupDraft = {
+  type: "group_draft";
+  thread_id: string;
+  draft_id?: string;
+  text?: string;
+  group_thread_id?: string;
+};
+
+export type SharedAgentConfirm = {
+  type: "shared_agent_confirm";
+  thread_id: string;
+  profile_id?: string;
+  name?: string;
+  text?: string;
+  hint?: string;
+};
+
 export type UserInput = {
   type: "user_input";
   text: string;
@@ -302,6 +332,12 @@ export type OpenReport = {
 /** The Intro tab was added (via /intro or the first-install seed) —
  *  focus it. The tab itself loads `/api/intro`. */
 export type OpenIntro = { type: "open_intro" };
+
+/** `/thread-history list` added the transient History tab — focus it. */
+export type OpenHistory = { type: "open_history" };
+
+/** An archived thread was revived back into the switcher. */
+export type ThreadRevived = { type: "thread.revived"; thread_id: string };
 
 /** The Reviews tab was added back (via /reviews or the agent's
  *  open_reviews tool) — focus it. */
@@ -692,6 +728,9 @@ export type PublicWritePrompt = {
 export type ServerMessage =
   | Hello
   | Notice
+  | SharedMessage
+  | GroupDraft
+  | SharedAgentConfirm
   | PublicWritePrompt
   | SelectionState
   | ThreadFocused
@@ -712,6 +751,8 @@ export type ServerMessage =
   | GraphProgress
   | OpenReport
   | OpenIntro
+  | OpenHistory
+  | ThreadRevived
   | OpenReviews
   | OpenComms
   | CommsReviewEvent

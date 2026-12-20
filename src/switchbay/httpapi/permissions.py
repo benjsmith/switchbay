@@ -452,6 +452,14 @@ async def handle_web_policy_post(request: web.Request) -> web.Response:
             "error": "web egress is disabled by admin policy",
             **view,
         }, status=403)
+    if want and thread_id:
+        from switchbay.sync.group import is_group_thread
+        if is_group_thread(workspace, thread_id):
+            view = web_policy_mod.public_view(workspace, thread_id=thread_id)
+            return web.json_response({
+                "error": "Web stays off in a shared thread",
+                **view,
+            }, status=403)
     if thread_id:
         from switchbay import thread_modes
         base = thread_modes.effective_triple(workspace, thread_id)
@@ -514,6 +522,14 @@ async def handle_act_policy_post(request: web.Request) -> web.Response:
             "error": "browser use and computer use are disabled by admin policy",
             **view,
         }, status=403)
+    if turning_on and thread_id:
+        from switchbay.sync.group import is_group_thread
+        if is_group_thread(workspace, thread_id):
+            view = act_policy_mod.view_for_ui(workspace, thread_id=thread_id)
+            return web.json_response({
+                "error": "Browser use and Computer use stay off in a shared thread",
+                **view,
+            }, status=403)
     if thread_id:
         from switchbay import thread_modes
         base = thread_modes.effective_triple(workspace, thread_id)

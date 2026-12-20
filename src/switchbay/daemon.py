@@ -427,6 +427,15 @@ from .httpapi.threads import (
     _kill_thread_pty,
     handle_thread_archive,
     handle_thread_project,
+    handle_thread_history,
+    handle_thread_history_revive,
+    handle_thread_history_close,
+    _handle_thread_history_slash,
+    revive_archived_thread,
+    _remember_history_list,
+    _open_history_tab,
+    _close_history_tab,
+    _resume_shared_sync,
 )
 
 from .httpapi.history_purge import (
@@ -754,6 +763,43 @@ from .httpapi.share import (
     handle_share_status,
     handle_share_preview,
     handle_share_publish,
+)
+from .httpapi.thread_sync import (
+    _body,
+    _broadcast_new,
+    _client,
+    _pump,
+    _pump_tick,
+    _sharing_ready,
+    _slot,
+    handle_add,
+    handle_agents,
+    handle_audit,
+    handle_auto_post,
+    handle_directory,
+    handle_download,
+    handle_draft,
+    handle_draft_post,
+    handle_invoke,
+    handle_invite,
+    handle_join,
+    handle_merge,
+    handle_presence,
+    handle_pull,
+    handle_remove,
+    handle_role,
+    handle_settings,
+    handle_share_get,
+    handle_share_post,
+    handle_side,
+    handle_status,
+    handle_trace,
+    handle_transfer,
+    handle_upload,
+    handle_visibility,
+    register_routes,
+    start_sync_pump,
+    stop_sync_pump,
 )
 
 from .httpapi.workspace_home import (
@@ -1269,8 +1315,11 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/fs/reveal", handle_fs_reveal)
     app.router.add_post("/api/fs/open-external", handle_fs_open_external)
     app.router.add_get("/api/threads", handle_threads_list)
+    app.router.add_get("/api/threads/history", handle_thread_history)
     app.router.add_post("/api/threads/new", handle_thread_new)
     app.router.add_post("/api/threads/focus", handle_thread_focus)
+    app.router.add_post("/api/threads/history/revive", handle_thread_history_revive)
+    app.router.add_post("/api/threads/history/close", handle_thread_history_close)
     app.router.add_post("/api/threads/{thread_id}/archive", handle_thread_archive)
     app.router.add_post("/api/threads/{thread_id}/project", handle_thread_project)
     app.router.add_post("/api/history/purge-preview", handle_purge_preview)
@@ -1331,6 +1380,7 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/share/status", handle_share_status)
     app.router.add_get("/api/share/preview", handle_share_preview)
     app.router.add_post("/api/share/publish", handle_share_publish)
+    register_routes(app)
     app.router.add_post("/api/workspaces/merge", handle_workspaces_merge)
     app.router.add_get("/api/workspaces/merge/status", handle_workspaces_merge_status)
     app.router.add_post("/api/workspaces/split", handle_workspaces_split)
@@ -1729,6 +1779,8 @@ def build_app(workspace: Path) -> web.Application:
 
         _app["_seed_graph_task"] = asyncio.create_task(_run())
     app.on_startup.append(_seed_graph)
+    app.on_startup.append(start_sync_pump)
+    app.on_cleanup.append(stop_sync_pump)
 
     # Start the rail-log write-serializer (drains app["conv_writes"]).
     async def _start_conv_writer(_app: web.Application) -> None:

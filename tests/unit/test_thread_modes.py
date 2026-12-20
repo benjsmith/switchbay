@@ -19,6 +19,25 @@ def open_profile(monkeypatch):
     admin_policy.reset_cache()
 
 
+def test_shared_thread_switch_lock_fails_closed(tmp_path: Path, open_profile, monkeypatch):
+    from switchbay.sync.localstore import LocalStore, db_path
+
+    path = db_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")
+
+    def boom(self, thread_id):
+        raise RuntimeError("store unavailable")
+
+    monkeypatch.setattr(LocalStore, "thread_by_local", boom)
+    stored = thread_modes.put(
+        tmp_path, "shared",
+        {"web": True, "browser": True, "computer": True},
+        update_last=True,
+    )
+    assert stored == {"web": False, "browser": False, "computer": False}
+
+
 def test_new_thread_copies_the_last_set_thread(tmp_path: Path, open_profile):
     first = conversations.new_thread(tmp_path, "first")
     assert thread_modes.get(tmp_path, first) == {

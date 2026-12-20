@@ -18,6 +18,7 @@ from switchbay import llmgateway
 from switchbay import protocol
 from switchbay import tabstore
 from switchbay import terminals
+from switchbay.thread_history import parse_thread_history_args
 
 from switchbay.httpapi._ns import _daemon_ns
 
@@ -66,6 +67,11 @@ async def handle_threads_list(request: web.Request) -> web.Response:
             sid = thread_pty.get(t["thread_id"])
             s = sessions.get(sid) if sid else None
             t["pty_live"] = bool(s is not None and not s.exited)
+    try:
+        from switchbay.sync.group import picker_tree
+        threads = picker_tree(workspace, threads)
+    except Exception:  # noqa: BLE001
+        pass
     return web.json_response({
         "threads": threads,
         "focused": request.app.get("thread_id"),
@@ -120,6 +126,14 @@ async def handle_thread_focus(request: web.Request) -> web.Response:
     if kind is None:
         return web.json_response(
             {"error": "no such thread in this workspace"}, status=404,
+        )
+    archived = await asyncio.to_thread(
+        conversations.thread_is_archived, workspace, tid,
+    )
+    if archived:
+        return web.json_response(
+            {"error": "thread is archived — revive it with /thread-history"},
+            status=409,
         )
     request.app["thread_id"] = tid
     request.app["thread_kind"] = kind
@@ -189,6 +203,186 @@ async def handle_thread_archive(request: web.Request) -> web.Response:
         "type": "thread.archived", "thread_id": tid,
     }))
     return web.json_response({"ok": True, "focused": refocused})
+
+
+def _remember_history_list(app: web.Application, rows: list[dict]) -> None:
+    app["thread_history_ids"] = [str(row["thread_id"]) for row in rows]
+
+
+async def _open_history_tab(app: web.Application, workspace: Path) -> None:
+    await asyncio.to_thread(tabstore.add_history_tab, workspace)
+    await _daemon_ns._broadcast(app, _daemon_ns._hello_payload(app))
+    await _daemon_ns._broadcast(app, protocol.custom({"type": "open_history"}))
+
+
+async def _close_history_tab(app: web.Application, workspace: Path) -> None:
+    removed = await asyncio.to_thread(tabstore.remove_history_tab, workspace)
+    if removed:
+        await _daemon_ns._broadcast(app, _daemon_ns._hello_payload(app))
+
+
+async def _resume_shared_sync(app: web.Application, thread_id: str) -> None:
+    """Pull missed group events after a shared thread is revived."""
+    try:
+        from switchbay.sync.group import is_group_thread
+        workspace: Path = app["workspace"]
+        if not is_group_thread(workspace, thread_id):
+            return
+        from switchbay.httpapi.thread_sync import _slot
+        from switchbay.sync.client import ThreadSync
+        slot = _slot(app)
+        client = slot.get("client")
+        if client is None or client.workspace != workspace:
+            client = ThreadSync(workspace)
+            slot["client"] = client
+        messages = await client.pull(thread_id)
+        from switchbay.sync.runtime import on_applied_messages
+        await on_applied_messages(app, messages)
+        for message in messages:
+            await _daemon_ns._broadcast(app, protocol.custom({
+                "type": "shared_message",
+                "thread_id": message["local_thread_id"],
+                "kind": message["kind"],
+                "text": message["summary"],
+                "sender_name": message.get("sender_name") or "",
+                "sender_kind": message.get("sender_kind") or "person",
+                "sender_id": message.get("sender_id") or "",
+                "invoked_by": message.get("invoked_by") or "",
+                "seq": message.get("seq"),
+            }))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def revive_archived_thread(
+    app: web.Application, target: str, *, close_tab: bool = False,
+) -> dict:
+    workspace: Path = app["workspace"]
+    listed = app.get("thread_history_ids")
+    listed_ids = listed if isinstance(listed, list) else None
+    try:
+        row = await asyncio.to_thread(
+            conversations.resolve_archived_target,
+            workspace, target, listed_ids=listed_ids,
+        )
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    tid = str(row["thread_id"])
+    ok = await asyncio.to_thread(conversations.revive_thread, workspace, tid)
+    if not ok:
+        return {"ok": False, "error": "no such thread"}
+    kind = await asyncio.to_thread(conversations.thread_kind, workspace, tid)
+    app["thread_id"] = tid
+    app["thread_kind"] = kind
+    await _resume_shared_sync(app, tid)
+    await _daemon_ns._broadcast(app, protocol.thread_focused(
+        tid, kind or "structured-agent", workspace=str(workspace),
+    ))
+    await _daemon_ns._broadcast(app, protocol.custom({
+        "type": "thread.revived", "thread_id": tid,
+    }))
+    if close_tab:
+        await _close_history_tab(app, workspace)
+        await _daemon_ns._broadcast(app, protocol.nav("graph", {}, "Graph"))
+    remaining = await asyncio.to_thread(conversations.list_archived_threads, workspace)
+    _remember_history_list(app, remaining)
+    return {
+        "ok": True,
+        "thread_id": tid,
+        "kind": kind,
+        "title": row.get("title"),
+        "shared": False,
+    }
+
+
+async def handle_thread_history(request: web.Request) -> web.Response:
+    """Archived threads for `/thread-history list` and the History tab."""
+    workspace: Path = request.app["workspace"]
+    rows = await asyncio.to_thread(conversations.list_archived_threads, workspace)
+    return web.json_response({"threads": rows})
+
+
+async def handle_thread_history_revive(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "invalid json"}, status=400)
+    target = str(
+        (body or {}).get("target")
+        or (body or {}).get("thread_id")
+        or ""
+    ).strip()
+    close_tab = bool((body or {}).get("close_tab"))
+    result = await revive_archived_thread(
+        request.app, target, close_tab=close_tab,
+    )
+    if not result.get("ok"):
+        return web.json_response(result, status=404)
+    try:
+        from switchbay.sync.group import is_group_thread
+        result["shared"] = is_group_thread(
+            request.app["workspace"], result["thread_id"],
+        )
+    except Exception:  # noqa: BLE001
+        result["shared"] = False
+    return web.json_response(result)
+
+
+async def handle_thread_history_close(request: web.Request) -> web.Response:
+    workspace: Path = request.app["workspace"]
+    await _close_history_tab(request.app, workspace)
+    await _daemon_ns._broadcast(request.app, protocol.nav("graph", {}, "Graph"))
+    return web.json_response({"ok": True})
+
+
+async def _handle_thread_history_slash(
+    app: web.Application, ws: web.WebSocketResponse, args: str,
+) -> None:
+    parsed = parse_thread_history_args(args)
+    workspace: Path = app["workspace"]
+    if parsed["action"] == "list":
+        rows = await asyncio.to_thread(conversations.list_archived_threads, workspace)
+        _remember_history_list(app, rows)
+        await _open_history_tab(app, workspace)
+        if not rows:
+            await ws.send_json(protocol.notice(
+                "No archived threads. Close a thread from the switcher to keep it here.",
+                kind="slash",
+            ))
+            return
+        await ws.send_json(protocol.notice(
+            f"↗ History opened · {len(rows)} archived thread"
+            + ("" if len(rows) == 1 else "s")
+            + ". Click a row to revive it, or `/thread-history revive <n|id|name>`.",
+            kind="slash",
+        ))
+        return
+    if parsed["action"] == "revive":
+        if not parsed["target"]:
+            await ws.send_json(protocol.notice(
+                "Usage: `/thread-history revive <list number|id|name>`",
+                kind="slash",
+            ))
+            return
+        result = await revive_archived_thread(
+            app, parsed["target"], close_tab=True,
+        )
+        if not result.get("ok"):
+            await ws.send_json(protocol.notice(
+                str(result.get("error") or "could not revive that thread"),
+                kind="slash",
+            ))
+            return
+        title = result.get("title") or result.get("thread_id")
+        await ws.send_json(protocol.notice(
+            f"Revived “{title}”.", kind="slash",
+        ))
+        return
+    await ws.send_json(protocol.notice(
+        "Usage: `/thread-history list` or `/thread-history revive <list number|id|name>`",
+        kind="slash",
+    ))
+
 
 async def handle_thread_project(request: web.Request) -> web.Response:
     """Bind / unbind a thread's project (D8) — the ThreadBar picker

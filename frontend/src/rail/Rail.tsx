@@ -13,6 +13,8 @@ import { registerChord } from "../keys";
 import { useComposerDraft } from "../lib/composerDraft";
 import { attachmentsPending, planComposerSubmit, uploadChatAttachment } from "../lib/imagePaste";
 import PermissionsMenu from "../widgets/PermissionsMenu";
+import ThreadShareButton from "./ThreadShareButton";
+import { SHARED_KILL_CONFIRM, needsSharedKillConfirm } from "../lib/threadHistory";
 import { SessionBadge } from "../layout/LeakageControls";
 import {
   PendingImageChips,
@@ -224,6 +226,15 @@ type ThreadInfo = {
   last_summary: string;
   running: number;
   pty_live?: boolean;
+  group?: boolean;
+  children?: {
+    thread_id: string;
+    title: string;
+    selectable: boolean;
+    own: boolean;
+    visibility?: string;
+    kind?: string;
+  }[];
 };
 
 type ProjectInfo = { name: string; archived: boolean; synthetic: boolean };
@@ -255,6 +266,7 @@ function ThreadBar({
   // capture at workspace level and never need a binding.
   const [projOpen, setProjOpen] = useState(false);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
+  const [pendingKill, setPendingKill] = useState<ThreadInfo | null>(null);
   const load = async () => {
     try {
       const r = await fetch("/api/threads");
@@ -297,6 +309,14 @@ function ThreadBar({
       void load();
     } catch { /* daemon down — row stays until the next refresh */ }
   };
+  const requestArchive = (thread: ThreadInfo) => {
+    if (needsSharedKillConfirm(thread)) {
+      setOpen(true);
+      setPendingKill(thread);
+      return;
+    }
+    void archive(thread.thread_id);
+  };
   // ⌘K → T toggles the picker, via the central registry. Esc closes.
   useEffect(() => registerChord({
     key: "t",
@@ -305,7 +325,11 @@ function ThreadBar({
   }), []);
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") { setOpen(false); setProjOpen(false); }
+      if (ev.key === "Escape") {
+        setPendingKill(null);
+        setOpen(false);
+        setProjOpen(false);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -386,6 +410,9 @@ function ThreadBar({
       >
         {">_"}
       </button>
+      {focusedThread && focused?.kind !== "interactive-pty" && (
+        <ThreadShareButton threadId={focusedThread} />
+      )}
       {focusedThread && (projects.length > 0 || focused?.project) && (
         <div className="sy-thread-proj-wrap">
           <button
@@ -431,51 +458,93 @@ function ThreadBar({
             <div className="sy-thread-empty">no threads yet — say something</div>
           )}
           {threads.map((t) => (
-            <button
-              key={t.thread_id}
-              type="button"
-              className={
-                "sy-thread-row" +
-                (t.thread_id === focusedThread ? " focused" : "")
-              }
-              onClick={() => { setOpen(false); onSwitchThread(t.thread_id, t.kind); }}
-            >
-              <span className="sy-thread-row-kind">
-                {t.kind === "interactive-pty" ? ">_" : "◈"}
-              </span>
-              <span className="sy-thread-row-title">
-                {displayTitle(t)}
-              </span>
-              {t.project && (
-                <span className="sy-thread-row-proj">#{t.project}</span>
-              )}
-              {(t.running > 0 || t.pty_live) && <span className="sy-thread-dot" />}
-              <span className="sy-thread-row-meta">
-                {t.kind === "interactive-pty"
-                  ? relTime(t.updated_at)
-                  : `${t.chat_count} · ${relTime(t.updated_at)}`}
-              </span>
-              {(t.running === 0 || t.kind === "interactive-pty") && (
-                // PTY threads keep the ✕ even while "running" — a
-                // fresh shell reads as running until the dormancy
-                // detector flips it (~8s), which used to hide the
-                // kill until the second open. Archiving a pty thread
-                // explicitly kills its shell (see the title).
-                <span
-                  className="sy-thread-row-del"
-                  role="button"
-                  tabIndex={-1}
-                  title="Remove from the switcher (history stays in the log — purge from Settings if you really want it gone)"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    void archive(t.thread_id);
+            <div key={t.thread_id} className="sy-thread-tree">
+              <button
+                type="button"
+                className={
+                  "sy-thread-row" +
+                  (t.thread_id === focusedThread ? " focused" : "")
+                }
+                onClick={() => { setOpen(false); onSwitchThread(t.thread_id, t.kind); }}
+              >
+                <span className="sy-thread-row-kind">
+                  {t.kind === "interactive-pty" ? ">_" : "◈"}
+                </span>
+                <span className="sy-thread-row-title">
+                  {displayTitle(t)}
+                </span>
+                {t.project && (
+                  <span className="sy-thread-row-proj">#{t.project}</span>
+                )}
+                {(t.running > 0 || t.pty_live) && <span className="sy-thread-dot" />}
+                <span className="sy-thread-row-meta">
+                  {t.kind === "interactive-pty"
+                    ? relTime(t.updated_at)
+                    : `${t.chat_count} · ${relTime(t.updated_at)}`}
+                </span>
+                {(t.running === 0 || t.kind === "interactive-pty") && (
+                  // PTY threads keep the ✕ even while "running" — a
+                  // fresh shell reads as running until the dormancy
+                  // detector flips it (~8s), which used to hide the
+                  // kill until the second open. Archiving a pty thread
+                  // explicitly kills its shell (see the title).
+                  <span
+                    className="sy-thread-row-del"
+                    role="button"
+                    tabIndex={-1}
+                    title="Remove from the switcher (history stays in the log — purge from Settings if you really want it gone)"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      requestArchive(t);
+                    }}
+                  >
+                    ✕
+                  </span>
+                )}
+              </button>
+              {(t.children ?? []).map((child) => (
+                <button
+                  key={`${t.thread_id}-${child.thread_id}`}
+                  type="button"
+                  className={
+                    "sy-thread-row sy-thread-row--child" +
+                    (child.thread_id === focusedThread ? " focused" : "") +
+                    (child.own ? "" : " sy-thread-row--peer")
+                  }
+                  disabled={!child.own || !child.selectable}
+                  onClick={() => {
+                    if (!child.own || !child.selectable) return;
+                    setOpen(false);
+                    onSwitchThread(child.thread_id, child.kind || "structured-agent");
                   }}
                 >
-                  ✕
-                </span>
-              )}
-            </button>
+                  <span className="sy-thread-row-kind">↳</span>
+                  <span className="sy-thread-row-title">{child.title}</span>
+                  <span className="sy-thread-row-meta">
+                    {child.own ? (child.visibility === "visible" ? "visible" : "private") : "teammate"}
+                  </span>
+                </button>
+              ))}
+            </div>
           ))}
+          {pendingKill && (
+            <div className="sy-thread-kill-dialog" role="dialog" aria-modal="true" aria-labelledby="sy-thread-kill-title">
+              <p id="sy-thread-kill-title">{SHARED_KILL_CONFIRM}</p>
+              <div className="sy-thread-kill-actions">
+                <button type="button" onClick={() => setPendingKill(null)}>Cancel</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const tid = pendingKill.thread_id;
+                    setPendingKill(null);
+                    void archive(tid);
+                  }}
+                >
+                  Archive
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

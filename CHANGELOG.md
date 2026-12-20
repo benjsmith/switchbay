@@ -3,6 +3,87 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-20 — v0.38.0
+
+**Migration:** none. Sharing stays off until you set a sync server
+URL, or until an admin file sets one. Existing threads stay on this
+machine. Voice chat is unchanged.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Shared threads.** Share the thread you are looking at from the
+  rail. An owner can add a colleague from the server directory, or
+  send a signed invite that expires in 24 hours. Roles are owner,
+  editor, and viewer. A viewer can read and cannot post. See
+  [Thread sharing](docs/thread-sharing.md).
+- **Self-hosted sync server.** `switchbay sync-server` stores
+  ciphertext and fans it out over HTTPS and WebSocket. SQLite is the
+  default. Postgres is selected with a connection URL. A Dockerfile
+  is included. The server does not see message text or file bytes.
+  The directory lists members who have registered a key. Presence
+  shows who is online and when a shared agent is running.
+- **Shared agents.** An editor saves a named agent on the thread and
+  invokes it with an `@` mention, then confirms. The agent runs on
+  the invoker's machine, or on a designated host when that host is
+  online. The invoker pays the token cost and uses their own model.
+  The reply is posted with the agent name.
+- **Personal agent side-thread.** Each member can open a private
+  side-thread linked to the group. It can read the group log. Its
+  own turns stay on that machine. A draft for the group posts with
+  one tap. Auto-post of concise updates is off until you turn it on.
+- **Parallel local threads.** Any member, including the owner, can
+  attach several local threads to one group thread. They start
+  private. Marking one visible shows its title to teammates; its
+  messages still stay on that machine.
+- **Cross-thread messages.** `@` plus a group thread name sends a
+  targeted message to that group. An owner can merge two group
+  threads with full history or future messages only. A local thread
+  can `@` another local thread of the same member, and cannot
+  message another member's local thread.
+- **Several owners.** An owner can promote another owner and can
+  transfer ownership and hosting. The audit log records the transfer.
+- **Archived threads.** Closing a shared thread asks for confirmation.
+  The thread stays in `conversations.db`. `/thread-history list` opens
+  a History tab; `/thread-history revive` restores a thread by list
+  number, id, or name. Reviving a shared thread resumes sync.
+- **Offline queue.** Replies typed while the server is unreachable
+  wait in `conversations.db` and send on reconnect. The server
+  numbers them in arrival order.
+- **Encrypted attachments.** Files are encrypted with the thread key
+  before upload. The default limit is 25 MB. Retention is optional.
+- **Member removal.** Removing someone revokes them on the server,
+  closes their live connection, and rotates the thread key. Older
+  messages stay readable to the people who remain.
+- **Enterprise lock.** `features.thread_sharing` and `thread_sync`
+  in the admin file can turn sharing off, limit the backend to the
+  self-hosted server (Teams and Slack names are reserved), and lock
+  the server URL. Optional OIDC on the sync server checks a bearer
+  token before a device key is accepted.
+
+### Changed
+
+- **Shared-thread tools.** Web, Browser use, and Computer use stay
+  off in a shared thread, including after a join. Remote lines are
+  untrusted context. A local assistant reply is not posted to the
+  group unless a shared agent was invoked or you post a draft.
+  A private local thread does not publish its title. A designated
+  host starts a shared agent only after the invoker confirms.
+- **Voice in a shared thread.** Voice chat speaks your own
+  linked-agent replies and shared-agent replies you invoked. Remote
+  messages are not spoken. Dictation still waits for Send.
+- **Shared-thread review fixes.** A private local thread does not
+  publish its title. A shared-agent mention stays local until you
+  confirm. Viewers cannot invoke a shared agent, and they can open a
+  local thread. Posted drafts and merged lines show on the sender's
+  rail. Presence keeps `agent running` for the length of the run.
+- **Sharing stays off the local path.** The rail hides Share when
+  policy turns sharing off. The sync pump and ordinary local chat
+  do not open sharing storage until sharing is enabled.
+
 ## 2026-12-20 — v0.37.0
 
 **Migration:** none. Voice chat stays off until you start it. Local

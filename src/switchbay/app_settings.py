@@ -348,3 +348,24 @@ def set_curate_usage_cap(value: int | None) -> int | None:
     save(data)
     return n
 
+
+def get_sync_server_url() -> str:
+    return str(load().get("sync_server_url") or "").strip()
+
+
+def set_sync_server_url(url: str) -> None:
+    data = load()
+    data["sync_server_url"] = str(url or "").strip()
+    save(data)
+
+
+def get_sync_backend() -> str:
+    value = str(load().get("sync_backend") or "e2ee").strip()
+    return value or "e2ee"
+
+
+def set_sync_backend(name: str) -> None:
+    data = load()
+    data["sync_backend"] = str(name or "e2ee").strip() or "e2ee"
+    save(data)
+

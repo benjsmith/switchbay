@@ -768,6 +768,15 @@ def _cleanup_stage(workspace: Path, rel: str | None) -> None:
         pass
 
 
+def _read_extract_text(path: Path) -> str:
+    """Read a vault extract. CE on Windows may have written cp1252."""
+    raw = path.read_bytes()
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252")
+
+
 def _stamp_watch_source(workspace: Path, extracted: str, original: str) -> None:
     """Record the authorized original path on the extract we just wrote.
 
@@ -789,7 +798,7 @@ def _stamp_watch_source(workspace: Path, extracted: str, original: str) -> None:
     if not cand.is_file():
         return
     try:
-        text = cand.read_text(encoding="utf-8")
+        text = _read_extract_text(cand)
     except OSError:
         return
     if not text.startswith("---"):
@@ -919,7 +928,7 @@ def _refresh_index_row_exact(
 ) -> None:
     """CE-absent fallback: rewrite hash/body/source_path for exact paths only."""
     db = workspace / "vault" / "vault.db"
-    text = extracted.read_text(encoding="utf-8")
+    text = _read_extract_text(extracted)
     digest = hashlib.sha256(extracted.read_bytes()).hexdigest()
     with sqlite3.connect(str(db)) as conn:
         tables = {

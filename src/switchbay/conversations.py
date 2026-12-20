@@ -450,7 +450,13 @@ def append_event(
                     "  OR title GLOB 'New thread [0-9]*')",
                     (title, thread_id),
                 )
-    return int(event_id or 0)
+    event_id = int(event_id or 0)
+    # After the rail transaction commits. Tool rows are not shared.
+    # source="sync" is a remote echo and must not be queued again.
+    if kind in ("user", "assistant") and source != "sync":
+        from switchbay.sync.bridge import note_local_message
+        note_local_message(workspace, thread_id, kind, summary, actor, payload=payload)
+    return event_id
 
 
 def thread_exists(workspace: Path, thread_id: str) -> bool:
@@ -624,6 +630,129 @@ def archive_thread(workspace: Path, thread_id: str) -> bool:
     return row is not None  # already archived counts as success
 
 
+HISTORY_DESC_LIMIT = 150
+HISTORY_SHORT_ID = 8
+
+
+def clip_history_description(text: str, limit: int = HISTORY_DESC_LIMIT) -> str:
+    """Collapse whitespace and keep about ``limit`` characters."""
+    compact = " ".join((text or "").split())
+    if len(compact) <= limit:
+        return compact
+    cut = compact[: max(0, limit - 1)].rstrip()
+    return (cut + "…") if cut else compact[:limit]
+
+
+def thread_is_archived(workspace: Path, thread_id: str) -> bool:
+    with _connect(workspace) as conn:
+        row = conn.execute(
+            "SELECT archived_at FROM threads WHERE id = ?", (thread_id,),
+        ).fetchone()
+    return bool(row and row["archived_at"] is not None)
+
+
+def list_archived_threads(workspace: Path) -> list[dict[str, Any]]:
+    """Archived threads, newest close first, with a 1-based list index."""
+    with _connect(workspace) as conn:
+        rows = conn.execute(
+            "SELECT t.id, t.title, t.kind, t.summary, t.archived_at, t.updated_at, "
+            "  (SELECT e2.summary FROM events e2 WHERE e2.thread_id = t.id "
+            "     AND e2.kind = 'user' ORDER BY e2.id LIMIT 1) AS first_user, "
+            "  (SELECT e3.summary FROM events e3 WHERE e3.thread_id = t.id "
+            "     AND e3.kind IN ('user', 'assistant') "
+            "     ORDER BY e3.id DESC LIMIT 1) AS last_summary "
+            "FROM threads t WHERE t.archived_at IS NOT NULL "
+            "ORDER BY t.archived_at DESC, t.updated_at DESC",
+        ).fetchall()
+    out: list[dict[str, Any]] = []
+    for i, r in enumerate(rows, start=1):
+        source = (r["summary"] or r["first_user"] or r["last_summary"] or "")
+        title = (r["title"] or "").strip() or "Untitled"
+        out.append({
+            "index": i,
+            "thread_id": r["id"],
+            "short_id": str(r["id"])[:HISTORY_SHORT_ID],
+            "title": title,
+            "kind": r["kind"],
+            "description": clip_history_description(source),
+            "archived_at": r["archived_at"],
+            "updated_at": r["updated_at"],
+        })
+    return out
+
+
+def revive_thread(workspace: Path, thread_id: str) -> bool:
+    """Clear archived_at so the thread returns to the switcher.
+    Events were never removed. Returns False for an unknown thread."""
+    now = time.time()
+    with _connect(workspace) as conn:
+        cur = conn.execute(
+            "UPDATE threads SET archived_at = NULL, updated_at = ? "
+            "WHERE id = ? AND archived_at IS NOT NULL",
+            (now, thread_id),
+        )
+        if cur.rowcount:
+            return True
+        row = conn.execute(
+            "SELECT 1 FROM threads WHERE id = ?", (thread_id,),
+        ).fetchone()
+    return row is not None
+
+
+def _unquote_history_target(target: str) -> str:
+    text = (target or "").strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        return text[1:-1].strip()
+    return text
+
+
+def resolve_archived_target(
+    workspace: Path,
+    target: str,
+    *,
+    listed_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Resolve a revive target to one archived thread.
+
+    Accepts a 1-based list index, a thread id or unique id prefix, or a
+    short name (quoted or unquoted, case-insensitive).
+    """
+    raw = _unquote_history_target(target)
+    if not raw:
+        raise ValueError("revive needs a list number, thread id, or name")
+    archived = list_archived_threads(workspace)
+    by_id = {row["thread_id"]: row for row in archived}
+    if raw.isdigit():
+        index = int(raw)
+        ids = listed_ids if listed_ids is not None else [row["thread_id"] for row in archived]
+        if index < 1 or index > len(ids):
+            raise ValueError(f"no archived thread at list number {index}")
+        tid = ids[index - 1]
+        row = by_id.get(tid)
+        if row is None:
+            raise ValueError(f"list number {index} is no longer archived")
+        return row
+    needle = raw.lower()
+    prefix_hits = [
+        row for row in archived
+        if row["thread_id"].lower().startswith(needle)
+        or row["short_id"].lower() == needle
+    ]
+    if len(prefix_hits) == 1:
+        return prefix_hits[0]
+    if len(prefix_hits) > 1:
+        raise ValueError(f"thread id prefix {raw!r} matches more than one archived thread")
+    name_hits = [
+        row for row in archived
+        if str(row["title"]).casefold() == raw.casefold()
+    ]
+    if len(name_hits) == 1:
+        return name_hits[0]
+    if len(name_hits) > 1:
+        raise ValueError(f"name {raw!r} matches more than one archived thread")
+    raise ValueError(f"no archived thread matches {raw!r}")
+
+
 def purge_candidates(workspace: Path, *, before: float | None = None) -> list[dict[str, Any]]:
     """Every thread (live + archived) as purge-preview material:
     id, title, kind, archived flag, time bounds, event count, and a
@@ -749,13 +878,34 @@ def working_set(
     token cost bounded and predictable."""
     with _connect(workspace) as conn:
         rows = conn.execute(
-            "SELECT kind, summary FROM events "
+            "SELECT kind, summary, source, actor, payload_json FROM events "
             "WHERE thread_id = ? AND kind IN ('user', 'assistant') "
             "ORDER BY id DESC LIMIT ?",
             (thread_id, limit),
         ).fetchall()
     rows.reverse()
-    return [{"role": r["kind"], "content": r["summary"]} for r in rows]
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        payload: Any = None
+        raw = r["payload_json"]
+        if raw:
+            try:
+                payload = json.loads(raw)
+            except json.JSONDecodeError:
+                payload = None
+        out.append({
+            "role": r["kind"],
+            "content": r["summary"],
+            "source": r["source"],
+            "actor": r["actor"],
+            "payload": payload if isinstance(payload, dict) else {},
+        })
+    try:
+        from switchbay.sync.group import tag_working_set
+        out = tag_working_set(workspace, thread_id, out)
+    except Exception:  # noqa: BLE001
+        pass
+    return [{"role": item["role"], "content": item["content"]} for item in out]
 
 
 # ── Tier-3: semantic recall via sqlite-vec ───────────────────────────
