@@ -2702,7 +2702,9 @@ export default function App() {
         // hello can adopt this thread after the effect started with no
         // focus. In that case the opening hydrate was skipped, so load
         // history here even though focusedThreadRef already matches.
-        if (!helloTid) {
+        // Do not overwrite a thread the user focused while this fetch
+        // was in flight.
+        if (!helloTid && !focusedThreadRef.current) {
           focusedThreadRef.current = tid;
           setFocusedThread(tid);
           hydrateThread(tid);
@@ -2713,6 +2715,8 @@ export default function App() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ thread_id: tid }),
           }).catch(() => { /* reconnect hello resyncs */ });
+        } else if (!helloTid && focusedThreadRef.current === tid) {
+          hydrateThread(tid);
         }
       })
       .catch((e: Error) => {
