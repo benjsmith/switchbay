@@ -561,6 +561,11 @@ def _scrubbed_env() -> dict[str, str]:
     env.setdefault("UV_PYTHON", _ce_python_pin())
     # CE's installed tree is read-only for us; don't drop .pyc beside scripts.
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # CE's local_ingest writes extracts with Path.write_text and no
+    # encoding. On Windows that is the ANSI code page, so the em dash
+    # in the fetched-content marker becomes byte 0x97. Switch Bay then
+    # reads the extract as UTF-8. UTF-8 mode makes that write UTF-8.
+    env.setdefault("PYTHONUTF8", "1")
     return env
 
 
@@ -766,6 +771,8 @@ def run_sh(
             env=_scrubbed_env(),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
@@ -835,6 +842,8 @@ def run_script(
             env=_scrubbed_env(),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
