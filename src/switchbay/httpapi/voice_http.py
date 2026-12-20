@@ -42,13 +42,14 @@ async def handle_voice_session_post(request: web.Request) -> web.Response:
     voice_talk.set_active(workspace, thread_id, bool(body.get("active")))
     plan = voice_talk.assemble(workspace, thread_id).public()
     plan["thread_id"] = thread_id
-    plan["local"] = voice_models.status_payload()
+    plan["local"] = await asyncio.to_thread(voice_models.status_payload)
     return web.json_response(plan)
 
 
 async def handle_voice_models_get(request: web.Request) -> web.Response:
     del request
-    return web.json_response(voice_models.status_payload())
+    payload = await asyncio.to_thread(voice_models.status_payload)
+    return web.json_response(payload)
 
 
 async def handle_voice_models_download(request: web.Request) -> web.Response:

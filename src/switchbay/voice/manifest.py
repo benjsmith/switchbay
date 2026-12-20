@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
+
+ModelRole = Literal["stt", "vad", "tts", "g2p"]
 
 
 HF_WHISPER = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
@@ -27,7 +30,7 @@ class ModelFile:
     url: str
     sha256: str
     size: int
-    role: str  # stt | vad | tts | g2p
+    role: ModelRole
 
 
 FILES: tuple[ModelFile, ...] = (

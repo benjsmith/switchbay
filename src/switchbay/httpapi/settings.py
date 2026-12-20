@@ -124,6 +124,28 @@ async def handle_settings_post(request: web.Request) -> web.Response:
             app_settings.set_voice_stt_model(str(body["voice_stt_model"]))
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
+    if "voice_silence_complete_ms" in body:
+        raw = body["voice_silence_complete_ms"]
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            return web.json_response(
+                {"error": "voice_silence_complete_ms must be a whole number"},
+                status=400,
+            )
+        try:
+            app_settings.set_voice_silence_complete_ms(raw)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+    if "voice_silence_incomplete_ms" in body:
+        raw = body["voice_silence_incomplete_ms"]
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            return web.json_response(
+                {"error": "voice_silence_incomplete_ms must be a whole number"},
+                status=400,
+            )
+        try:
+            app_settings.set_voice_silence_incomplete_ms(raw)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
     if "orchestration_denied_models" in body:
         raw = body["orchestration_denied_models"]
         if raw is None:

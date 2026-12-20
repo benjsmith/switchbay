@@ -5770,6 +5770,8 @@ function LocalVoicePanel({ open, downloadAllowed }: { open: boolean; downloadAll
   const [body, setBody] = useState<VoiceModelsBody | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [completeMs, setCompleteMs] = useState(1100);
+  const [incompleteMs, setIncompleteMs] = useState(2300);
 
   const reload = useCallback(async () => {
     try {
@@ -5778,9 +5780,16 @@ function LocalVoicePanel({ open, downloadAllowed }: { open: boolean; downloadAll
         fetch("/api/voice/models"),
       ]);
       if (settings.ok) {
-        const s = await settings.json() as { voice_engine?: string; voice_stt_model?: string };
+        const s = await settings.json() as {
+          voice_engine?: string;
+          voice_stt_model?: string;
+          voice_silence_complete_ms?: number;
+          voice_silence_incomplete_ms?: number;
+        };
         if (s.voice_engine) setEngine(s.voice_engine);
         if (s.voice_stt_model) setModel(s.voice_stt_model);
+        if (typeof s.voice_silence_complete_ms === "number") setCompleteMs(s.voice_silence_complete_ms);
+        if (typeof s.voice_silence_incomplete_ms === "number") setIncompleteMs(s.voice_silence_incomplete_ms);
       }
       if (models.ok) setBody(await models.json() as VoiceModelsBody);
     } catch { /* older daemon */ }
@@ -5790,6 +5799,13 @@ function LocalVoicePanel({ open, downloadAllowed }: { open: boolean; downloadAll
     if (!open) return;
     void reload();
   }, [open, reload]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (body?.download?.state !== "running" && !busy) return;
+    const id = window.setInterval(() => { void reload(); }, 500);
+    return () => window.clearInterval(id);
+  }, [open, body?.download?.state, busy, reload]);
 
   if (!open) return null;
 
@@ -5861,7 +5877,7 @@ function LocalVoicePanel({ open, downloadAllowed }: { open: boolean; downloadAll
             { id: "large-v3-turbo-q5_0", installed: false, size: 0, default: true },
             { id: "small-q5_1", installed: false, size: 0, default: false },
             { id: "base-q5_1", installed: false, size: 0, default: false },
-          ]).map((row) => (
+          ]).filter((row) => downloadAllowed || row.installed).map((row) => (
             <option key={row.id} value={row.id}>
               {row.id}{row.installed ? " · installed" : ""}
             </option>
@@ -5875,6 +5891,30 @@ function LocalVoicePanel({ open, downloadAllowed }: { open: boolean; downloadAll
         {" "}
         {body?.tts_ready ? "Speaking models are on disk." : "Speaking falls back to the browser until Kokoro models are present."}
       </p>
+      <label className="sy-settings-row">
+        Short pause (ms)
+        <input
+          type="number"
+          min={400}
+          max={5000}
+          value={completeMs}
+          disabled={busy}
+          onChange={(e) => setCompleteMs(Number(e.target.value))}
+          onBlur={() => { void save({ voice_silence_complete_ms: completeMs }); }}
+        />
+      </label>
+      <label className="sy-settings-row">
+        Unfinished pause (ms)
+        <input
+          type="number"
+          min={800}
+          max={8000}
+          value={incompleteMs}
+          disabled={busy}
+          onChange={(e) => setIncompleteMs(Number(e.target.value))}
+          onBlur={() => { void save({ voice_silence_incomplete_ms: incompleteMs }); }}
+        />
+      </label>
       {downloadAllowed ? (
         <button type="button" disabled={busy} onClick={() => { void download(); }}>
           Download voice models
@@ -5883,6 +5923,14 @@ function LocalVoicePanel({ open, downloadAllowed }: { open: boolean; downloadAll
         <p className="sy-settings-blurb">
           Model download is off. Pre-seeded files still work.
         </p>
+      )}
+      {body?.download?.state === "running" && (
+        <p className="sy-settings-blurb">
+          Downloading {body.download.file || "models"}: {body.download.received} / {body.download.total} bytes
+        </p>
+      )}
+      {body?.download?.error && (
+        <p className="sy-settings-blurb">{body.download.error}</p>
       )}
       {msg && <p className="sy-settings-blurb">{msg}</p>}
     </section>

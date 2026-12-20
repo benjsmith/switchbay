@@ -295,6 +295,26 @@ def set_voice_stt_model(value: str) -> str:
     return model
 
 
+def set_voice_silence_complete_ms(value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("voice_silence_complete_ms must be a whole number")
+    n = min(5000, max(400, value))
+    data = load()
+    data["voice_silence_complete_ms"] = n
+    save(data)
+    return n
+
+
+def set_voice_silence_incomplete_ms(value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("voice_silence_incomplete_ms must be a whole number")
+    n = min(8000, max(800, value))
+    data = load()
+    data["voice_silence_incomplete_ms"] = n
+    save(data)
+    return n
+
+
 def get_voice_silence_complete_ms() -> int:
     raw = load().get("voice_silence_complete_ms", 1100)
     try:

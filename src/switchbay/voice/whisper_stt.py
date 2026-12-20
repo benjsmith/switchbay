@@ -18,6 +18,21 @@ SOFT_CAP_MS = 20_000
 SILENCE_END_MS = 400
 
 
+def take_vad_frames(
+    pending: list[float],
+    incoming: list[float],
+    frame_samples: int = FRAME_SAMPLES,
+) -> tuple[list[list[float]], list[float]]:
+    """Hold leftover samples so VAD always sees a full 512-sample window."""
+    buf = list(pending)
+    buf.extend(incoming)
+    frames: list[list[float]] = []
+    while len(buf) >= frame_samples:
+        frames.append(buf[:frame_samples])
+        buf = buf[frame_samples:]
+    return frames, buf
+
+
 def _pcm16_to_float(pcm: bytes) -> list[float]:
     if len(pcm) < 2:
         return []
@@ -45,6 +60,7 @@ class WhisperSttProvider:
 
     def reset(self) -> None:
         self._vad.reset()
+        self._pending: list[float] = []
         self._pre: list[float] = []
         self._utt: list[float] = []
         self._voiced_ms = 0
@@ -58,12 +74,11 @@ class WhisperSttProvider:
         self._model = None
 
     def feed(self, pcm16: bytes) -> list[SttEvent]:
-        samples = _pcm16_to_float(pcm16)
+        frames, self._pending = take_vad_frames(
+            self._pending, _pcm16_to_float(pcm16), FRAME_SAMPLES,
+        )
         events: list[SttEvent] = []
-        offset = 0
-        while offset < len(samples):
-            frame = samples[offset:offset + FRAME_SAMPLES]
-            offset += FRAME_SAMPLES
+        for frame in frames:
             events.extend(self._feed_frame(frame))
         return events
 

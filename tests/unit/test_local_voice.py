@@ -33,10 +33,12 @@ def _reset_voice(tmp_path, monkeypatch):
     voice_talk.clear()
     set_factories()
     admin_policy.reset_cache()
+    voice_models.clear_verify_cache()
     yield
     set_factories()
     voice_talk.clear()
     admin_policy.reset_cache()
+    voice_models.clear_verify_cache()
 
 
 def test_auto_prefers_native_then_local_then_browser():
@@ -282,6 +284,149 @@ def test_settings_voice_engine_round_trip(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         app_settings.set_voice_engine("cloud")
     assert app_settings.set_voice_stt_model("base-q5_1") == "base-q5_1"
+
+
+class _Resp:
+    def __init__(self, data: bytes, *, declared: int | None = None):
+        self._data = data
+        length = len(data) if declared is None else declared
+        self.headers = {"Content-Length": str(length)}
+        self._off = 0
+
+    def read(self, n: int) -> bytes:
+        chunk = self._data[self._off:self._off + n]
+        self._off += len(chunk)
+        return chunk
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def test_nested_tts_fetch_and_oversized_stream(monkeypatch):
+    blob = b"nested-g2p-bytes"
+    digest = hashlib.sha256(blob).hexdigest()
+    item = ModelFile(
+        key="g2p-nested",
+        filename="tts/en_us/g2p-config.json",
+        url="https://example.invalid/g2p-config.json",
+        sha256=digest,
+        size=len(blob),
+        role="g2p",
+    )
+    monkeypatch.setattr(voice_models, "urlopen", lambda req, timeout=60: _Resp(blob))
+    voice_models._fetch(item, 0, len(blob), None)
+    dest = voice_models.path_for(item)
+    assert dest.is_file()
+    assert dest.read_bytes() == blob
+
+    big = blob + b"xxxx"
+    monkeypatch.setattr(
+        voice_models, "urlopen",
+        lambda req, timeout=60: _Resp(big, declared=len(blob)),
+    )
+    with pytest.raises(ValueError, match="exceeded manifest size"):
+        voice_models._fetch(item, 0, len(blob), None)
+
+
+def test_verify_file_caches_hash(tmp_path, monkeypatch):
+    blob = b"cached-model"
+    digest = hashlib.sha256(blob).hexdigest()
+    item = ModelFile(
+        key="tiny-cache",
+        filename="tiny-cache.bin",
+        url="https://example.invalid/tiny.bin",
+        sha256=digest,
+        size=len(blob),
+        role="stt",
+    )
+    path = voice_models.models_dir() / item.filename
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(blob)
+    calls = {"n": 0}
+    real = voice_models.sha256_file
+
+    def counted(target):
+        calls["n"] += 1
+        return real(target)
+
+    monkeypatch.setattr(voice_models, "sha256_file", counted)
+    assert voice_models.verify_file(item, path) is True
+    assert voice_models.verify_file(item, path) is True
+    assert calls["n"] == 1
+
+
+def test_vad_frames_hold_480_sample_chunks():
+    from switchbay.voice.whisper_stt import take_vad_frames
+    pending: list[float] = []
+    frames, pending = take_vad_frames(pending, [0.1] * 480)
+    assert frames == []
+    assert len(pending) == 480
+    frames, pending = take_vad_frames(pending, [0.2] * 40)
+    assert len(frames) == 1
+    assert len(frames[0]) == 512
+    assert len(pending) == 8
+
+
+@pytest.mark.asyncio
+async def test_queued_speak_and_empty_tts_fallback(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "switchbay.httpapi.llm_http._resolve_default_provider",
+        lambda: "ollama",
+    )
+    monkeypatch.setattr(
+        "switchbay.httpapi.llm_http._effective_model",
+        lambda _pid: "llama3.2",
+    )
+    tts = MockTtsProvider(pcm=b"\x02\x00" * 8)
+    set_factories(stt=lambda: MockSttProvider(), tts=lambda: tts)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    async with TestClient(TestServer(_app(workspace))) as client:
+        await client.post("/api/voice/session", json={"active": True})
+        ws = await client.ws_connect("/ws/voice")
+        ready = await ws.receive_json()
+        assert ready["type"] == "voice.ready"
+        await ws.send_json({"type": "speak", "text": "First sentence."})
+        await ws.send_json({"type": "speak", "text": "Second sentence."})
+        heard = []
+        for _ in range(2):
+            start = await ws.receive_json()
+            assert start["type"] == "voice.tts.start"
+            audio = await ws.receive()
+            assert audio.data == b"\x02\x00" * 8
+            end = await ws.receive_json()
+            assert end["type"] == "voice.tts.end"
+            heard.append(end["type"])
+        await ws.close()
+    assert tts.spoken == ["First sentence.", "Second sentence."]
+
+    class EmptyTts(MockTtsProvider):
+        def synthesize(self, text: str):
+            self.spoken.append(text)
+            if False:
+                yield b""
+
+    empty = EmptyTts()
+    set_factories(stt=lambda: MockSttProvider(), tts=lambda: empty)
+    async with TestClient(TestServer(_app(workspace))) as client:
+        await client.post("/api/voice/session", json={"active": True})
+        ws = await client.ws_connect("/ws/voice")
+        await ws.receive_json()
+        await ws.send_json({"type": "speak", "text": "Silent."})
+        msg = await ws.receive_json()
+        assert msg["type"] == "voice.tts.fallback"
+        await ws.close()
+
+
+def test_settings_silence_windows_round_trip(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert app_settings.set_voice_silence_complete_ms(900) == 900
+    assert app_settings.get_voice_silence_complete_ms() == 900
+    assert app_settings.set_voice_silence_incomplete_ms(2500) == 2500
+    assert app_settings.get_voice_silence_incomplete_ms() == 2500
 
 
 def test_pinned_manifest_entries_have_hashes():

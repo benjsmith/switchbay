@@ -9,6 +9,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     this._ratio = sampleRate / this.targetRate;
     this._pending = [];
     this._frac = 0;
+    this._prev = 0;
     this.frameSamples = Math.max(1, Math.round(this.targetRate * this.frameMs / 1000));
   }
 
@@ -18,11 +19,16 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     const ratio = this._ratio > 0 ? this._ratio : 1;
     let pos = this._frac;
     while (pos < channel.length) {
-      const i = Math.min(channel.length - 1, Math.floor(pos));
-      const sample = Math.max(-1, Math.min(1, channel[i]));
+      const i = Math.floor(pos);
+      const frac = pos - i;
+      const a = i <= 0 && pos < 0 ? this._prev : channel[Math.max(0, Math.min(channel.length - 1, i))];
+      const b = channel[Math.max(0, Math.min(channel.length - 1, i + 1))];
+      const mixed = a + (b - a) * frac;
+      const sample = Math.max(-1, Math.min(1, mixed));
       this._pending.push(sample < 0 ? sample * 0x8000 : sample * 0x7fff);
       pos += ratio;
     }
+    this._prev = channel[channel.length - 1];
     this._frac = pos - channel.length;
     while (this._pending.length >= this.frameSamples) {
       const frame = this._pending.splice(0, this.frameSamples);

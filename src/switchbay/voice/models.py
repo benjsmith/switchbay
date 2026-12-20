@@ -21,6 +21,7 @@ log = logging.getLogger("switchbay.voice")
 ProgressFn = Callable[[dict[str, Any]], None]
 
 _lock = threading.Lock()
+_ensure_lock = threading.Lock()
 _download: dict[str, Any] = {
     "state": "idle",
     "file": "",
@@ -28,6 +29,8 @@ _download: dict[str, Any] = {
     "total": 0,
     "error": None,
 }
+# (path, size, mtime_ns) -> sha256 hex of a file that already matched the manifest
+_verified: dict[tuple[str, int, int], str] = {}
 
 
 def models_dir() -> Path:
@@ -49,14 +52,43 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _cache_key(path: Path) -> tuple[str, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return str(path), int(st.st_size), int(st.st_mtime_ns)
+
+
+def remember_verified(path: Path, digest: str) -> None:
+    key = _cache_key(path)
+    if key is None:
+        return
+    with _lock:
+        _verified[key] = digest
+
+
+def clear_verify_cache() -> None:
+    with _lock:
+        _verified.clear()
+
+
 def verify_file(item: ModelFile, path: Path | None = None) -> bool:
     target = path if path is not None else path_for(item)
     try:
         if not target.is_file():
             return False
-        if target.stat().st_size != item.size:
+        key = _cache_key(target)
+        if key is None or key[1] != item.size:
             return False
-        return sha256_file(target) == item.sha256
+        with _lock:
+            cached = _verified.get(key)
+        if cached is not None:
+            return cached == item.sha256
+        digest = sha256_file(target)
+        with _lock:
+            _verified[key] = digest
+        return digest == item.sha256
     except OSError:
         return False
 
@@ -88,21 +120,26 @@ def selected_stt_id() -> str:
     return raw if raw in STT_MODELS else DEFAULT_STT_MODEL
 
 
-def stt_ready(model_id: str | None = None) -> bool:
+def _installed_map() -> dict[str, bool]:
+    return {item.key: verify_file(item) for item in FILES}
+
+
+def stt_ready(model_id: str | None = None, installed: dict[str, bool] | None = None) -> bool:
     if not extra_installed():
         return False
-    vad = next(item for item in FILES if item.role == "vad")
+    flags = installed if installed is not None else _installed_map()
     stt = stt_file(model_id or selected_stt_id())
     if stt is None:
         return False
-    return verify_file(vad) and verify_file(stt)
+    return bool(flags.get("silero-vad") and flags.get(stt.key))
 
 
-def tts_ready() -> bool:
+def tts_ready(installed: dict[str, bool] | None = None) -> bool:
     if not tts_extra_installed():
         return False
+    flags = installed if installed is not None else _installed_map()
     needed = [item for item in FILES if item.role in ("tts", "g2p")]
-    return all(verify_file(item) for item in needed)
+    return all(flags.get(item.key) for item in needed)
 
 
 def local_ready() -> bool:
@@ -111,13 +148,14 @@ def local_ready() -> bool:
 
 def status_payload() -> dict[str, Any]:
     chosen = selected_stt_id()
+    installed = _installed_map()
     models = []
     for key, filename in STT_MODELS.items():
         item = stt_file(key)
         models.append({
             "id": key,
             "filename": filename,
-            "installed": bool(item and verify_file(item)),
+            "installed": bool(item and installed.get(item.key)),
             "size": item.size if item else 0,
             "default": key == DEFAULT_STT_MODEL,
         })
@@ -126,9 +164,9 @@ def status_payload() -> dict[str, Any]:
     return {
         "extra": extra_installed(),
         "tts_extra": tts_extra_installed(),
-        "stt_ready": stt_ready(chosen),
-        "tts_ready": tts_ready(),
-        "local_ready": local_ready(),
+        "stt_ready": stt_ready(chosen, installed),
+        "tts_ready": tts_ready(installed),
+        "local_ready": stt_ready(chosen, installed),
         "download_allowed": download_allowed(),
         "stt_model": chosen,
         "models": models,
@@ -140,7 +178,7 @@ def status_payload() -> dict[str, Any]:
                 "filename": item.filename,
                 "role": item.role,
                 "size": item.size,
-                "installed": verify_file(item),
+                "installed": bool(installed.get(item.key)),
             }
             for item in FILES
         ],
@@ -168,6 +206,15 @@ def ensure_models(
     progress: ProgressFn | None = None,
 ) -> dict[str, Any]:
     """Download missing pinned files. Refuses when the admin flag is off."""
+    with _ensure_lock:
+        return _ensure_models_locked(model_id=model_id, progress=progress)
+
+
+def _ensure_models_locked(
+    *,
+    model_id: str | None,
+    progress: ProgressFn | None,
+) -> dict[str, Any]:
     if not download_allowed():
         missing = [item.key for item in _needed(model_id) if not verify_file(item)]
         if missing:
@@ -204,7 +251,7 @@ def _fetch(
     dest.parent.mkdir(parents=True, exist_ok=True)
     _set_progress(file=item.filename, received=already, total=total)
     req = Request(item.url, headers={"User-Agent": "switchbay-voice"})
-    fd, tmp_name = tempfile.mkstemp(prefix=item.filename, dir=str(dest.parent))
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", dir=str(dest.parent))
     tmp = Path(tmp_name)
     digest = hashlib.sha256()
     got = 0
@@ -224,9 +271,13 @@ def _fetch(
                 chunk = resp.read(1024 * 256)
                 if not chunk:
                     break
+                got += len(chunk)
+                if got > item.size:
+                    raise ValueError(
+                        f"{item.filename} exceeded manifest size {item.size}"
+                    )
                 out.write(chunk)
                 digest.update(chunk)
-                got += len(chunk)
                 snap = {
                     "state": "running",
                     "file": item.filename,
@@ -241,9 +292,11 @@ def _fetch(
             raise ValueError(
                 f"{item.filename} downloaded {got} bytes, expected {item.size}"
             )
-        if digest.hexdigest() != item.sha256:
+        hexdigest = digest.hexdigest()
+        if hexdigest != item.sha256:
             raise ValueError(f"{item.filename} failed SHA-256 verification")
         tmp.replace(dest)
+        remember_verified(dest, hexdigest)
     except Exception:
         try:
             tmp.unlink(missing_ok=True)

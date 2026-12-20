@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+
+log = logging.getLogger("switchbay.voice")
 
 FRAME_SAMPLES = 512  # 32 ms at 16 kHz; Silero's native window
 FRAME_MS = 32
@@ -70,5 +73,5 @@ def load_vad(model_path: Path | None) -> EnergyVad | SileroVad:
         try:
             return SileroVad(model_path)
         except Exception:
-            pass
+            log.info("silero vad failed to load", exc_info=True)
     return EnergyVad()

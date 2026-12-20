@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
+
+SttKind = Literal["partial", "final", "vad"]
 
 
 @dataclass(frozen=True)
 class SttEvent:
-    kind: str  # "partial" | "final" | "vad"
+    kind: SttKind
     text: str = ""
     speech: bool = False
 

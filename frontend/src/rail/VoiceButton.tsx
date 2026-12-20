@@ -52,14 +52,23 @@ export default function VoiceButton({ onText }: { onText: (text: string) => void
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   const captureRef = useRef<CaptureHandle | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
+  const startingRef = useRef(false);
   const onTextRef = useRef(onText);
   useEffect(() => { onTextRef.current = onText; }, [onText]);
 
   const stopLocal = () => {
     try { captureRef.current?.stop(); } catch { /* gone */ }
     captureRef.current = null;
-    try { socketRef.current?.close(); } catch { /* gone */ }
+    const socket = socketRef.current;
     socketRef.current = null;
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      try { socket.send(JSON.stringify({ type: "flush" })); } catch { /* gone */ }
+      window.setTimeout(() => {
+        try { socket.close(); } catch { /* gone */ }
+      }, 250);
+      return;
+    }
+    try { socket?.close(); } catch { /* gone */ }
   };
 
   useEffect(() => () => {
@@ -152,16 +161,18 @@ export default function VoiceButton({ onText }: { onText: (text: string) => void
   };
 
   const toggle = () => {
+    if (startingRef.current) return;
     if (listening) {
       try { recRef.current?.stop(); } catch { /* already stopped */ }
       stopLocal();
       setListening(false);
       return;
     }
+    startingRef.current = true;
     void localSttReady().then((ready) => {
-      if (ready) void startLocal();
-      else startBrowser();
-    });
+      if (ready) return startLocal();
+      startBrowser();
+    }).finally(() => { startingRef.current = false; });
   };
 
   if (!Ctor) {
