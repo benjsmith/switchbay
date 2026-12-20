@@ -1670,6 +1670,15 @@ export default function App() {
           if (tries > 0) window.setTimeout(() => focus(tries - 1), 60);
         };
         focus(10);
+      } else if (msg.type === "open_history") {
+        window.dispatchEvent(new CustomEvent("sy:history-refresh"));
+        const focus = (tries: number) => {
+          if (switchToKindRef.current?.("history")) return;
+          if (tries > 0) window.setTimeout(() => focus(tries - 1), 60);
+        };
+        focus(10);
+      } else if (msg.type === "thread.revived") {
+        window.dispatchEvent(new CustomEvent("sy:threads-changed"));
       } else if (msg.type === "open_html_deck") {
         const m = msg as { slug?: string; title?: string };
         if (m.slug) {

@@ -73,6 +73,23 @@ control says that invoking runs on your model and uses your token
 quota. Act stays off. The reply is posted with the agent name.
 While it runs, presence shows `agent running`.
 
+## Closing and reviving
+
+Closing a local thread from the switcher archives it immediately. The
+events stay in `conversations.db`. Closing a shared thread asks first,
+so a durable group room is not dismissed by accident. Archive is not
+purge: Settings → History is the hard-delete path.
+
+`/thread-history list` opens a transient History tab of archived
+threads. Each row shows a list number starting at 1, a short thread
+id, the short name, and a description of about 150 characters from
+the thread. Clicking a row revives that thread and closes the tab.
+
+`/thread-history revive` accepts the list number from the latest
+list, a thread id or unique id prefix, or the short name, quoted or
+unquoted, case-insensitive. Reviving a shared thread puts it back in
+the switcher and resumes syncing with the group.
+
 ## Thread picker
 
 The thread picker shows a group thread with an indented tree of

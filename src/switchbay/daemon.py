@@ -427,6 +427,15 @@ from .httpapi.threads import (
     _kill_thread_pty,
     handle_thread_archive,
     handle_thread_project,
+    handle_thread_history,
+    handle_thread_history_revive,
+    handle_thread_history_close,
+    _handle_thread_history_slash,
+    revive_archived_thread,
+    _remember_history_list,
+    _open_history_tab,
+    _close_history_tab,
+    _resume_shared_sync,
 )
 
 from .httpapi.history_purge import (
@@ -1304,8 +1313,11 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/fs/reveal", handle_fs_reveal)
     app.router.add_post("/api/fs/open-external", handle_fs_open_external)
     app.router.add_get("/api/threads", handle_threads_list)
+    app.router.add_get("/api/threads/history", handle_thread_history)
     app.router.add_post("/api/threads/new", handle_thread_new)
     app.router.add_post("/api/threads/focus", handle_thread_focus)
+    app.router.add_post("/api/threads/history/revive", handle_thread_history_revive)
+    app.router.add_post("/api/threads/history/close", handle_thread_history_close)
     app.router.add_post("/api/threads/{thread_id}/archive", handle_thread_archive)
     app.router.add_post("/api/threads/{thread_id}/project", handle_thread_project)
     app.router.add_post("/api/history/purge-preview", handle_purge_preview)

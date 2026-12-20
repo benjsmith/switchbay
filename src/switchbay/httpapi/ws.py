@@ -359,6 +359,13 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                                 _daemon_ns._handle_effort_slash(request.app, ws, sargs),
                             )
                             continue
+                        if sname.lower() in ("thread-history", "threadhistory"):
+                            asyncio.create_task(
+                                _daemon_ns._handle_thread_history_slash(
+                                    request.app, ws, sargs,
+                                ),
+                            )
+                            continue
                         if sname.lower() == "intro":
                             # Reopen (or focus) the Intro deck tab. Added
                             # here so it wins over any user template; the

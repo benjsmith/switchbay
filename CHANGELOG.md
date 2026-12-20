@@ -46,6 +46,10 @@ Works with curiosity-engine v1.11.1
   message another member's local thread.
 - **Several owners.** An owner can promote another owner and can
   transfer ownership and hosting. The audit log records the transfer.
+- **Archived threads.** Closing a shared thread asks for confirmation.
+  The thread stays in `conversations.db`. `/thread-history list` opens
+  a History tab; `/thread-history revive` restores a thread by list
+  number, id, or name. Reviving a shared thread resumes sync.
 - **Offline queue.** Replies typed while the server is unreachable
   wait in `conversations.db` and send on reconnect. The server
   numbers them in arrival order.

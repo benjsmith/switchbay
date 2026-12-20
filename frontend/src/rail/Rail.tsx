@@ -14,6 +14,7 @@ import { useComposerDraft } from "../lib/composerDraft";
 import { attachmentsPending, planComposerSubmit, uploadChatAttachment } from "../lib/imagePaste";
 import PermissionsMenu from "../widgets/PermissionsMenu";
 import ThreadShareButton from "./ThreadShareButton";
+import { SHARED_KILL_CONFIRM, needsSharedKillConfirm } from "../lib/threadHistory";
 import { SessionBadge } from "../layout/LeakageControls";
 import {
   PendingImageChips,
@@ -265,6 +266,7 @@ function ThreadBar({
   // capture at workspace level and never need a binding.
   const [projOpen, setProjOpen] = useState(false);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
+  const [pendingKill, setPendingKill] = useState<ThreadInfo | null>(null);
   const load = async () => {
     try {
       const r = await fetch("/api/threads");
@@ -307,6 +309,14 @@ function ThreadBar({
       void load();
     } catch { /* daemon down — row stays until the next refresh */ }
   };
+  const requestArchive = (thread: ThreadInfo) => {
+    if (needsSharedKillConfirm(thread)) {
+      setOpen(true);
+      setPendingKill(thread);
+      return;
+    }
+    void archive(thread.thread_id);
+  };
   // ⌘K → T toggles the picker, via the central registry. Esc closes.
   useEffect(() => registerChord({
     key: "t",
@@ -315,7 +325,11 @@ function ThreadBar({
   }), []);
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") { setOpen(false); setProjOpen(false); }
+      if (ev.key === "Escape") {
+        setPendingKill(null);
+        setOpen(false);
+        setProjOpen(false);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -481,7 +495,7 @@ function ThreadBar({
                     title="Remove from the switcher (history stays in the log — purge from Settings if you really want it gone)"
                     onClick={(ev) => {
                       ev.stopPropagation();
-                      void archive(t.thread_id);
+                      requestArchive(t);
                     }}
                   >
                     ✕
@@ -513,6 +527,24 @@ function ThreadBar({
               ))}
             </div>
           ))}
+          {pendingKill && (
+            <div className="sy-thread-kill-dialog" role="dialog" aria-modal="true" aria-labelledby="sy-thread-kill-title">
+              <p id="sy-thread-kill-title">{SHARED_KILL_CONFIRM}</p>
+              <div className="sy-thread-kill-actions">
+                <button type="button" onClick={() => setPendingKill(null)}>Cancel</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const tid = pendingKill.thread_id;
+                    setPendingKill(null);
+                    void archive(tid);
+                  }}
+                >
+                  Archive
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

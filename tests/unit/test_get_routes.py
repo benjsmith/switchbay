@@ -102,7 +102,7 @@ READ = {
     "/api/sheet/focus", "/api/shell/detect", "/api/sketch", "/api/sketches",
     "/api/skill", "/api/skills", "/api/slideshows", "/api/slideshows/{slug}",
     "/api/slideshows/{slug}/{path}", "/api/sources", "/api/streams",
-    "/api/threads", "/api/threads/{thread_id}/share",
+    "/api/threads", "/api/threads/history", "/api/threads/{thread_id}/share",
     "/api/threads/{thread_id}/share/attachments/{blob_id}",
     "/api/threads/{thread_id}/share/audit",
     "/api/thread-sync/status",

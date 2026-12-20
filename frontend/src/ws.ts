@@ -333,6 +333,12 @@ export type OpenReport = {
  *  focus it. The tab itself loads `/api/intro`. */
 export type OpenIntro = { type: "open_intro" };
 
+/** `/thread-history list` added the transient History tab — focus it. */
+export type OpenHistory = { type: "open_history" };
+
+/** An archived thread was revived back into the switcher. */
+export type ThreadRevived = { type: "thread.revived"; thread_id: string };
+
 /** The Reviews tab was added back (via /reviews or the agent's
  *  open_reviews tool) — focus it. */
 export type OpenReviews = { type: "open_reviews"; workspace?: string };
@@ -745,6 +751,8 @@ export type ServerMessage =
   | GraphProgress
   | OpenReport
   | OpenIntro
+  | OpenHistory
+  | ThreadRevived
   | OpenReviews
   | OpenComms
   | CommsReviewEvent

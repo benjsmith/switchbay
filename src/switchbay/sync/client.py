@@ -519,10 +519,14 @@ class ThreadSync:
 
     async def flush_all(self) -> list[dict[str, Any]]:
         applied: list[dict[str, Any]] = []
+        from switchbay import conversations
         for row in self.store.list_threads():
+            local_id = row["local_thread_id"]
+            if conversations.thread_is_archived(self.workspace, local_id):
+                continue
             try:
-                await self.flush(row["local_thread_id"])
-                applied.extend(await self.pull(row["local_thread_id"]))
+                await self.flush(local_id)
+                applied.extend(await self.pull(local_id))
             except SyncOffline:
                 break
             except SyncError:

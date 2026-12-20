@@ -459,9 +459,13 @@ async def _pump(app: web.Application) -> None:
             messages = await client.flush_all()
             from switchbay.sync.runtime import on_applied_messages
             await on_applied_messages(app, messages)
+            from switchbay import conversations
             for row in client.store.list_threads():
+                local_id = row["local_thread_id"]
+                if conversations.thread_is_archived(workspace, local_id):
+                    continue
                 try:
-                    await client.heartbeat(row["local_thread_id"], state="online")
+                    await client.heartbeat(local_id, state="online")
                 except Exception:  # noqa: BLE001
                     pass
             for message in messages:

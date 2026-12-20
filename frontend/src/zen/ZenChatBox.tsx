@@ -24,6 +24,7 @@ import {
   removePendingImage,
   usePendingImages,
 } from "../rail/pendingImages";
+import { SHARED_KILL_CONFIRM, needsSharedKillConfirm } from "../lib/threadHistory";
 
 // One persisted, drag-resizable height for BOTH the chat and the pty
 // view — so the box no longer jumps between a content-sized chat and a
@@ -96,6 +97,7 @@ type ThreadRow = {
   kind: string;
   last_summary?: string;
   running: number;
+  group?: boolean;
 };
 
 export default function ZenChatBox({
@@ -830,6 +832,7 @@ function ThreadDropUp({
 }) {
   const [open, setOpen] = useState(false);
   const [threads, setThreads] = useState<ThreadRow[]>([]);
+  const [pendingKill, setPendingKill] = useState<ThreadRow | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
@@ -861,6 +864,13 @@ function ThreadDropUp({
       await fetch(`/api/threads/${encodeURIComponent(tid)}/archive`, { method: "POST" });
       void load();
     } catch { /* daemon down — row stays until the next refresh */ }
+  };
+  const requestArchive = (thread: ThreadRow) => {
+    if (needsSharedKillConfirm(thread)) {
+      setPendingKill(thread);
+      return;
+    }
+    void archive(thread.thread_id);
   };
   useEffect(() => { void load(); }, [focusedThread]);
   useEffect(() => { if (open) void load(); }, [open]);
@@ -979,7 +989,7 @@ function ThreadDropUp({
                     : "Remove from the switcher (history stays in the log — purge from Settings if you really want it gone)"}
                   onClick={(ev) => {
                     ev.stopPropagation();
-                    void archive(t.thread_id);
+                    requestArchive(t);
                   }}
                 >
                   ✕
@@ -987,6 +997,24 @@ function ThreadDropUp({
               )}
             </button>
           ))}
+          {pendingKill && (
+            <div className="sy-thread-kill-dialog" role="dialog" aria-modal="true" aria-labelledby="sy-zen-thread-kill-title">
+              <p id="sy-zen-thread-kill-title">{SHARED_KILL_CONFIRM}</p>
+              <div className="sy-thread-kill-actions">
+                <button type="button" onClick={() => setPendingKill(null)}>Cancel</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const tid = pendingKill.thread_id;
+                    setPendingKill(null);
+                    void archive(tid);
+                  }}
+                >
+                  Archive
+                </button>
+              </div>
+            </div>
+          )}
         </div>,
         document.body,
       )}
