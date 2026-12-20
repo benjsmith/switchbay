@@ -22,14 +22,21 @@ The call itself stays up.
 
 ## What is written in the thread
 
-On the browser path, each thing you say is a chat message on that
-thread, and the reply is written there and spoken.
+On the browser path and the local path, each thing you say is a chat
+message on that thread, and the reply is written there and spoken.
 
 On native voice, Grok Voice hears you and answers out loud. Only a
 task it hands to the selected model is written into the thread.
 The rest of the spoken exchange stays on the call. When that task
 finishes, the whole written reply is spoken, including a reply that
 had to wait for an earlier turn.
+
+## Which path is used
+
+Settings → Local voice chooses the engine: Auto, Local, Browser, or
+Native. Auto uses native Grok Voice when that path is available, then
+local models when the voice extra and the speech files are on disk,
+then the browser.
 
 ## Native voice
 
@@ -45,28 +52,65 @@ runs. This bills the key saved in Settings.
 An `XAI_API_KEY` in the environment is not read for voice, and the
 key is not sent to the page.
 
+The microphone is captured in the browser. The daemon does not open
+the microphone.
+
+## Local voice
+
+Local voice listens and speaks on this machine. Install the extra
+with `make sync-voice`, then download the models from Settings →
+Local voice, or copy a pre-seeded tree into the state folder
+`models/voice`. The default speech model is Whisper large-v3-turbo
+(q5_0). Small and base quantized models are also listed.
+
+The browser captures the microphone with echo cancellation, noise
+suppression, and automatic gain, resamples to 16 kHz, and streams
+PCM to the daemon. The daemon never opens the microphone.
+
+A finished sentence is sent after about 1.1 seconds of silence. If
+the partial line ends with a trailing conjunction, preposition, or
+filler such as "and" or "um", the wait is about 2.3 seconds. Tap the
+listening line, or press Space, to send at once.
+
+Speaking uses Kokoro when those models are present. If they are not,
+the reply is spoken with the browser's speech synthesis.
+
+Talking over a spoken reply pauses playback after a short stretch of
+speech. The rest of the reply stays queued. "Stop", "never mind",
+"cancel", and similar cues drop the rest and take the new turn.
+"Also" and "by the way" queue the new turn and then resume. Anything
+else also queues, then resumes. **Pivot now** and **Resume** override
+that choice.
+
+Dictation uses the same local listener when the speech models are on
+disk. Interim text fills the composer. You still send it yourself.
+
+Enterprise installs leave model download off until an admin turns on
+`local_voice_download`. Files already on disk still work.
+
 ## Speaking through the browser
 
-Every other selection speaks through the browser. Listening uses the
-browser's speech recognition, which sends the microphone audio to
-that browser's speech service. In Chrome that service is Google's.
-Speaking the reply uses the browser's own speech synthesis, on this
-machine. A line is sent after a short pause (about two thirds of a
-second) once you stop talking. The reply is spoken a sentence at a
-time as it arrives, so you hear the start before the rest is written.
+When neither native nor local voice is selected, the call speaks
+through the browser. Listening uses the browser's speech recognition,
+which sends the microphone audio to that browser's speech service. In
+Chrome that service is Google's. Speaking the reply uses the
+browser's own speech synthesis, on this machine. A line is sent after
+a short pause once you stop talking. The reply is spoken a sentence
+at a time as it arrives, so you hear the start before the rest is
+written.
 
 Grok Build is the usual one. The `grok` command has no voice
 channel. Its subcommands are login, models, sessions, and the other
 text and tool commands. Voice chat in the Grok apps is the Agents
 window, the IDE, the web app, and the iOS app, not the command
 Switch Bay runs. So a Grok Build call stays on the subscription,
-speaks through the browser, and does not call the Voice API. The
-subscription still answers the turn. Install and sign-in are in
-[Grok on the rail](grok.md).
+speaks through the browser unless local voice is ready, and does not
+call the Voice API. The subscription still answers the turn. Install
+and sign-in are in [Grok on the rail](grok.md).
 
-If xAI is selected and no key is saved in Settings, the call also
-speaks through the browser. Saving a key is what turns native voice
-on. A key that exists only in the environment does not.
+If xAI is selected and no key is saved in Settings, native voice
+stays off. Saving a key is what turns native voice on. A key that
+exists only in the environment does not.
 
 ## The model warning
 

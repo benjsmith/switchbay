@@ -257,6 +257,62 @@ def get_curate_usage_cap() -> int | None:
     return max(0, n)
 
 
+_VOICE_ENGINES = ("auto", "local", "browser", "native")
+_VOICE_STT_MODELS = (
+    "large-v3-turbo-q5_0",
+    "small-q5_1",
+    "base-q5_1",
+)
+
+
+def get_voice_engine() -> str:
+    raw = str(load().get("voice_engine") or "auto").strip().lower()
+    return raw if raw in _VOICE_ENGINES else "auto"
+
+
+def set_voice_engine(value: str) -> str:
+    engine = str(value or "").strip().lower()
+    if engine not in _VOICE_ENGINES:
+        raise ValueError("voice_engine must be auto, local, browser, or native")
+    data = load()
+    data["voice_engine"] = engine
+    save(data)
+    return engine
+
+
+def get_voice_stt_model() -> str:
+    raw = str(load().get("voice_stt_model") or "large-v3-turbo-q5_0").strip()
+    return raw if raw in _VOICE_STT_MODELS else "large-v3-turbo-q5_0"
+
+
+def set_voice_stt_model(value: str) -> str:
+    model = str(value or "").strip()
+    if model not in _VOICE_STT_MODELS:
+        raise ValueError("unknown voice STT model")
+    data = load()
+    data["voice_stt_model"] = model
+    save(data)
+    return model
+
+
+def get_voice_silence_complete_ms() -> int:
+    raw = load().get("voice_silence_complete_ms", 1100)
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return 1100
+    return min(5000, max(400, n))
+
+
+def get_voice_silence_incomplete_ms() -> int:
+    raw = load().get("voice_silence_incomplete_ms", 2300)
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return 2300
+    return min(8000, max(800, n))
+
+
 def set_curate_usage_cap(value: int | None) -> int | None:
     data = load()
     if value is None:

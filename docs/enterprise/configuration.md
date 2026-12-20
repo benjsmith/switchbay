@@ -72,6 +72,7 @@ Missing provider ids are on in the open profile. In enterprise they are on only 
 | `browser_use` | on | off |
 | `web_egress` | on | off |
 | `computer_use` | on | off |
+| `local_voice_download` | on | off |
 
 `pi_harness` on permits the Pi harness; it does not turn it on. Each user switches Pi on in Settings → Optional harness · Pi, and hired nodes use the rail until then.
 

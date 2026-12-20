@@ -63,6 +63,10 @@ async def handle_settings_get(request: web.Request) -> web.Response:
         "wiki_health_model_check": app_settings.get_wiki_health_model_check(),
         "wiki_health_auto_fix": app_settings.get_wiki_health_auto_fix(),
         "curate_usage_cap": app_settings.get_curate_usage_cap(),
+        "voice_engine": app_settings.get_voice_engine(),
+        "voice_stt_model": app_settings.get_voice_stt_model(),
+        "voice_silence_complete_ms": app_settings.get_voice_silence_complete_ms(),
+        "voice_silence_incomplete_ms": app_settings.get_voice_silence_incomplete_ms(),
     })
 
 async def handle_settings_post(request: web.Request) -> web.Response:
@@ -110,6 +114,16 @@ async def handle_settings_post(request: web.Request) -> web.Response:
         app_settings.set_wiki_health_model_check(bool(body["wiki_health_model_check"]))
     if "wiki_health_auto_fix" in body:
         app_settings.set_wiki_health_auto_fix(bool(body["wiki_health_auto_fix"]))
+    if "voice_engine" in body:
+        try:
+            app_settings.set_voice_engine(str(body["voice_engine"]))
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+    if "voice_stt_model" in body:
+        try:
+            app_settings.set_voice_stt_model(str(body["voice_stt_model"]))
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
     if "orchestration_denied_models" in body:
         raw = body["orchestration_denied_models"]
         if raw is None:
