@@ -70,6 +70,8 @@ Works with curiosity-engine v1.11.1
   off in a shared thread, including after a join. Remote lines are
   untrusted context. A local assistant reply is not posted to the
   group unless a shared agent was invoked or you post a draft.
+  A private local thread does not publish its title. A designated
+  host starts a shared agent only after the invoker confirms.
 - **Voice in a shared thread.** Voice chat speaks your own
   linked-agent replies and shared-agent replies you invoked. Remote
   messages are not spoken. Dictation still waits for Send.

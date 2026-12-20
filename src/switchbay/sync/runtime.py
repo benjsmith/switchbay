@@ -25,6 +25,14 @@ from switchbay.sync.group import (
 
 log = logging.getLogger("switchbay.sync.runtime")
 
+# Local threads whose shared agent is running. The sync pump reads this
+# so a heartbeat cannot replace "agent running" with a plain online ping.
+_RUNNING_AGENTS: dict[str, str] = {}
+
+
+def running_agent_name(thread_id: str) -> str:
+    return _RUNNING_AGENTS.get(thread_id, "")
+
 
 def _client(app: web.Application, workspace: Path) -> ThreadSync:
     slot = app.get("thread_sync_slot")
@@ -167,11 +175,27 @@ async def confirm_shared_agent(
         if online:
             try:
                 await _publish_group_send(client, thread_id, text)
+                await client.post_text(
+                    thread_id,
+                    text,
+                    kind="user",
+                    as_agent=False,
+                    payload_kind="agent_invoke",
+                    extra={"profile_id": profile.get("id") or ""},
+                )
             except Exception:  # noqa: BLE001
                 log.exception("confirmed mention flush failed")
             return
     try:
         await _publish_group_send(client, thread_id, text)
+        await client.post_text(
+            thread_id,
+            text,
+            kind="user",
+            as_agent=False,
+            payload_kind="agent_invoke",
+            extra={"profile_id": profile.get("id") or ""},
+        )
     except Exception:  # noqa: BLE001
         log.exception("confirmed mention flush failed")
     await run_shared_agent(app, None, thread_id, text, profile, invoked_by=me)
@@ -192,6 +216,7 @@ async def run_shared_agent(
     client = _client(app, workspace)
     name = str(profile.get("name") or "agent")
     client.mark_agent_running(thread_id, name)
+    _RUNNING_AGENTS[thread_id] = name
     try:
         await client.heartbeat(thread_id, state="agent_running", agent_name=name)
     except Exception:  # noqa: BLE001
@@ -209,6 +234,7 @@ async def run_shared_agent(
         )
     finally:
         client.clear_agent_running(thread_id)
+        _RUNNING_AGENTS.pop(thread_id, None)
         try:
             await client.heartbeat(thread_id, state="active", agent_name="")
         except Exception:  # noqa: BLE001
@@ -255,7 +281,7 @@ async def on_applied_messages(app: web.Application, messages: list[dict[str, Any
     except Exception:  # noqa: BLE001
         return
     for message in messages:
-        if message.get("payload_kind") in ("agent_profile", "local_thread_meta"):
+        if message.get("payload_kind") != "agent_invoke":
             continue
         if str(message.get("sender_kind") or "") == "agent":
             continue
@@ -267,7 +293,10 @@ async def on_applied_messages(app: web.Application, messages: list[dict[str, Any
         if row is None:
             continue
         profiles = client.store.profiles(row["remote_thread_id"])
-        profile = match_profile(profiles, text)
+        profile_id = str(message.get("profile_id") or "")
+        profile = next((item for item in profiles if item.get("id") == profile_id), None)
+        if profile is None:
+            profile = match_profile(profiles, text)
         if profile is None:
             continue
         host = str(profile.get("designated_host_member_id") or "")

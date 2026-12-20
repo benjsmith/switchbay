@@ -465,7 +465,8 @@ async def _pump(app: web.Application) -> None:
                 if conversations.thread_is_archived(workspace, local_id):
                     continue
                 try:
-                    running = client.running_agent(local_id)
+                    from switchbay.sync.runtime import running_agent_name
+                    running = client.running_agent(local_id) or running_agent_name(local_id)
                     if running:
                         await client.heartbeat(
                             local_id, state="agent_running", agent_name=running,

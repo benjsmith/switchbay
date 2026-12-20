@@ -71,8 +71,8 @@ An editor invokes a shared agent with an `@` mention, for example
 `@Reviewer`, then confirms. The mention stays on the invoker's
 machine until that confirm. The agent runs on the invoking member's
 machine, or on the designated host when that host is online. A
-viewer cannot invoke a shared agent. The
-invoker pays the token cost and uses their own model. The confirm
+viewer cannot invoke a shared agent. The invoker pays the token cost
+and uses their own model. The confirm
 control says that invoking runs on your model and uses your token
 quota. Act stays off. The reply is posted with the agent name.
 While it runs, presence shows `agent running`.

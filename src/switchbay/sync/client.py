@@ -337,7 +337,7 @@ class ThreadSync:
         row = self.store.thread_by_local(local_thread_id)
         if row is None:
             return None
-        if row["role"] not in ("owner", "editor"):
+        if row["role"] not in ("owner", "editor") and payload_kind != "local_thread_meta":
             return None
         remote_id = row["remote_thread_id"]
         epoch = int(row["key_epoch"])
@@ -462,6 +462,15 @@ class ThreadSync:
             source="rail",
             payload=payload,
         )
+
+    def record_local_post(
+        self,
+        local_thread_id: str,
+        text: str,
+        *,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        self.append_local_post(local_thread_id, text, extra=extra)
 
     async def share_trace(self, local_thread_id: str, text: str) -> str | None:
         """Post a tool trace the editor explicitly chose to share."""
@@ -921,15 +930,16 @@ class ThreadSync:
                 title = str(events_title or title or "Local thread")
             except Exception:  # noqa: BLE001
                 title = title or "Local thread"
+        published = title if vis == "visible" else ""
         self.enqueue_text(
             group_id,
-            title,
+            published,
             kind="user",
             as_agent=False,
             payload_kind="local_thread_meta",
             extra={"local_thread": {
                 "local_id": side_thread_id,
-                "title": title,
+                "title": published,
                 "visibility": vis,
             }},
         )
@@ -1249,6 +1259,30 @@ class ThreadSync:
                 "seq": event.get("seq"),
                 "client_id": client_id,
                 "payload_kind": "local_thread_meta",
+            }
+        if payload_kind == "agent_invoke":
+            self.store.insert_log(
+                remote_thread_id=row["remote_thread_id"],
+                seq=int(event["seq"]) if event.get("seq") else None,
+                client_id=client_id,
+                key_epoch=epoch,
+                sender_id=sender_id,
+                sender_kind=sender_kind,
+                plaintext=text,
+                status="received",
+            )
+            return {
+                "local_thread_id": row["local_thread_id"],
+                "text": text,
+                "summary": "",
+                "kind": "system",
+                "sender_id": sender_id,
+                "sender_kind": sender_kind,
+                "sender_name": name,
+                "seq": event.get("seq"),
+                "client_id": client_id,
+                "payload_kind": "agent_invoke",
+                "profile_id": str(payload.get("profile_id") or ""),
             }
         if payload_kind == "agent_profile":
             profile = payload.get("profile") if isinstance(payload.get("profile"), dict) else {}
