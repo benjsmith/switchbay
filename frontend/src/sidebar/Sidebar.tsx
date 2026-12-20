@@ -7,7 +7,6 @@ import ThemeToggle from "../layout/ThemeToggle";
 import ModeToggle from "../layout/ModeToggle";
 import CeSidebarSlot from "../widgets/embed/CeSidebarSlot";
 import { useCeGraph } from "../widgets/embed/useProxiedSkillEmbeds";
-import { resetCeEmbedSession } from "../widgets/embed/ceEmbedSession";
 
 type Props = {
   data: GraphData | null;
@@ -84,13 +83,11 @@ export default function Sidebar({ error, filesVersion }: Props) {
     return () => window.removeEventListener("sy:reveal-file", onReveal);
   }, []);
 
-  // Workspace-keyed remount of <Sidebar> tears the CE dual-mount session
-  // so the next workspace does not keep the previous wiki's Pages list.
-  useEffect(() => {
-    return () => {
-      resetCeEmbedSession();
-    };
-  }, []);
+  // Do not tear the CE session down here. Power ↔ Zen unmounts this
+  // sidebar while Zen still needs the same wiki viewer; resetting on
+  // that toggle dropped the embed host lock, reloaded a large
+  // data.json, and collapsed the shell. App resets the session on
+  // workspace change (Sidebar is also keyed by workspace).
 
   return (
     // display:contents — the wrapper adds DnD without touching the

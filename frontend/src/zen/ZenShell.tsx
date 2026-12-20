@@ -89,6 +89,15 @@ export default function ZenShell({
   const rootRef = useRef<HTMLDivElement>(null);
   useZenTopRowLayout(rootRef);
   const draggingRef = useRef(false);
+  // Mode entry (and a rebuild that remounts the graph) can leave the
+  // CE canvas at the previous pane width. Nudge a resize once the
+  // 50/50 split has laid out.
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, []);
   useEffect(() => {
     try { localStorage.setItem(SPLIT_KEY, String(split)); } catch { /* quota */ }
   }, [split]);

@@ -31,7 +31,8 @@
 }
 
 * { box-sizing: border-box; }
-html, body, #root { height: 100%; margin: 0; }
+html, body, #root { height: 100%; width: 100%; margin: 0; }
+#root { min-width: 0; }
 body {
   font-family: var(--font-sans);
   font-size: var(--fs-lg);
@@ -42,6 +43,16 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   letter-spacing: -0.005em;
+  display: block;
+}
+/* CE wiki-view main.css is linked into this document and sets
+ * `body { display: flex }`. That sheet lands after ours, so a later
+ * `body { display: flex }` would shrink #root to content width: Zen
+ * would lose its 50/50 split and Power's rail would sit left of a
+ * blank right zone. Pin the host body even if the embed lock class
+ * drops during a wiki rebuild or a Power ↔ Zen toggle. */
+html body {
+  display: block !important;
 }
 
 /* ── Shell grid ─────────────────────────────────────────────────────
@@ -49,17 +60,19 @@ body {
  */
 .sy-shell {
   height: 100%;
+  width: 100%;
+  min-width: 0;
   display: grid;
   grid-template-rows: var(--topbar-h) 1fr;
-  grid-template-columns: var(--sidebar-w) 1fr var(--rail-w);
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--rail-w);
   grid-template-areas:
     "topbar topbar topbar"
     "side   center rail";
 }
 .sy-topbar { grid-area: topbar; }
-.sy-side   { grid-area: side; }
+.sy-side   { grid-area: side; min-width: 0; }
 .sy-center { grid-area: center; min-height: 0; min-width: 0; }
-.sy-rail   { grid-area: rail; min-height: 0; overflow: hidden; }
+.sy-rail   { grid-area: rail; min-height: 0; min-width: 0; overflow: hidden; }
 
 /* ── Centre column (TabStrip + docked terminal) ──────────────────── */
 .sy-center-col {
@@ -8300,6 +8313,8 @@ a.sy-source-cite { color: var(--accent-text); }
 .sy-zen {
   position: relative;
   height: 100%;
+  width: 100%;
+  min-width: 0;
   display: flex;
   overflow: hidden;
   background: var(--bg);
@@ -9464,6 +9479,8 @@ a.sy-source-cite { color: var(--accent-text); }
  * CE/okstratr main.css set `body { display: flex }` which, once linked into
  * this document, flex-splits #root + any body-level toast and shoves the
  * rail mid-screen. Keep the shell body as a block BFC while an embed is up.
+ * html body { display:block !important } above is the backstop if this
+ * class drops while the CE stylesheet is still linked.
  */
 body.sy-embed-hosting {
   display: block !important;
@@ -9502,7 +9519,9 @@ body.sy-embed-hosting {
   display: flex;
   flex-direction: column;
   height: 100%;
+  width: 100%;
   min-height: 0;
+  min-width: 0;
   background: var(--bg, #0f1115);
   color: var(--text, #e8eaed);
   position: relative;

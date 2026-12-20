@@ -208,6 +208,15 @@ export default function App() {
     window.addEventListener("sy:ui-mode", onMode);
     return () => window.removeEventListener("sy:ui-mode", onMode);
   }, []);
+  // CE's graph sizes itself from the pane box on window resize. A
+  // Power ↔ Zen swap changes that box without a window resize, and a
+  // rebuild can leave the canvas at the previous pane's width.
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [uiMode]);
   // Zen right-pane surface: a tab id or "agents" (null = first tab).
   const [zenSurface, setZenSurface] = useState<string | null>(null);
   // Zen pending-artifact marker: set when an agent produces/updates a
