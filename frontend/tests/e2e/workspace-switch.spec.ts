@@ -132,31 +132,43 @@ test("rapid workspace switches settle on the latest choice", async ({ page }) =>
 });
 
 test("a failed switch restores the previous workspace and transcript", async ({ page }) => {
-  await gotoPower(page);
-  const trigger = page.locator(".sy-ws-trigger");
-  const rail = page.locator(".sy-rail-stream");
-  await expect(rail).toBeVisible();
   const transcriptSeed = await fetch(`${BASE}/api/e2e/seed`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      rail_events: [{
-        event_id: 1,
-        thread_id: "th-e2e",
-        created_at: 0,
-        kind: "user",
-        source: "user",
-        actor: null,
-        summary: "e2e prior transcript",
-        payload: null,
-        ref_id: null,
-        run_id: null,
-      }],
+      rail_events_by_ws: {
+        [MOCK_WS]: [{
+          event_id: 1,
+          thread_id: "th-e2e",
+          created_at: 0,
+          kind: "user",
+          source: "user",
+          actor: null,
+          summary: "e2e prior transcript",
+          payload: null,
+          ref_id: null,
+          run_id: null,
+        }],
+        [MOCK_LARGE]: [{
+          event_id: 2,
+          thread_id: "th-e2e",
+          created_at: 0,
+          kind: "user",
+          source: "user",
+          actor: null,
+          summary: "biocure destination transcript",
+          payload: null,
+          ref_id: null,
+          run_id: null,
+        }],
+      },
     }),
   });
   expect(transcriptSeed.ok).toBe(true);
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(page.locator(".sy-ws-trigger")).toContainText("switchbay-e2e-mock-ws");
+  await gotoPower(page);
+  const trigger = page.locator(".sy-ws-trigger");
+  const rail = page.locator(".sy-rail-stream");
+  await expect(rail).toBeVisible();
   await expect(rail).toContainText("e2e prior transcript");
   const before = await rail.innerText();
   expect(before).toContain("e2e prior transcript");
@@ -173,6 +185,8 @@ test("a failed switch restores the previous workspace and transcript", async ({ 
   await expect(trigger).not.toContainText("switchbay-e2e-biocure");
   await expect(rail).not.toContainText("Loading workspace");
   await expect(rail).toContainText("e2e prior transcript");
+  await expect(rail).not.toContainText("refetch decoy transcript");
+  await expect(rail).not.toContainText("biocure destination transcript");
   await expect(rail).not.toContainText("type a message to begin");
   await page.waitForTimeout(400);
   expect(await rail.innerText()).toBe(before);

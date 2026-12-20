@@ -211,6 +211,23 @@ async def test_fresh_client_can_switch_after_another_client(
     await _wait_hydrated(app)
 
 
+async def test_workspace_client_seq_is_capped(client, workspaces_pair):
+    http, app = client
+    start, dest, _a, _b = workspaces_pair
+    for i in range(130):
+        path = dest if i % 2 else start
+        resp = await http.post(
+            "/api/workspaces/switch",
+            json={"path": str(path), "seq": 1, "client_id": f"tab-{i}"},
+        )
+        assert resp.status == 200
+    seen = app.get("workspace_client_seq") or {}
+    assert len(seen) <= 128
+    assert "tab-0" not in seen
+    assert "tab-129" in seen
+    await _wait_hydrated(app)
+
+
 async def test_stale_hydrate_does_not_write_after_newer_switch(
     client, workspaces_pair, monkeypatch,
 ):

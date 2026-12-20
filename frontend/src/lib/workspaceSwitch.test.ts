@@ -93,6 +93,37 @@ test("a daemon restart resets hello ordering", () => {
   assert.equal(helloMatchesPendingSwitch("/wiki/home", 1, "boot-b"), true);
 });
 
+test("a reloaded page can switch again against a seq-enforcing daemon", async () => {
+  const last = new Map<string, number>();
+  const ids: string[] = [];
+  const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { client_id?: string; seq?: number };
+    const client = String(body.client_id || "");
+    ids.push(client);
+    const prev = last.get(client) ?? 0;
+    if (typeof body.seq === "number" && body.seq < prev) {
+      return new Response(JSON.stringify({ stale: true, error: "stale switch" }), { status: 409 });
+    }
+    last.set(client, Number(body.seq || 0));
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }) as typeof fetch;
+
+  const loadPage = (tag: string) => import("./workspaceSwitch.ts?page=" + tag) as Promise<typeof import("./workspaceSwitch.ts")>;
+  const first = await loadPage("load-1");
+  first.resetWorkspaceSwitchForTests();
+  for (const path of ["/wiki/a", "/wiki/b", "/wiki/a"]) {
+    const result = await first.switchWorkspace(path, { current: "/wiki/home", fetchFn });
+    assert.equal(result.ok, true);
+  }
+
+  const reloaded = await loadPage("load-2");
+  reloaded.resetWorkspaceSwitchForTests();
+  const result = await reloaded.switchWorkspace("/wiki/biocure", { current: "/wiki/home", fetchFn });
+  assert.equal(result.ok, true);
+  assert.equal(ids.length, 4);
+  assert.notEqual(ids[0], ids[3]);
+});
+
 test("rapid A then B ignores the stale A response and settles on B", async () => {
   resetWorkspaceSwitchForTests();
   const painted: string[] = [];

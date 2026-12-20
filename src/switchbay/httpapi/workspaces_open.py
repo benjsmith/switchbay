@@ -122,7 +122,10 @@ async def handle_workspaces_switch(request: web.Request) -> web.Response:
                     {"ok": False, "stale": True, "error": "stale switch"},
                     status=409,
                 )
+            seen.pop(client_id, None)
             seen[client_id] = client_seq
+            while len(seen) > 128:
+                seen.pop(next(iter(seen)))
         await _daemon_ns._activate(request.app, path)
     return web.json_response({"ok": True, "workspaces": workspaces.load()})
 

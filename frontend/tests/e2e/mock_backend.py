@@ -31,7 +31,8 @@ STATE: dict[str, Any] = {
     "hydrate_delay": {},
     "graph_delay": {},
     "fail_switch": set(),
-    "rail_events": [],
+    "rail_events_by_ws": {},
+    "rail_events_override": None,
     "emit_stale_hello": False,
     "act": {
         WS_A: {"browser": False, "computer": False},
@@ -423,6 +424,21 @@ async def handle_workspaces_switch(request: web.Request) -> web.Response:
         body = {}
     path = str((body or {}).get("path") or WS_A)
     if path in (STATE.get("fail_switch") or set()):
+        # A refetch after a rejected switch must not look like the
+        # restored snapshot. The previous workspace keeps its own events
+        # unless the client asks again.
+        STATE["rail_events_override"] = [{
+            "event_id": 99,
+            "thread_id": "th-e2e",
+            "created_at": 0,
+            "kind": "user",
+            "source": "user",
+            "actor": None,
+            "summary": "refetch decoy transcript",
+            "payload": None,
+            "ref_id": None,
+            "run_id": None,
+        }]
         return web.json_response({"error": "switch refused"}, status=400)
     STATE["switch_seq"] = int(STATE.get("switch_seq") or 0) + 1
     seq = int(STATE["switch_seq"])
@@ -586,8 +602,17 @@ async def handle_json(request: web.Request) -> web.Response:
     if path.startswith("/api/threads"):
         return await handle_threads(request)
     if path.startswith("/api/rail/events"):
+        override = STATE.get("rail_events_override")
+        if override is not None:
+            events = list(override)
+        else:
+            by_ws = STATE.get("rail_events_by_ws") or {}
+            events = list(by_ws.get(STATE["workspace"]) or [])
+        thread_id = request.rel_url.query.get("thread_id")
+        if thread_id:
+            events = [row for row in events if row.get("thread_id") == thread_id]
         return web.json_response({
-            "events": list(STATE.get("rail_events") or []),
+            "events": events,
             "has_more": False,
         })
     if path.startswith("/api/runs"):
@@ -850,10 +875,18 @@ async def handle_e2e_seed(request: web.Request) -> web.Response:
             STATE["hydrating"] = False
             STATE["hydrate_delay"] = {}
             STATE["graph_delay"] = {}
-            STATE["rail_events"] = []
+            STATE["rail_events_by_ws"] = {}
+            STATE["rail_events_override"] = None
             await _broadcast(_hello())
+        if isinstance(body.get("rail_events_by_ws"), dict):
+            STATE["rail_events_by_ws"] = {
+                str(path): list(rows) for path, rows in body["rail_events_by_ws"].items()
+                if isinstance(rows, list)
+            }
         if isinstance(body.get("rail_events"), list):
-            STATE["rail_events"] = body["rail_events"]
+            by_ws = dict(STATE.get("rail_events_by_ws") or {})
+            by_ws[str(STATE["workspace"])] = body["rail_events"]
+            STATE["rail_events_by_ws"] = by_ws
         if isinstance(body.get("hydrate_delay"), dict):
             STATE["hydrate_delay"] = {
                 str(k): float(v) for k, v in body["hydrate_delay"].items()

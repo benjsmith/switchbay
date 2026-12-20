@@ -29,17 +29,19 @@ const PENDING_MS = 10_000;
 let seq = 0;
 let lastHelloSeq = 0;
 let lastBootId = "";
+// Fresh per page load. sessionStorage survives reloads and tab
+// duplication while seq restarts at 0, which wedges the next switch.
 const clientId = (() => {
   try {
-    const existing = sessionStorage.getItem("sy:workspace-switch-client");
-    if (existing) return existing;
-    const next = crypto.randomUUID();
-    sessionStorage.setItem("sy:workspace-switch-client", next);
-    return next;
+    return crypto.randomUUID();
   } catch {
     return `tab-${Math.random().toString(16).slice(2)}`;
   }
 })();
+
+export function workspaceSwitchClientId(): string {
+  return clientId;
+}
 let state: SwitchState = { kind: "idle" };
 let inflight: Promise<void> | null = null;
 let queued: { path: string; current: string | null; fetchFn: typeof fetch; seq: number } | null = null;

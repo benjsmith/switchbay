@@ -162,6 +162,7 @@ export default function App() {
   const workspaceHydratingRef = useRef(false);
   workspaceHydratingRef.current = workspaceHydrating;
   const suppressRailHydrateRef = useRef(false);
+  const railEpochRef = useRef(0);
   const switchSnapshotRef = useRef<{
     workspace: string;
     workspaces: Workspaces;
@@ -715,6 +716,10 @@ export default function App() {
       focusedWsRef.current = snap.workspace;
       focusedThreadRef.current = snap.thread;
       focusedThreadKindRef.current = snap.kind;
+      // Drop in-flight hydrates, including a threads callback that
+      // resolves before the workspace effect cleanup runs.
+      railEpochRef.current += 1;
+      hydrateSeqRef.current += 1;
       suppressRailHydrateRef.current = true;
       setWorkspace(snap.workspace);
       setWorkspacesState(snap.workspaces);
@@ -2394,6 +2399,7 @@ export default function App() {
    *  so the in-flight bubbles survive. */
   const hydrateThread = useCallback((tid: string | null) => {
     const seq = ++hydrateSeqRef.current;
+    const epoch = railEpochRef.current;
     setEntries([]);
     setOldestEventId(null);
     if (!tid) {
@@ -2408,7 +2414,7 @@ export default function App() {
         return r.json();
       })
       .then((body: { events: RailEvent[] }) => {
-        if (seq !== hydrateSeqRef.current) return;
+        if (seq !== hydrateSeqRef.current || epoch !== railEpochRef.current) return;
         setEntries(hydrateEvents(body.events));
         if (body.events.length > 0) {
           setOldestEventId(body.events[0]!.event_id);
@@ -2501,7 +2507,7 @@ export default function App() {
           .catch(() => { /* older daemon — no curate cap card */ });
       })
       .catch((e: Error) => {
-        if (seq !== hydrateSeqRef.current) return;
+        if (seq !== hydrateSeqRef.current || epoch !== railEpochRef.current) return;
         setHasMoreHistory(false);
         setEntries([{
           id: ++idRef.current,
@@ -2666,6 +2672,7 @@ export default function App() {
       return;
     }
     let cancelled = false;
+    const epoch = railEpochRef.current;
     const helloTid = focusedThreadRef.current;
     if (helloTid) hydrateThread(helloTid); // paint fast; kind resolves below
     else {
@@ -2686,13 +2693,16 @@ export default function App() {
         threads: { thread_id: string; kind: string }[];
         focused: string | null;
       }) => {
-        if (cancelled) return;
+        if (cancelled || epoch !== railEpochRef.current) return;
         const tid = helloTid ?? body.focused ?? body.threads[0]?.thread_id ?? null;
         if (!tid) return; // brand-new workspace — empty rail
         const row = body.threads.find((t) => t.thread_id === tid);
         focusedThreadKindRef.current = row?.kind ?? "structured-agent";
         setFocusedThreadKind(row?.kind ?? "structured-agent");
-        if (tid !== focusedThreadRef.current) {
+        // hello can adopt this thread after the effect started with no
+        // focus. In that case the opening hydrate was skipped, so load
+        // history here even though focusedThreadRef already matches.
+        if (!helloTid) {
           focusedThreadRef.current = tid;
           setFocusedThread(tid);
           hydrateThread(tid);
