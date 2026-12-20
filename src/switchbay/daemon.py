@@ -102,9 +102,13 @@ from .httpapi.fs_page import (
 
 from .httpapi.workspace_lifecycle import (
     _activate,
+    _broadcast_hello,
+    _hydrate_workspace,
     _migrate_figures,
     _migrate_legacy_decks,
     _ensure_rail_history_location,
+    _switch_current,
+    _switch_seq,
     _warm_curation_history,
     _desk_live_view,
 )

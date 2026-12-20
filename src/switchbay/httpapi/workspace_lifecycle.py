@@ -30,9 +30,44 @@ from switchbay.httpapi._ns import _daemon_ns
 
 log = logging.getLogger("switchbay.daemon")
 
+def _switch_seq(app: web.Application) -> int:
+    return int(app.get("workspace_switch_seq") or 0)
+
+
+def _switch_current(app: web.Application, seq: int, workspace: Path) -> bool:
+    if _switch_seq(app) != seq:
+        return False
+    current = app.get("workspace")
+    if current is None:
+        return False
+    try:
+        return Path(current).resolve() == workspace.resolve()
+    except OSError:
+        return Path(current) == workspace
+
+
+async def _broadcast_hello(app: web.Application, seq: int | None = None) -> None:
+    """Send hello for the active workspace, dropping a stale switch."""
+    if seq is not None and _switch_seq(app) != seq:
+        return
+    payload = await asyncio.to_thread(_daemon_ns._hello_payload, app)
+    if seq is not None and _switch_seq(app) != seq:
+        return
+    await _daemon_ns._broadcast(app, payload)
+
+
 async def _activate(app: web.Application, new_path: Path) -> None:
-    """Switch the active workspace, invalidate caches, broadcast a fresh hello."""
+    """Switch the active workspace immediately, then hydrate in the background.
+
+    The HTTP switch returns after the registry and ``app["workspace"]``
+    point at ``new_path`` and clients have a hello. Thread restore, skill
+    mirrors, wiki migrations, CE retarget, and the rest run afterwards so
+    a large wiki cannot stall the click.
+    """
+    seq = _switch_seq(app) + 1
+    app["workspace_switch_seq"] = seq
     app["workspace"] = new_path
+    app["workspace_hydrating"] = True
     # Keep the rail-history DB at the location the current setting
     # implies (roam-by-default in the workspace vs machine-local).
     # Off-thread + best-effort: the source file may live on a slow
@@ -45,66 +80,88 @@ async def _activate(app: web.Application, new_path: Path) -> None:
     cache: dict[str, dict] = app.setdefault("graph_data_per_ws", {})
     app["graph_data"] = cache.get(str(new_path.resolve()))
     # Reset the FOREGROUND thread id — a new workspace is a new rail
-    # context. Restore the destination workspace's most-recent thread
-    # *before* hello so clients don't sit with focusedThread=null and
-    # adopt a background RUN_STARTED from the workspace we just left.
+    # context. Destination thread restore happens in hydrate so a slow
+    # conversations.db cannot delay the hello.
     #
     # Do NOT wipe `llm_sessions`: provider resume handles are keyed by
     # thread_id (not provider), so a backgrounded run in the workspace
     # we're leaving keeps its session and stays steerable from the
-    # (cross-workspace) Agent Dashboard. The foreground rail won't
-    # mis-resume because thread_id is the destination's thread.
+    # (cross-workspace) Agent Dashboard.
     app["thread_id"] = None
     app["thread_kind"] = None
-    dest_tid = await asyncio.to_thread(conversations.active_thread_id, new_path)
-    if dest_tid:
-        app["thread_id"] = dest_tid
-        dest_kind = await asyncio.to_thread(conversations.thread_kind, new_path, dest_tid)
-        app["thread_kind"] = dest_kind or "structured-agent"
     workspaces.register(new_path, set_active=True)
+    await _broadcast_hello(app, seq)
+    asyncio.create_task(_hydrate_workspace(app, new_path, seq))
+
+
+async def _hydrate_workspace(
+    app: web.Application, new_path: Path, seq: int,
+) -> None:
+    """Finish activation after the switch hello has already gone out."""
     try:
-        from switchbay import workspace_plan
-        workspace_plan.ensure(new_path)
-    except Exception:  # noqa: BLE001
-        log.exception("workspace plan seed failed")
-    try:
-        from switchbay import skillkit
-        skillkit.mirror_into_workspace(new_path)
-    except Exception:  # noqa: BLE001
-        log.exception("skill mirror seed failed")
-    # First event of the new workspace's first thread. Lazily
-    # creates the thread row in the new workspace's DB.
-    _daemon_ns._log_event(
-        app, "workspace_switch", f"opened {new_path}",
-        source="system", actor="system",
-        payload={"path": str(new_path)},
-    )
-    # Pre-warm the curation-history cache so the opening graph
-    # animation starts paint-on-first-render instead of waiting
-    # for a cold git-log walk after the user lands on the Graph
-    # tab. Best-effort — failure just means the first hit pays
-    # the build cost the way it did before.
-    asyncio.create_task(_warm_curation_history(new_path))
-    try:
-        if await asyncio.to_thread(proposals.has_proposed, new_path):
-            await asyncio.to_thread(tabstore.add_report_tab, new_path)
-    except Exception:  # noqa: BLE001
-        log.exception("reviews tab restore on workspace switch failed")
-    # One-shot figures-convention migration (2026-07-05): legacy
-    # workspace-root `figures/` moves into `wiki/figures/_assets/`
-    # with wiki refs rewritten, so CE/CM tooling resolves assets
-    # natively. Idempotent no-op once done; off-loop and best-effort.
-    asyncio.create_task(_migrate_figures(app, new_path))
-    asyncio.create_task(_migrate_legacy_decks(app, new_path))
-    # Keep proxied Graph CE (:8766) on the active tip — best-effort, off-thread.
-    async def _kick_ce_viewer() -> None:
+        dest_tid = await asyncio.to_thread(conversations.active_thread_id, new_path)
+        dest_kind = None
+        if dest_tid:
+            dest_kind = await asyncio.to_thread(
+                conversations.thread_kind, new_path, dest_tid,
+            )
+        if not _switch_current(app, seq, new_path):
+            return
+        # A jump-to-thread may have focused a specific id while we were
+        # reading the destination DB — keep that choice.
+        if not app.get("thread_id") and dest_tid:
+            app["thread_id"] = dest_tid
+            app["thread_kind"] = dest_kind or "structured-agent"
         try:
-            out = await asyncio.to_thread(ce_viewer_supervisor.start, new_path)
-            log.info("CE viewer retarget on workspace switch: %s", out)
+            from switchbay import workspace_plan
+            await asyncio.to_thread(workspace_plan.ensure, new_path)
         except Exception:  # noqa: BLE001
-            log.exception("CE viewer retarget on workspace switch failed")
-    asyncio.create_task(_kick_ce_viewer())
-    await _daemon_ns._broadcast(app, _daemon_ns._hello_payload(app))
+            log.exception("workspace plan seed failed")
+        if not _switch_current(app, seq, new_path):
+            return
+        try:
+            from switchbay import skillkit
+            await asyncio.to_thread(skillkit.mirror_into_workspace, new_path)
+        except Exception:  # noqa: BLE001
+            log.exception("skill mirror seed failed")
+        if not _switch_current(app, seq, new_path):
+            return
+        # First event of the new workspace's first thread. Lazily
+        # creates the thread row in the new workspace's DB.
+        _daemon_ns._log_event(
+            app, "workspace_switch", f"opened {new_path}",
+            source="system", actor="system",
+            payload={"path": str(new_path)},
+        )
+        asyncio.create_task(_warm_curation_history(new_path))
+        try:
+            if await asyncio.to_thread(proposals.has_proposed, new_path):
+                if _switch_current(app, seq, new_path):
+                    await asyncio.to_thread(tabstore.add_report_tab, new_path)
+        except Exception:  # noqa: BLE001
+            log.exception("reviews tab restore on workspace switch failed")
+        if not _switch_current(app, seq, new_path):
+            return
+        asyncio.create_task(_migrate_figures(app, new_path))
+        asyncio.create_task(_migrate_legacy_decks(app, new_path))
+
+        async def _kick_ce_viewer() -> None:
+            try:
+                out = await asyncio.to_thread(ce_viewer_supervisor.start, new_path)
+                log.info("CE viewer retarget on workspace switch: %s", out)
+            except Exception:  # noqa: BLE001
+                log.exception("CE viewer retarget on workspace switch failed")
+
+        asyncio.create_task(_kick_ce_viewer())
+    except Exception:  # noqa: BLE001
+        log.exception("workspace hydrate failed for %s", new_path)
+    finally:
+        if _switch_current(app, seq, new_path):
+            app["workspace_hydrating"] = False
+            try:
+                await _broadcast_hello(app, seq)
+            except Exception:  # noqa: BLE001
+                log.exception("workspace hydrate hello failed for %s", new_path)
 
 async def _migrate_figures(app: web.Application, workspace: Path) -> None:
     try:

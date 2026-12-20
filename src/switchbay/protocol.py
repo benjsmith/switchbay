@@ -141,10 +141,14 @@ def hello(
     thread_id: str | None = None,
     web_policy: dict[str, Any] | None = None,
     act_policy: dict[str, Any] | None = None,
+    hydrating: bool = False,
 ) -> dict[str, Any]:
     # `thread_id` = the daemon's focused thread, so a connecting client
     # can hydrate the right rail without a /api/threads round-trip.
     # None on a fresh workspace (next turn lazily creates one).
+    # `hydrating` is true on the hello that lands as soon as the active
+    # workspace path changes; a later hello with hydrating false means
+    # thread restore and the rest of activation finished.
     payload: dict[str, Any] = {
         "type": "hello",
         "workspace": workspace,
@@ -153,6 +157,7 @@ def hello(
         "selection": selection,
         "workspaces": workspaces,
         "thread_id": thread_id,
+        "hydrating": bool(hydrating),
     }
     if web_policy is not None:
         payload["web_policy"] = web_policy

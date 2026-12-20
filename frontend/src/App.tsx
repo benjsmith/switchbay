@@ -45,6 +45,13 @@ import {
   stashFormula, stashSheetSelect, stashSheetValues, stashSql, stashSketchShow, stashPlotShow,
 } from "./lib/pendingUiCommands";
 import { loadGraph } from "./lib/daemonReads";
+import {
+  helloMatchesPendingSwitch,
+  onWorkspaceSwitchFailed,
+  onWorkspaceSwitching,
+  settleWorkspaceSwitch,
+  switchWorkspace,
+} from "./lib/workspaceSwitch";
 import { notifyHtmlDeckOpen } from "./widgets/htmldeck/htmlDeckOpen";
 import { notifyReportDocOpen } from "./widgets/library/reportDocOpen";
 import { notifyReportOpen } from "./widgets/report/reportOpen";
@@ -151,6 +158,9 @@ export default function App() {
   const [workspace, setWorkspace] = useState(cachedInit.workspace);
   const [mode, setMode] = useState<Mode>(EMPTY_MODE);
   const [workspacesState, setWorkspacesState] = useState<Workspaces>(cachedInit.workspaces);
+  const [workspaceHydrating, setWorkspaceHydrating] = useState(false);
+  const workspaceHydratingRef = useRef(false);
+  workspaceHydratingRef.current = workspaceHydrating;
   // Persist every workspace state transition so the next reload's
   // dropdown is hot from the first paint.
   useEffect(() => {
@@ -656,6 +666,34 @@ export default function App() {
     } catch { /* daemon down */ }
   }, []);
 
+  // Paint the destination workspace as soon as the user picks it.
+  // Hello and graph/wiki hydration follow; a failed switch reverts.
+  useEffect(() => {
+    const applyPath = (path: string) => {
+      focusedWsRef.current = path;
+      focusedThreadRef.current = null;
+      setFocusedThread(null);
+      focusedThreadKindRef.current = null;
+      setFocusedThreadKind(null);
+      setWorkspace(path);
+      setWorkspacesState((cur) => ({ ...cur, active: path }));
+      setWorkspaceHydrating(true);
+      setEntries([{
+        id: ++idRef.current,
+        source: "system",
+        text: `Loading workspace ${path.split("/").filter(Boolean).pop() ?? path}…`,
+      }]);
+    };
+    const offStart = onWorkspaceSwitching((path) => { applyPath(path); });
+    const offFail = onWorkspaceSwitchFailed((_path, previous, error) => {
+      toast(`workspace switch failed: ${error}`, { err: true });
+      setWorkspaceHydrating(false);
+      if (previous) applyPath(previous);
+      setWorkspaceHydrating(false);
+    });
+    return () => { offStart(); offFail(); };
+  }, []);
+
   // Issue 5 — paint chrome immediately on (re)load. WS hello can lag
   // by seconds when claude_code probes auth or another provider does
   // an opening handshake; we don't need to gate the workspace name,
@@ -734,6 +772,7 @@ export default function App() {
         window.dispatchEvent(new CustomEvent("sy:agent-activity"));
       }
       if (msg.type === "hello") {
+        if (!helloMatchesPendingSwitch(msg.workspace)) return;
         bindWebPolicy(msg.workspace, msg.web_policy);
         bindActPolicy(msg.workspace, msg.act_policy);
         // Just set the workspace; the [workspace] reset effect below
@@ -791,6 +830,9 @@ export default function App() {
           void maybeAutoStartWalkthrough(() => setWalkthroughOpen(true))
             .then((scheduled) => { if (!scheduled) setWalkthroughSettled(true); });
         }
+        const stillHydrating = msg.hydrating === true;
+        setWorkspaceHydrating(stillHydrating);
+        settleWorkspaceSwitch(msg.workspace, stillHydrating);
       } else if (msg.type === "notice") {
         if (msg.workspace && !sameWorkspace(msg.workspace, focusedWsRef.current)) return;
         if (msg.run_id && (
@@ -906,6 +948,9 @@ export default function App() {
         noteVoiceRun({ kind: "start", runId: msg.runId, threadId: msg.threadId });
         if (msg.hide_from_rail) return;
         if (focusedThreadRef.current === null) {
+          // During a workspace hydrate the destination thread is not
+          // known yet — do not adopt a background RUN_STARTED.
+          if (workspaceHydratingRef.current) return;
           // Our own dispatch on a fresh rail lazily created this
           // thread server-side — adopt it. No re-hydrate: we're
           // already live on an empty transcript. Chat runs only ever
@@ -2484,12 +2529,8 @@ export default function App() {
   ) => {
     if (wsPath && wsPath !== focusedWsRef.current) {
       try {
-        const r = await fetch("/api/workspaces/switch", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ path: wsPath }),
-        });
-        if (!r.ok) return;
+        const switched = await switchWorkspace(wsPath, { current: focusedWsRef.current });
+        if (!switched.ok) return;
         await fetch("/api/threads/focus", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2517,11 +2558,7 @@ export default function App() {
           await jumpToThread(d.workspace, d.thread_id, kind);
         } else if (d.workspace !== focusedWsRef.current) {
           try {
-            await fetch("/api/workspaces/switch", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ path: d.workspace }),
-            });
+            await switchWorkspace(String(d.workspace), { current: focusedWsRef.current });
           } catch { /* daemon down */ }
         }
         if (openAgents) {
@@ -2796,6 +2833,7 @@ export default function App() {
           <ZenShell
             workspace={workspace}
             workspaces={workspacesState}
+            workspaceHydrating={workspaceHydrating}
             graphData={graphData}
             graphError={graphError}
             filesVersion={filesVersion}
@@ -2828,6 +2866,7 @@ export default function App() {
             <TopBar
               workspaces={workspacesState}
               modeName={mode.name}
+              hydrating={workspaceHydrating}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenHelp={() => setHelpOpen(true)}
             />
@@ -2959,11 +2998,7 @@ export default function App() {
                     onClick={() => {
                       const path = t.switchTo!;
                       setToasts((cur) => cur.filter((x) => x.id !== t.id));
-                      void fetch("/api/workspaces/switch", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ path }),
-                      });
+                      void switchWorkspace(path, { current: focusedWsRef.current });
                     }}
                   >
                     open ↗

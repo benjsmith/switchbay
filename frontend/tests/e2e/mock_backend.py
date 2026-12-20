@@ -20,11 +20,16 @@ from aiohttp import WSMsgType, web
 
 WS_A = "/tmp/switchbay-e2e-mock-ws"
 WS_B = "/tmp/switchbay-e2e-mock-ws-b"
+WS_LARGE = "/tmp/switchbay-e2e-biocure"
 GALLERY_WS = pathlib.Path("/tmp/switchbay-e2e-plots-ws")
 
 STATE: dict[str, Any] = {
     "workspace": WS_A,
-    "policies": {WS_A: False, WS_B: True},
+    "policies": {WS_A: False, WS_B: True, WS_LARGE: False},
+    "switch_seq": 0,
+    "hydrating": False,
+    "hydrate_delay": {},
+    "graph_delay": {},
     "act": {
         WS_A: {"browser": False, "computer": False},
         WS_B: {"browser": False, "computer": False},
@@ -161,10 +166,11 @@ def _hello() -> dict[str, Any]:
         },
         "selection": None,
         "workspaces": {
-            "paths": [WS_A, WS_B],
+            "paths": [WS_A, WS_B, WS_LARGE],
             "active": ws,
         },
         "thread_id": "th-e2e",
+        "hydrating": bool(STATE.get("hydrating")),
         "web_policy": _policy(ws),
         "act_policy": _act(ws),
     }
@@ -382,9 +388,21 @@ async def handle_settings_post(request: web.Request) -> web.Response:
 
 async def handle_workspaces(_request: web.Request) -> web.Response:
     return web.json_response({
-        "paths": [WS_A, WS_B],
+        "paths": [WS_A, WS_B, WS_LARGE],
         "active": STATE["workspace"],
     })
+
+
+async def _finish_hydrate(seq: int, path: str) -> None:
+    delay = float((STATE.get("hydrate_delay") or {}).get(path) or 0)
+    if delay > 0:
+        await asyncio.sleep(delay)
+    if int(STATE.get("switch_seq") or 0) != seq:
+        return
+    if STATE["workspace"] != path:
+        return
+    STATE["hydrating"] = False
+    await _broadcast(_hello())
 
 
 async def handle_workspaces_switch(request: web.Request) -> web.Response:
@@ -393,10 +411,16 @@ async def handle_workspaces_switch(request: web.Request) -> web.Response:
     except json.JSONDecodeError:
         body = {}
     path = str((body or {}).get("path") or WS_A)
+    STATE["switch_seq"] = int(STATE.get("switch_seq") or 0) + 1
+    seq = int(STATE["switch_seq"])
     STATE["workspace"] = path
     STATE["policies"].setdefault(path, path == WS_B)
+    delay = float((STATE.get("hydrate_delay") or {}).get(path) or 0)
+    STATE["hydrating"] = delay > 0
     await _broadcast(_hello())
-    return web.json_response({"ok": True, "active": path})
+    if delay > 0:
+        asyncio.create_task(_finish_hydrate(seq, path))
+    return web.json_response({"ok": True, "active": path, "hydrating": STATE["hydrating"]})
 
 
 async def handle_mode(_request: web.Request) -> web.Response:
@@ -431,7 +455,17 @@ def _empty_graph() -> dict[str, Any]:
     }
 
 
-async def handle_graph(_request: web.Request) -> web.Response:
+async def handle_graph(request: web.Request) -> web.Response:
+    ws = str(request.rel_url.query.get("workspace") or STATE["workspace"])
+    delay = float((STATE.get("graph_delay") or {}).get(ws) or 0)
+    if delay > 0:
+        await asyncio.sleep(delay)
+    if ws != STATE["workspace"] and request.rel_url.query.get("workspace"):
+        # Still return the requested workspace's empty bundle so a
+        # stale in-flight load can complete without rewriting active.
+        payload = _empty_graph()
+        payload["workspace"] = ws
+        return web.json_response(payload)
     return web.json_response(_empty_graph())
 
 
@@ -795,6 +829,20 @@ async def handle_e2e_seed(request: web.Request) -> web.Response:
         if isinstance(body.get("slideshow"), dict):
             _write_slideshow(body["slideshow"])
             STATE["show_slideshow"] = True
+        if body.get("reset_workspace"):
+            STATE["workspace"] = WS_A
+            STATE["hydrating"] = False
+            STATE["hydrate_delay"] = {}
+            STATE["graph_delay"] = {}
+            await _broadcast(_hello())
+        if isinstance(body.get("hydrate_delay"), dict):
+            STATE["hydrate_delay"] = {
+                str(k): float(v) for k, v in body["hydrate_delay"].items()
+            }
+        if isinstance(body.get("graph_delay"), dict):
+            STATE["graph_delay"] = {
+                str(k): float(v) for k, v in body["graph_delay"].items()
+            }
     return web.json_response({"ok": True, "e2e_mock": True})
 
 

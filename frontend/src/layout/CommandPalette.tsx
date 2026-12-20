@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TabSpec, Workspaces } from "../ws";
 import { disarmLeader, fireChord, listChords } from "../keys";
+import { switchWorkspace } from "../lib/workspaceSwitch";
 
 /**
  * ⌘K command palette (D5 — the novice's escape hatch): one place to
@@ -128,11 +129,7 @@ export default function CommandPalette({
         hint: p === workspaces.active ? "current" : undefined,
         run: () => {
           if (p === workspaces.active) return;
-          void fetch("/api/workspaces/switch", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ path: p }),
-          });
+          void switchWorkspace(p, { current: workspaces.active });
         },
       });
     }

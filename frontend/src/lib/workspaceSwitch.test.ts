@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  helloMatchesPendingSwitch,
+  onWorkspaceSwitchFailed,
+  onWorkspaceSwitching,
+  pendingWorkspacePath,
+  resetWorkspaceSwitchForTests,
+  settleWorkspaceSwitch,
+  switchWorkspace,
+} from "./workspaceSwitch.ts";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
+test("selecting a workspace paints immediately, before the slow switch returns", async () => {
+  resetWorkspaceSwitchForTests();
+  const painted: string[] = [];
+  onWorkspaceSwitching((path) => { painted.push(path); });
+  const gate = deferred<Response>();
+  const fetchFn = (async () => gate.promise) as typeof fetch;
+  const pending = switchWorkspace("/wiki/biocure", { current: "/wiki/home", fetchFn });
+  assert.deepEqual(painted, ["/wiki/biocure"]);
+  assert.equal(pendingWorkspacePath(), "/wiki/biocure");
+  gate.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+  const result = await pending;
+  assert.equal(result.ok, true);
+  settleWorkspaceSwitch("/wiki/biocure", false);
+  assert.equal(pendingWorkspacePath(), null);
+});
+
+test("progressive hydration stays pending until hello reports hydrating false", async () => {
+  resetWorkspaceSwitchForTests();
+  const fetchFn = (async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) as typeof fetch;
+  await switchWorkspace("/wiki/biocure", { current: "/wiki/home", fetchFn });
+  settleWorkspaceSwitch("/wiki/biocure", true);
+  assert.equal(pendingWorkspacePath(), "/wiki/biocure");
+  settleWorkspaceSwitch("/wiki/biocure", false);
+  assert.equal(pendingWorkspacePath(), null);
+});
+
+test("a failed switch reverts and reports the error", async () => {
+  resetWorkspaceSwitchForTests();
+  const failures: { previous: string | null; error: string }[] = [];
+  onWorkspaceSwitchFailed((_path, previous, error) => {
+    failures.push({ previous, error });
+  });
+  const fetchFn = (async () => new Response(JSON.stringify({ error: "nope" }), { status: 400 })) as typeof fetch;
+  const result = await switchWorkspace("/wiki/biocure", { current: "/wiki/home", fetchFn });
+  assert.equal(result.ok, false);
+  if (!result.ok && !result.stale) assert.equal(result.error, "nope");
+  assert.deepEqual(failures, [{ previous: "/wiki/home", error: "nope" }]);
+  assert.equal(pendingWorkspacePath(), null);
+});
+
+test("rapid A then B ignores the stale A response and settles on B", async () => {
+  resetWorkspaceSwitchForTests();
+  const painted: string[] = [];
+  onWorkspaceSwitching((path) => { painted.push(path); });
+  const gateA = deferred<Response>();
+  const gateB = deferred<Response>();
+  const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { path?: string };
+    if (body.path === "/wiki/a") return gateA.promise;
+    return gateB.promise;
+  }) as typeof fetch;
+
+  const first = switchWorkspace("/wiki/a", { current: "/wiki/home", fetchFn });
+  const second = switchWorkspace("/wiki/b", { current: "/wiki/a", fetchFn });
+  assert.deepEqual(painted, ["/wiki/a", "/wiki/b"]);
+  assert.equal(helloMatchesPendingSwitch("/wiki/a"), false);
+  assert.equal(helloMatchesPendingSwitch("/wiki/b"), true);
+
+  gateA.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+  const stale = await first;
+  assert.equal(stale.ok, false);
+  if (!stale.ok) assert.equal(stale.stale, true);
+  assert.equal(pendingWorkspacePath(), "/wiki/b");
+
+  gateB.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+  const latest = await second;
+  assert.equal(latest.ok, true);
+  settleWorkspaceSwitch("/wiki/b", false);
+  assert.equal(pendingWorkspacePath(), null);
+});

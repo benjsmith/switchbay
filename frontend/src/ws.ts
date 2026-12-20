@@ -85,6 +85,9 @@ export type Hello = {
   /** The daemon's focused thread — hydrate the rail from it without a
    *  /api/threads round-trip. null on a fresh workspace. */
   thread_id?: string | null;
+  /** True on the hello that lands as soon as the active workspace
+   *  changes; a later hello with this false means hydrate finished. */
+  hydrating?: boolean;
   web_policy?: { enabled: boolean; admin_allows: boolean; requested?: boolean; workspace?: string };
   act_policy?: {
     browser: boolean;
