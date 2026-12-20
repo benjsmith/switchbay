@@ -343,6 +343,10 @@ async def handle_settings_get(_request: web.Request) -> web.Response:
         "rail_history_path": "/tmp",
         "workspace_synced": None,
         "desk_max_live_workers": STATE["desk_max_live_workers"],
+        "voice_engine": "auto",
+        "voice_stt_model": STATE.get("voice_stt_model", "large-v3-turbo-q5_0"),
+        "voice_silence_complete_ms": 1100,
+        "voice_silence_incomplete_ms": 2300,
         "requested": STATE["desk_max_live_workers"],
         "min": 4,
         "default": 8,
@@ -369,6 +373,10 @@ async def handle_settings_post(request: web.Request) -> web.Response:
         except (TypeError, ValueError):
             n = 8
         STATE["desk_max_live_workers"] = max(4, min(8, n))
+    if "voice_stt_model" in (body or {}):
+        STATE["voice_stt_model"] = str(body["voice_stt_model"])
+    if "voice_engine" in (body or {}):
+        STATE["voice_engine"] = str(body["voice_engine"])
     return await handle_settings_get(request)
 
 
@@ -469,6 +477,22 @@ async def handle_json(request: web.Request) -> web.Response:
             "config": {}, "install": None,
             "candidates": [], "installed": [], "servers": [],
             "backends": {},
+        })
+    if path.startswith("/api/voice/models"):
+        return web.json_response({
+            "extra": False,
+            "stt_ready": False,
+            "tts_ready": False,
+            "download_allowed": False,
+            "stt_model": STATE.get("voice_stt_model", "large-v3-turbo-q5_0"),
+            "models": [
+                {"id": "large-v3-turbo-q5_0", "installed": False, "size": 574041195, "default": True},
+                {"id": "small-q5_1", "installed": False, "size": 190085487, "default": False},
+                {"id": "base-q5_1", "installed": False, "size": 59707625, "default": False},
+            ],
+            "download": {
+                "state": "idle", "file": "", "received": 0, "total": 0, "error": None,
+            },
         })
     if path.startswith("/api/settings"):
         return web.json_response({"orchestration_preference": 0.5})

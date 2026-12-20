@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { lockedUrl, statusReason, type SyncStatus } from "../lib/threadShare";
 
+function backendLabel(name: string): string {
+  if (name === "e2ee") return "End-to-end encrypted";
+  if (name === "teams") return "Microsoft Teams";
+  if (name === "slack") return "Slack";
+  return name;
+}
+
 export default function ThreadSyncSettings({ open }: { open: boolean }) {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [url, setUrl] = useState("");
@@ -23,6 +30,8 @@ export default function ThreadSyncSettings({ open }: { open: boolean }) {
   if (!open) return null;
   const reason = status ? statusReason(status) : "";
   const locked = Boolean(status?.lock);
+  const backends = status?.backends ?? ["e2ee", "teams", "slack"];
+  const backendChoices = backends.includes(backend) ? backends : [backend, ...backends];
 
   const save = async () => {
     if (!status) return;
@@ -57,28 +66,34 @@ export default function ThreadSyncSettings({ open }: { open: boolean }) {
         unless you share a trace.
       </p>
       {reason && <p className="sy-share-note">{reason}</p>}
-      <label className="sy-share-label">
-        Backend
-        <select
-          value={backend}
-          disabled={locked}
-          onChange={(event) => setBackend(event.target.value)}
-        >
-          {(status?.backends ?? ["e2ee", "teams", "slack"]).map((name) => (
-            <option key={name} value={name}>{name}</option>
-          ))}
-        </select>
-      </label>
-      <label className="sy-share-label">
-        Sync server URL
-        <input
-          value={url}
-          disabled={locked}
-          onChange={(event) => setUrl(event.target.value)}
-          placeholder="https://sync.example"
-        />
-      </label>
-      <button type="button" className="sy-share-action" onClick={() => void save()}>
+      <div className="sy-settings-fields">
+        <label className="sy-settings-field" htmlFor="sy-thread-sync-backend">
+          <span className="sy-settings-field-label">Backend</span>
+          <select
+            id="sy-thread-sync-backend"
+            className="sy-settings-input"
+            value={backend}
+            disabled={locked}
+            onChange={(event) => setBackend(event.target.value)}
+          >
+            {backendChoices.map((name) => (
+              <option key={name} value={name}>{backendLabel(name)}</option>
+            ))}
+          </select>
+        </label>
+        <label className="sy-settings-field" htmlFor="sy-thread-sync-url">
+          <span className="sy-settings-field-label">Sync server URL</span>
+          <input
+            id="sy-thread-sync-url"
+            className="sy-settings-input"
+            value={url}
+            disabled={locked}
+            onChange={(event) => setUrl(event.target.value)}
+            placeholder="https://sync.example"
+          />
+        </label>
+      </div>
+      <button type="button" className="sy-confirm-btn" onClick={() => void save()}>
         Save sync settings
       </button>
       {message && <p className="sy-share-note">{message}</p>}

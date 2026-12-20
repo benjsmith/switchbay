@@ -275,6 +275,9 @@ async def test_download_endpoint_honours_enterprise_flag(tmp_path, monkeypatch):
         payload = await status.json()
         assert payload["download_allowed"] is False
         assert payload["local_ready"] is False
+        ids = [row["id"] for row in payload["models"]]
+        assert ids == ["large-v3-turbo-q5_0", "small-q5_1", "base-q5_1"]
+        assert payload["stt_model"] in ids
 
 
 def test_settings_voice_engine_round_trip(tmp_path, monkeypatch):
