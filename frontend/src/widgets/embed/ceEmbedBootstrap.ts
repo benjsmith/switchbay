@@ -16,6 +16,7 @@
 
 import { guardCeModal, guardCeSidebar, routeCeSplit, widenCePageEditor } from "./ceHostBridge.ts";
 import { isSwitchbayReservedApi } from "./embedMount.ts";
+import { lockCeEmbedHost, releaseCeEmbedHost } from "./ceEmbedHostLayout.ts";
 export type CeEmbedOptions = {
   embed: true;
   dataUrl: string;
@@ -148,6 +149,9 @@ export function loadCss(href: string): HTMLLinkElement {
   link.href = href;
   link.dataset.syCeEmbedCss = href;
   document.head.appendChild(link);
+  // CE main.css applies body { display:flex } as soon as it loads.
+  // Lock the host immediately — do not wait for data.json.
+  lockCeEmbedHost();
   return link;
 }
 
@@ -164,16 +168,7 @@ function installPublicBase(publicBase: string): void {
     if (isSwitchbayReservedApi(p)) return p;
     return `${base}${p}`;
   };
-  try {
-    document.documentElement.dataset.syHost = "1";
-  } catch {
-    /* ignore */
-  }
-  try {
-    document.body.classList.add("sy-embed-hosting");
-  } catch {
-    /* ignore */
-  }
+  lockCeEmbedHost();
 }
 
 /**
@@ -374,11 +369,7 @@ export async function mountCeAtlas(
         /* ignore */
       }
       releaseFetch();
-      try {
-        document.body.classList.remove("sy-embed-hosting", "hosted");
-      } catch {
-        /* ignore */
-      }
+      releaseCeEmbedHost();
     },
   };
 }

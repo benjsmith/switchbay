@@ -19,6 +19,7 @@ import {
 } from "./ceEmbedBootstrap.ts";
 import { bindCeReplay } from "./ceHostBridge.ts";
 import { renderSidebarShell, workspaceLabel } from "./ceSidebarHeader.ts";
+import { lockCeEmbedHost, releaseCeEmbedHost } from "./ceEmbedHostLayout.ts";
 
 export type CeMountPoints = {
   sidebar?: HTMLElement | null;
@@ -242,13 +243,20 @@ class CeEmbedSession {
     this.bootPromise = (async () => {
       this.setState({ status: "loading" });
       try {
+        // Pin host layout before any wait. A prior session may have
+        // left CE's stylesheet linked; waitForCeHealthy can sit for a
+        // long time while a large wiki viewer rebuilds.
+        lockCeEmbedHost();
         // Reuse bootstrap loader (CSS/scripts + fetch shim + public base).
         // mountCeAtlas with a throwaway off-DOM node is heavy; load via
         // a dedicated path: import bootstrap internals.
-        const { prepareSession } = await import("./ceEmbedBootstrap.ts");
+        const { prepareSession, loadCss } = await import("./ceEmbedBootstrap.ts");
+        loadCss("/embed/ce/static/main.css");
+        lockCeEmbedHost();
         let prepared: Awaited<ReturnType<typeof prepareSession>> | null = null;
         for (let attempt = 1; !prepared; attempt++) {
           await waitForCeHealthy();
+          lockCeEmbedHost();
           try {
             prepared = await prepareSession({
               embed: true,
@@ -583,11 +591,7 @@ class CeEmbedSession {
     } catch {
       /* ignore */
     }
-    try {
-      document.body.classList.remove("sy-embed-hosting", "hosted");
-    } catch {
-      /* ignore */
-    }
+    releaseCeEmbedHost();
     this.setState({ status: "idle" });
   }
 }
