@@ -74,6 +74,25 @@ test("a completed switch stops gating later hellos", async () => {
   assert.equal(helloMatchesPendingSwitch("/wiki/other"), true);
 });
 
+test("a 409 switch reverts instead of sticking on Loading", async () => {
+  resetWorkspaceSwitchForTests();
+  const failures: string[] = [];
+  onWorkspaceSwitchFailed((_path, _previous, error) => { failures.push(error); });
+  const fetchFn = (async () => new Response(JSON.stringify({ stale: true }), { status: 409 })) as typeof fetch;
+  const result = await switchWorkspace("/wiki/biocure", { current: "/wiki/home", fetchFn });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.stale, undefined);
+  assert.deepEqual(failures, ["stale switch"]);
+  assert.equal(pendingWorkspacePath(), null);
+});
+
+test("a daemon restart resets hello ordering", () => {
+  resetWorkspaceSwitchForTests();
+  assert.equal(helloMatchesPendingSwitch("/wiki/home", 4, "boot-a"), true);
+  assert.equal(helloMatchesPendingSwitch("/wiki/home", 1, "boot-a"), false);
+  assert.equal(helloMatchesPendingSwitch("/wiki/home", 1, "boot-b"), true);
+});
+
 test("rapid A then B ignores the stale A response and settles on B", async () => {
   resetWorkspaceSwitchForTests();
   const painted: string[] = [];

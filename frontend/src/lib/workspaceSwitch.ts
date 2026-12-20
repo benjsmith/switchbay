@@ -28,6 +28,18 @@ const PENDING_MS = 10_000;
 
 let seq = 0;
 let lastHelloSeq = 0;
+let lastBootId = "";
+const clientId = (() => {
+  try {
+    const existing = sessionStorage.getItem("sy:workspace-switch-client");
+    if (existing) return existing;
+    const next = crypto.randomUUID();
+    sessionStorage.setItem("sy:workspace-switch-client", next);
+    return next;
+  } catch {
+    return `tab-${Math.random().toString(16).slice(2)}`;
+  }
+})();
 let state: SwitchState = { kind: "idle" };
 let inflight: Promise<void> | null = null;
 let queued: { path: string; current: string | null; fetchFn: typeof fetch; seq: number } | null = null;
@@ -105,11 +117,20 @@ export function settleWorkspaceSwitch(workspace: string, hydrating?: boolean): v
   state = { kind: "idle" };
 }
 
+export function noteDaemonBoot(bootId?: string | null): void {
+  const next = String(bootId || "");
+  if (!next || next === lastBootId) return;
+  lastBootId = next;
+  lastHelloSeq = 0;
+}
+
 export function helloMatchesPendingSwitch(
   workspace: string,
   switchSeq?: number | null,
+  bootId?: string | null,
 ): boolean {
   expirePending();
+  noteDaemonBoot(bootId);
   if (typeof switchSeq === "number") {
     if (switchSeq < lastHelloSeq) return false;
     lastHelloSeq = Math.max(lastHelloSeq, switchSeq);
@@ -140,10 +161,12 @@ async function postSwitch(
     const r = await fetchFn("/api/workspaces/switch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, seq: mySeq }),
+      body: JSON.stringify({ path, seq: mySeq, client_id: clientId }),
     });
     if (mySeq !== seq) return { ok: false, seq: mySeq, stale: true };
-    if (r.status === 409) return { ok: false, seq: mySeq, stale: true };
+    if (r.status === 409) {
+      return failCurrent(path, mySeq, "stale switch");
+    }
     if (!r.ok) {
       const body = await r.json().catch(() => ({} as { error?: string }));
       return failCurrent(path, mySeq, body.error ?? `HTTP ${r.status}`);
@@ -194,6 +217,7 @@ export async function switchWorkspace(
 export function resetWorkspaceSwitchForTests(): void {
   seq = 0;
   lastHelloSeq = 0;
+  lastBootId = "";
   state = { kind: "idle" };
   inflight = null;
   queued = null;

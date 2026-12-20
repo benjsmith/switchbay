@@ -161,6 +161,7 @@ export default function App() {
   const [workspaceHydrating, setWorkspaceHydrating] = useState(false);
   const workspaceHydratingRef = useRef(false);
   workspaceHydratingRef.current = workspaceHydrating;
+  const suppressRailHydrateRef = useRef(false);
   const switchSnapshotRef = useRef<{
     workspace: string;
     workspaces: Workspaces;
@@ -714,6 +715,7 @@ export default function App() {
       focusedWsRef.current = snap.workspace;
       focusedThreadRef.current = snap.thread;
       focusedThreadKindRef.current = snap.kind;
+      suppressRailHydrateRef.current = true;
       setWorkspace(snap.workspace);
       setWorkspacesState(snap.workspaces);
       setFocusedThread(snap.thread);
@@ -817,7 +819,7 @@ export default function App() {
         window.dispatchEvent(new CustomEvent("sy:agent-activity"));
       }
       if (msg.type === "hello") {
-        if (!helloMatchesPendingSwitch(msg.workspace, msg.switch_seq)) return;
+        if (!helloMatchesPendingSwitch(msg.workspace, msg.switch_seq, msg.boot_id)) return;
         bindWebPolicy(msg.workspace, msg.web_policy);
         bindActPolicy(msg.workspace, msg.act_policy);
         // Just set the workspace; the [workspace] reset effect below
@@ -2289,16 +2291,16 @@ export default function App() {
 
   const onSubmit = (text: string, opts: {
     n: number; preference?: number; threadId?: string | null; workspace?: string | null;
-  }) => {
+  }): boolean => {
     if (workspaceHydratingRef.current) {
       toast("Workspace is still loading.");
-      return;
+      return false;
     }
     if (/^\/permissions\b/i.test(text.trim())) {
       window.dispatchEvent(new CustomEvent("sy:open-settings", {
         detail: { section: "permissions" },
       }));
-      return;
+      return true;
     }
     const aimed = opts.threadId || "";
     if (!aimed || aimed === focusedThreadRef.current) {
@@ -2314,6 +2316,7 @@ export default function App() {
     if (opts.threadId) payload.thread_id = opts.threadId;
     if (opts.workspace) payload.workspace = opts.workspace;
     socketRef.current?.send(payload);
+    return true;
   };
 
   /** Drop displayed rail entries to match the daemon-side reset.
@@ -2658,6 +2661,10 @@ export default function App() {
    *  first turn creates one (RUN_STARTED adopts it). */
   useEffect(() => {
     if (!workspace) return;
+    if (suppressRailHydrateRef.current) {
+      suppressRailHydrateRef.current = false;
+      return;
+    }
     let cancelled = false;
     const helloTid = focusedThreadRef.current;
     if (helloTid) hydrateThread(helloTid); // paint fast; kind resolves below

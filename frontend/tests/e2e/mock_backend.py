@@ -31,6 +31,7 @@ STATE: dict[str, Any] = {
     "hydrate_delay": {},
     "graph_delay": {},
     "fail_switch": set(),
+    "rail_events": [],
     "emit_stale_hello": False,
     "act": {
         WS_A: {"browser": False, "computer": False},
@@ -585,7 +586,10 @@ async def handle_json(request: web.Request) -> web.Response:
     if path.startswith("/api/threads"):
         return await handle_threads(request)
     if path.startswith("/api/rail/events"):
-        return web.json_response({"events": [], "has_more": False})
+        return web.json_response({
+            "events": list(STATE.get("rail_events") or []),
+            "has_more": False,
+        })
     if path.startswith("/api/runs"):
         return web.json_response({"runs": []})
     if path.startswith("/api/permission/pending"):
@@ -846,7 +850,10 @@ async def handle_e2e_seed(request: web.Request) -> web.Response:
             STATE["hydrating"] = False
             STATE["hydrate_delay"] = {}
             STATE["graph_delay"] = {}
+            STATE["rail_events"] = []
             await _broadcast(_hello())
+        if isinstance(body.get("rail_events"), list):
+            STATE["rail_events"] = body["rail_events"]
         if isinstance(body.get("hydrate_delay"), dict):
             STATE["hydrate_delay"] = {
                 str(k): float(v) for k, v in body["hydrate_delay"].items()

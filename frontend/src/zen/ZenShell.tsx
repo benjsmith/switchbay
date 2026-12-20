@@ -58,7 +58,7 @@ type Props = {
   entries: RailEntry[];
   onSubmit: (text: string, opts: {
     n: number; preference?: number; threadId?: string | null; workspace?: string | null;
-  }) => void;
+  }) => boolean | void;
   focusedThread: string | null;
   focusedThreadKind: string | null;
   onSwitchThread: (threadId: string, kind: string) => void;
