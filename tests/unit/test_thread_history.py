@@ -98,6 +98,40 @@ def test_revive_by_index_id_prefix_and_name(workspace):
     assert alpha in live_ids
 
 
+def test_revive_by_all_digit_id_prefix(workspace, monkeypatch):
+    digit_id = "5399459" + "a" * 25
+    other_id = "b" * 32
+    ids = iter((digit_id, other_id))
+
+    class _FixedUUID:
+        def __init__(self, hex_id: str) -> None:
+            self.hex = hex_id
+
+    monkeypatch.setattr(
+        conversations.uuid, "uuid4", lambda: _FixedUUID(next(ids)),
+    )
+    alpha = _thread(workspace, "Digit prefix", "digit notes")
+    beta = _thread(workspace, "Other thread", "other notes")
+    assert alpha == digit_id
+    assert beta == other_id
+    conversations.archive_thread(workspace, alpha)
+    time.sleep(0.01)
+    conversations.archive_thread(workspace, beta)
+    listed = conversations.list_archived_threads(workspace)
+    listed_ids = [row["thread_id"] for row in listed]
+
+    by_index = conversations.resolve_archived_target(
+        workspace, "1", listed_ids=listed_ids,
+    )
+    assert by_index["thread_id"] == listed_ids[0]
+
+    by_prefix = conversations.resolve_archived_target(workspace, "5399459")
+    assert by_prefix["thread_id"] == digit_id
+
+    with pytest.raises(ValueError, match="no archived thread"):
+        conversations.resolve_archived_target(workspace, "6925531")
+
+
 def test_parse_thread_history_args():
     assert parse_thread_history_args("") == {"action": "list", "target": ""}
     assert parse_thread_history_args("list") == {"action": "list", "target": ""}

@@ -715,7 +715,9 @@ def resolve_archived_target(
     """Resolve a revive target to one archived thread.
 
     Accepts a 1-based list index, a thread id or unique id prefix, or a
-    short name (quoted or unquoted, case-insensitive).
+    short name (quoted or unquoted, case-insensitive). An all-digit
+    target is a list index when it is in range; otherwise it is tried
+    as an id prefix, because hex thread ids can start with digits.
     """
     raw = _unquote_history_target(target)
     if not raw:
@@ -725,13 +727,13 @@ def resolve_archived_target(
     if raw.isdigit():
         index = int(raw)
         ids = listed_ids if listed_ids is not None else [row["thread_id"] for row in archived]
-        if index < 1 or index > len(ids):
-            raise ValueError(f"no archived thread at list number {index}")
-        tid = ids[index - 1]
-        row = by_id.get(tid)
-        if row is None:
-            raise ValueError(f"list number {index} is no longer archived")
-        return row
+        if 1 <= index <= len(ids):
+            tid = ids[index - 1]
+            row = by_id.get(tid)
+            if row is not None:
+                return row
+        # Out of range, or the listed row is no longer archived: the
+        # same digits may be a thread-id prefix.
     needle = raw.lower()
     prefix_hits = [
         row for row in archived

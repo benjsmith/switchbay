@@ -21,6 +21,11 @@ Works with curiosity-engine v1.11.1
   command failed. `sync-server --help` also showed a stub usage line
   instead of the server's flags. The nested `sync-server` parser now
   receives those arguments, including `--help`.
+- **`/thread-history revive` accepts an all-digit thread id prefix.**
+  Hex thread ids can start with seven decimal digits. Revive treated
+  any all-digit target as a list number and refused a prefix such as
+  `5399459`. A number that is not a current list index is now matched
+  as an id prefix.
 
 ## 2026-12-20 — v0.38.0
 
