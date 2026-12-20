@@ -51,6 +51,8 @@ async function seedDelays(): Promise<void> {
       reset_workspace: true,
       hydrate_delay: { [MOCK_LARGE]: 2.0 },
       graph_delay: { [MOCK_LARGE]: 2.0 },
+      fail_switch: [],
+      emit_stale_hello: true,
     }),
   });
   expect(r.ok).toBe(true);
@@ -127,4 +129,25 @@ test("rapid workspace switches settle on the latest choice", async ({ page }) =>
   await expect(trigger).not.toContainText("switchbay-e2e-biocure");
   const health = await page.evaluate(async () => (await fetch("/api/health")).json());
   expect(health.workspace).toBe(MOCK_WS_B);
+});
+
+test("a failed switch restores the previous workspace and transcript", async ({ page }) => {
+  await gotoPower(page);
+  const trigger = page.locator(".sy-ws-trigger");
+  const rail = page.locator(".sy-rail-stream");
+  await expect(rail).toBeVisible();
+  const before = await rail.innerText();
+  const seed = await fetch(`${BASE}/api/e2e/seed`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ fail_switch: [MOCK_LARGE] }),
+  });
+  expect(seed.ok).toBe(true);
+  await pickWorkspace(page, MOCK_LARGE);
+  await expect(page.locator(".sy-toast")).toContainText("workspace switch failed");
+  await expect(trigger).toContainText("switchbay-e2e-mock-ws");
+  await expect(trigger).not.toContainText("Loading…");
+  await expect(trigger).not.toContainText("switchbay-e2e-biocure");
+  await expect(rail).not.toContainText("Loading workspace");
+  expect(await rail.innerText()).toBe(before);
 });

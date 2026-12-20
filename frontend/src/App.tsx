@@ -161,6 +161,13 @@ export default function App() {
   const [workspaceHydrating, setWorkspaceHydrating] = useState(false);
   const workspaceHydratingRef = useRef(false);
   workspaceHydratingRef.current = workspaceHydrating;
+  const switchSnapshotRef = useRef<{
+    workspace: string;
+    workspaces: Workspaces;
+    entries: RailEntry[];
+    thread: string | null;
+    kind: string | null;
+  } | null>(null);
   // Persist every workspace state transition so the next reload's
   // dropdown is hot from the first paint.
   useEffect(() => {
@@ -168,6 +175,10 @@ export default function App() {
   }, [workspace, workspacesState]);
   const [activeTab, setActiveTab] = useState<string | null>(null);
   const [entries, setEntries] = useState<RailEntry[]>([]);
+  const entriesRef = useRef<RailEntry[]>([]);
+  entriesRef.current = entries;
+  const workspacesStateRef = useRef(cachedInit.workspaces);
+  workspacesStateRef.current = workspacesState;
   // Permission cards NOT owned by the focused thread — external CLI
   // sessions (bench runs, scripts) and background threads. Rendered in
   // the rail's pinned "outside this thread" strip, never the
@@ -670,6 +681,15 @@ export default function App() {
   // Hello and graph/wiki hydration follow; a failed switch reverts.
   useEffect(() => {
     const applyPath = (path: string) => {
+      if (!switchSnapshotRef.current) {
+        switchSnapshotRef.current = {
+          workspace: focusedWsRef.current,
+          workspaces: workspacesStateRef.current,
+          entries: entriesRef.current,
+          thread: focusedThreadRef.current,
+          kind: focusedThreadKindRef.current,
+        };
+      }
       focusedWsRef.current = path;
       focusedThreadRef.current = null;
       setFocusedThread(null);
@@ -677,6 +697,7 @@ export default function App() {
       setFocusedThreadKind(null);
       setWorkspace(path);
       setWorkspacesState((cur) => ({ ...cur, active: path }));
+      workspaceHydratingRef.current = true;
       setWorkspaceHydrating(true);
       setEntries([{
         id: ++idRef.current,
@@ -684,12 +705,36 @@ export default function App() {
         text: `Loading workspace ${path.split("/").filter(Boolean).pop() ?? path}…`,
       }]);
     };
+    const restoreSnapshot = () => {
+      const snap = switchSnapshotRef.current;
+      switchSnapshotRef.current = null;
+      workspaceHydratingRef.current = false;
+      setWorkspaceHydrating(false);
+      if (!snap) return;
+      focusedWsRef.current = snap.workspace;
+      focusedThreadRef.current = snap.thread;
+      focusedThreadKindRef.current = snap.kind;
+      setWorkspace(snap.workspace);
+      setWorkspacesState(snap.workspaces);
+      setFocusedThread(snap.thread);
+      setFocusedThreadKind(snap.kind);
+      setEntries(snap.entries);
+    };
     const offStart = onWorkspaceSwitching((path) => { applyPath(path); });
-    const offFail = onWorkspaceSwitchFailed((_path, previous, error) => {
+    const offFail = onWorkspaceSwitchFailed((_path, _previous, error) => {
       toast(`workspace switch failed: ${error}`, { err: true });
-      setWorkspaceHydrating(false);
-      if (previous) applyPath(previous);
-      setWorkspaceHydrating(false);
+      restoreSnapshot();
+      void fetch("/api/workspaces")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((b) => {
+          if (!b?.active) return;
+          setWorkspacesState(b as Workspaces);
+          if (!sameWorkspace(focusedWsRef.current, String(b.active))) {
+            focusedWsRef.current = String(b.active);
+            setWorkspace(String(b.active));
+          }
+        })
+        .catch(() => { /* snapshot already restored the last painted state */ });
     });
     return () => { offStart(); offFail(); };
   }, []);
@@ -772,7 +817,7 @@ export default function App() {
         window.dispatchEvent(new CustomEvent("sy:agent-activity"));
       }
       if (msg.type === "hello") {
-        if (!helloMatchesPendingSwitch(msg.workspace)) return;
+        if (!helloMatchesPendingSwitch(msg.workspace, msg.switch_seq)) return;
         bindWebPolicy(msg.workspace, msg.web_policy);
         bindActPolicy(msg.workspace, msg.act_policy);
         // Just set the workspace; the [workspace] reset effect below
@@ -831,8 +876,10 @@ export default function App() {
             .then((scheduled) => { if (!scheduled) setWalkthroughSettled(true); });
         }
         const stillHydrating = msg.hydrating === true;
+        workspaceHydratingRef.current = stillHydrating;
         setWorkspaceHydrating(stillHydrating);
         settleWorkspaceSwitch(msg.workspace, stillHydrating);
+        if (!stillHydrating) switchSnapshotRef.current = null;
       } else if (msg.type === "notice") {
         if (msg.workspace && !sameWorkspace(msg.workspace, focusedWsRef.current)) return;
         if (msg.run_id && (
@@ -2243,6 +2290,10 @@ export default function App() {
   const onSubmit = (text: string, opts: {
     n: number; preference?: number; threadId?: string | null; workspace?: string | null;
   }) => {
+    if (workspaceHydratingRef.current) {
+      toast("Workspace is still loading.");
+      return;
+    }
     if (/^\/permissions\b/i.test(text.trim())) {
       window.dispatchEvent(new CustomEvent("sy:open-settings", {
         detail: { section: "permissions" },

@@ -30,6 +30,8 @@ STATE: dict[str, Any] = {
     "hydrating": False,
     "hydrate_delay": {},
     "graph_delay": {},
+    "fail_switch": set(),
+    "emit_stale_hello": False,
     "act": {
         WS_A: {"browser": False, "computer": False},
         WS_B: {"browser": False, "computer": False},
@@ -171,6 +173,7 @@ def _hello() -> dict[str, Any]:
         },
         "thread_id": "th-e2e",
         "hydrating": bool(STATE.get("hydrating")),
+        "switch_seq": int(STATE.get("switch_seq") or 0),
         "web_policy": _policy(ws),
         "act_policy": _act(ws),
     }
@@ -397,12 +400,19 @@ async def _finish_hydrate(seq: int, path: str) -> None:
     delay = float((STATE.get("hydrate_delay") or {}).get(path) or 0)
     if delay > 0:
         await asyncio.sleep(delay)
-    if int(STATE.get("switch_seq") or 0) != seq:
+    stale = int(STATE.get("switch_seq") or 0) != seq or STATE["workspace"] != path
+    if stale and not STATE.get("emit_stale_hello"):
         return
-    if STATE["workspace"] != path:
+    if not stale:
+        STATE["hydrating"] = False
+        await _broadcast(_hello())
         return
-    STATE["hydrating"] = False
-    await _broadcast(_hello())
+    hello = _hello()
+    hello["workspace"] = path
+    hello["workspaces"] = {**hello["workspaces"], "active": path}
+    hello["hydrating"] = False
+    hello["switch_seq"] = seq
+    await _broadcast(hello)
 
 
 async def handle_workspaces_switch(request: web.Request) -> web.Response:
@@ -411,6 +421,8 @@ async def handle_workspaces_switch(request: web.Request) -> web.Response:
     except json.JSONDecodeError:
         body = {}
     path = str((body or {}).get("path") or WS_A)
+    if path in (STATE.get("fail_switch") or set()):
+        return web.json_response({"error": "switch refused"}, status=400)
     STATE["switch_seq"] = int(STATE.get("switch_seq") or 0) + 1
     seq = int(STATE["switch_seq"])
     STATE["workspace"] = path
@@ -843,6 +855,10 @@ async def handle_e2e_seed(request: web.Request) -> web.Response:
             STATE["graph_delay"] = {
                 str(k): float(v) for k, v in body["graph_delay"].items()
             }
+        if isinstance(body.get("fail_switch"), list):
+            STATE["fail_switch"] = {str(p) for p in body["fail_switch"]}
+        if "emit_stale_hello" in body:
+            STATE["emit_stale_hello"] = bool(body.get("emit_stale_hello"))
     return web.json_response({"ok": True, "e2e_mock": True})
 
 

@@ -88,6 +88,7 @@ export type Hello = {
   /** True on the hello that lands as soon as the active workspace
    *  changes; a later hello with this false means hydrate finished. */
   hydrating?: boolean;
+  switch_seq?: number;
   web_policy?: { enabled: boolean; admin_allows: boolean; requested?: boolean; workspace?: string };
   act_policy?: {
     browser: boolean;

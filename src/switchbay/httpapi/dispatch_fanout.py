@@ -39,6 +39,7 @@ async def _dispatch_fanout(
     goes through `orchestration.execute` so bounds, persistence, and
     failure handling match Auto DAGs; the plan is the historical
     fixed-fanout shape (`output_contract: concat`)."""
+    await _daemon_ns.await_workspace_hydrate(app)
     pid = _daemon_ns._resolve_default_provider()
     try:
         provider = llmgateway.get(pid)

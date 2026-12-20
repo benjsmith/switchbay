@@ -87,6 +87,7 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
 
                 mtype = data.get("type")
                 if mtype == "user_input":
+                    await _daemon_ns.await_workspace_hydrate(request.app)
                     raw_text = str(data.get("text", ""))
                     raw_n = data.get("n")
                     fanout_n = 0

@@ -102,15 +102,26 @@ from .httpapi.fs_page import (
 
 from .httpapi.workspace_lifecycle import (
     _activate,
+    _await_task,
     _broadcast_hello,
+    _ce_retarget_lock,
     _hydrate_workspace,
+    _log_workspace_switch,
     _migrate_figures,
     _migrate_legacy_decks,
+    _mirror_workspace_skills,
     _ensure_rail_history_location,
+    _restore_dest_thread,
+    _restore_reviews_tab,
+    _retarget_ce_viewer,
+    _run_hydrate_steps,
+    _seed_workspace_plan,
     _switch_current,
     _switch_seq,
     _warm_curation_history,
+    _workspace_lock,
     _desk_live_view,
+    await_workspace_hydrate,
 )
 
 from .httpapi.settings import (

@@ -110,7 +110,18 @@ async def handle_workspaces_switch(request: web.Request) -> web.Response:
         require(path)
     except TrustBoundaryError as exc:
         return web.json_response({"error": str(exc)}, status=400)
-    await _daemon_ns._activate(request.app, path)
+    lock = request.app.setdefault("workspace_switch_lock", asyncio.Lock())
+    async with lock:
+        client_seq = body.get("seq")
+        if isinstance(client_seq, int):
+            last = int(request.app.get("workspace_client_seq") or 0)
+            if client_seq < last:
+                return web.json_response(
+                    {"ok": False, "stale": True, "error": "stale switch"},
+                    status=409,
+                )
+            request.app["workspace_client_seq"] = client_seq
+        await _daemon_ns._activate(request.app, path)
     return web.json_response({"ok": True, "workspaces": workspaces.load()})
 
 async def handle_db_introspect(request: web.Request) -> web.Response:

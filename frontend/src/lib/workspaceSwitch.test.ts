@@ -56,6 +56,24 @@ test("a failed switch reverts and reports the error", async () => {
   assert.equal(pendingWorkspacePath(), null);
 });
 
+test("hello paths match after trailing-slash normalization", async () => {
+  resetWorkspaceSwitchForTests();
+  const gate = deferred<Response>();
+  const fetchFn = (async () => gate.promise) as typeof fetch;
+  const pending = switchWorkspace("/wiki/biocure/", { current: "/wiki/home", fetchFn });
+  assert.equal(helloMatchesPendingSwitch("/wiki/biocure"), true);
+  assert.equal(helloMatchesPendingSwitch("/wiki/other"), false);
+  gate.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+  await pending;
+});
+
+test("a completed switch stops gating later hellos", async () => {
+  resetWorkspaceSwitchForTests();
+  const fetchFn = (async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) as typeof fetch;
+  await switchWorkspace("/wiki/biocure", { current: "/wiki/home", fetchFn });
+  assert.equal(helloMatchesPendingSwitch("/wiki/other"), true);
+});
+
 test("rapid A then B ignores the stale A response and settles on B", async () => {
   resetWorkspaceSwitchForTests();
   const painted: string[] = [];

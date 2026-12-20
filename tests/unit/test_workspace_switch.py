@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import time
+import threading
 from pathlib import Path
 
 import pytest
@@ -30,28 +30,28 @@ def home(tmp_path: Path, monkeypatch) -> Path:
     return h
 
 
-def _workspace(home: Path, name: str) -> Path:
+def _workspace(home: Path, name: str) -> tuple[Path, str]:
     ws = home / name
     (ws / "wiki").mkdir(parents=True)
     (ws / "wiki" / "index.md").write_text(f"# {name}\n", encoding="utf-8")
     with conversations._connect(ws):
         pass
-    conversations.new_thread(ws)
+    tid = conversations.new_thread(ws, title=name)
     workspaces.register(ws, set_active=False)
-    return ws
+    return ws, tid
 
 
 @pytest.fixture
-def workspaces_pair(home: Path) -> tuple[Path, Path]:
-    a = _workspace(home, "alpha")
-    b = _workspace(home, "biocure")
+def workspaces_pair(home: Path) -> tuple[Path, Path, str, str]:
+    a, a_tid = _workspace(home, "alpha")
+    b, b_tid = _workspace(home, "biocure")
     workspaces.register(a, set_active=True)
-    return a, b
+    return a, b, a_tid, b_tid
 
 
 @pytest.fixture
-async def client(workspaces_pair: tuple[Path, Path]):
-    start, _dest = workspaces_pair
+async def client(workspaces_pair: tuple[Path, Path, str, str]):
+    start, _dest, _a, _b = workspaces_pair
     app = daemon.build_app(start)
     app.on_startup.clear()
     async with TestServer(app) as server:
@@ -59,69 +59,129 @@ async def client(workspaces_pair: tuple[Path, Path]):
             yield c, app
 
 
-def _slow_thread_lookup(monkeypatch, delay: float = 1.2) -> None:
+def _gate_thread_lookup(monkeypatch, gate: threading.Event, target: Path) -> None:
     real = conversations.active_thread_id
 
-    def slow(workspace: Path) -> str | None:
-        time.sleep(delay)
+    def gated(workspace: Path) -> str | None:
+        if Path(workspace).resolve() == target.resolve():
+            gate.wait(timeout=5)
         return real(workspace)
 
-    monkeypatch.setattr(conversations, "active_thread_id", slow)
-    monkeypatch.setattr(daemon.conversations, "active_thread_id", slow)
+    monkeypatch.setattr(conversations, "active_thread_id", gated)
+
+
+async def _wait_hydrated(app, timeout: float = 4) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline and app.get("workspace_hydrating"):
+        await asyncio.sleep(0.05)
+    assert app.get("workspace_hydrating") is False
 
 
 async def test_switch_returns_before_slow_hydrate_finishes(
     client, workspaces_pair, monkeypatch,
 ):
     http, app = client
-    _start, dest = workspaces_pair
-    _slow_thread_lookup(monkeypatch, delay=1.2)
+    _start, dest, _a_tid, dest_tid = workspaces_pair
+    gate = threading.Event()
+    _gate_thread_lookup(monkeypatch, gate, dest)
 
-    t0 = time.monotonic()
-    resp = await http.post("/api/workspaces/switch", json={"path": str(dest)})
-    elapsed = time.monotonic() - t0
+    resp = await http.post("/api/workspaces/switch", json={"path": str(dest), "seq": 1})
     assert resp.status == 200
     body = await resp.json()
     assert body["ok"] is True
-    assert elapsed < 0.6, f"switch blocked on hydrate for {elapsed:.2f}s"
-
+    assert app["workspace_hydrating"] is True
     listed = await (await http.get("/api/workspaces")).json()
     assert listed["active"] == str(dest.resolve())
-    health = await (await http.get("/api/health")).json()
-    assert Path(health["workspace"]).resolve() == dest.resolve()
 
-    assert app["workspace_hydrating"] is True
-
-    deadline = time.monotonic() + 4
-    while time.monotonic() < deadline and app.get("workspace_hydrating"):
-        await asyncio.sleep(0.05)
-    assert app.get("workspace_hydrating") is False
+    gate.set()
+    await _wait_hydrated(app)
     threads = await (await http.get("/api/threads")).json()
-    assert threads.get("focused")
+    assert threads.get("focused") == dest_tid
 
 
 async def test_rapid_switch_ignores_stale_hydrate(
     client, workspaces_pair, monkeypatch,
 ):
     http, app = client
-    start, dest = workspaces_pair
-    _slow_thread_lookup(monkeypatch, delay=0.8)
+    start, dest, start_tid, dest_tid = workspaces_pair
+    gate = threading.Event()
+    _gate_thread_lookup(monkeypatch, gate, dest)
 
     first = asyncio.create_task(
-        http.post("/api/workspaces/switch", json={"path": str(dest)}),
+        http.post("/api/workspaces/switch", json={"path": str(dest), "seq": 1}),
     )
     await asyncio.sleep(0.05)
-    second = await http.post("/api/workspaces/switch", json={"path": str(start)})
+    second = await http.post(
+        "/api/workspaces/switch", json={"path": str(start), "seq": 2},
+    )
     first_resp = await first
     assert first_resp.status == 200
     assert second.status == 200
+    gate.set()
+    await _wait_hydrated(app)
 
-    listed = await (await http.get("/api/workspaces")).json()
-    assert listed["active"] == str(start.resolve())
-
-    deadline = time.monotonic() + 4
-    while time.monotonic() < deadline and app.get("workspace_hydrating"):
-        await asyncio.sleep(0.05)
     assert Path(app["workspace"]).resolve() == start.resolve()
     listed = await (await http.get("/api/workspaces")).json()
     assert listed["active"] == str(start.resolve())
+    assert app.get("thread_id") == start_tid
+    assert app.get("thread_id") != dest_tid
+    assert app.get("thread_kind")
+
+
+async def test_stale_client_seq_does_not_move_the_daemon(
+    client, workspaces_pair,
+):
+    http, app = client
+    start, dest, start_tid, _dest_tid = workspaces_pair
+    newer = await http.post(
+        "/api/workspaces/switch", json={"path": str(dest), "seq": 2},
+    )
+    assert newer.status == 200
+    stale = await http.post(
+        "/api/workspaces/switch", json={"path": str(start), "seq": 1},
+    )
+    assert stale.status == 409
+    listed = await (await http.get("/api/workspaces")).json()
+    assert listed["active"] == str(dest.resolve())
+    await _wait_hydrated(app)
+    assert Path(app["workspace"]).resolve() == dest.resolve()
+    assert app.get("thread_id") != start_tid
+
+
+async def test_hydrate_exception_clears_hydrating_flag(
+    client, workspaces_pair, monkeypatch,
+):
+    http, app = client
+    _start, dest, _a, _b = workspaces_pair
+
+    async def boom(*_a, **_k):
+        raise RuntimeError("hydrate exploded")
+
+    monkeypatch.setattr(
+        "switchbay.httpapi.workspace_lifecycle._restore_dest_thread", boom,
+    )
+    resp = await http.post("/api/workspaces/switch", json={"path": str(dest), "seq": 1})
+    assert resp.status == 200
+    await _wait_hydrated(app)
+    assert app.get("workspace_hydrating") is False
+    assert Path(app["workspace"]).resolve() == dest.resolve()
+
+
+async def test_dispatch_waits_for_hydrate_before_minting_a_thread(
+    client, workspaces_pair, monkeypatch,
+):
+    http, app = client
+    _start, dest, _a, dest_tid = workspaces_pair
+    gate = threading.Event()
+    _gate_thread_lookup(monkeypatch, gate, dest)
+    resp = await http.post("/api/workspaces/switch", json={"path": str(dest), "seq": 1})
+    assert resp.status == 200
+    assert app.get("thread_id") is None
+
+    waiter = asyncio.create_task(daemon.await_workspace_hydrate(app))
+    await asyncio.sleep(0.05)
+    assert not waiter.done()
+    gate.set()
+    await waiter
+    assert app.get("thread_id") == dest_tid

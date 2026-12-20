@@ -68,6 +68,8 @@ async def _dispatch_auto(
     ``workspace_override`` runs Auto in another vault (scheduler) without
     stealing the focused rail thread.
     """
+    if workspace_override is None:
+        await _daemon_ns.await_workspace_hydrate(app)
     workspace: Path = workspace_override or app["workspace"]
     try:
         from switchbay.sync.runtime import intercept_chat
