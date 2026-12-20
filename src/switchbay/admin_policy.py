@@ -80,6 +80,9 @@ FEATURE_DEFAULTS_OPEN: dict[str, bool] = {
     # Shared threads. On means the user may configure a sync server.
     # Sharing stays off until a server URL or enterprise backend is set.
     "thread_sharing": True,
+    # First-use download of on-device voice models. Off in enterprise
+    # until IT opts in. Files already on disk still work when this is off.
+    "local_voice_download": True,
 }
 
 FEATURE_DEFAULTS_ENTERPRISE: dict[str, bool] = {
@@ -117,6 +120,7 @@ FEATURE_DEFAULTS_ENTERPRISE: dict[str, bool] = {
     # Shared threads leave the machine. Off until IT opts in and sets
     # thread_sync.server_url (or allows the user to).
     "thread_sharing": False,
+    "local_voice_download": False,
 }
 
 _cache: dict[str, Any] | None = None
@@ -653,6 +657,15 @@ def egress_allowed(url: str) -> bool:
         allow.update({
             "huggingface.co", "hf.co", "cdn-lfs.huggingface.co",
             "cas-bridge.xethub.hf.co",
+        })
+    if feature_enabled("local_voice_download"):
+        allow.update({
+            "huggingface.co", "hf.co", "cdn-lfs.huggingface.co",
+            "cas-bridge.xethub.hf.co",
+            "download.moonshine.ai",
+            "github.com",
+            "raw.githubusercontent.com",
+            "objects.githubusercontent.com",
         })
     if feature_enabled("in_app_update"):
         allow.update({

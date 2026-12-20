@@ -7172,6 +7172,19 @@ a.sy-source-cite { color: var(--accent-text); }
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
+.sy-talk-send,
+.sy-talk-barge button {
+  margin-top: 4px;
+  margin-right: 6px;
+  padding: 2px 8px;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.sy-talk-barge { display: flex; flex-wrap: wrap; gap: 4px; }
 @media (prefers-reduced-motion: reduce) {
   .sy-talk--live { animation: none; }
 }

@@ -122,9 +122,10 @@ starts new threads with all three off.
 Voice chat is the waveform on the rail and in Zen chat. The
 microphone beside it is dictation and still only types into the box.
 On Grok Build the call speaks through the browser and does not call
-the Voice API. Native Grok Voice is used when xAI is selected, the
-model is grok-4.7, and a key is saved in Settings. Details:
-[`docs/voice.md`](docs/voice.md).
+the Voice API, unless local voice models are on disk. Native Grok
+Voice is used when xAI is selected, the model is grok-4.7, and a
+key is saved in Settings. Local voice is `make sync-voice` plus the
+models in Settings. Details: [`docs/voice.md`](docs/voice.md).
 
 The locked Python install includes kuzu, which the first graph rebuild
 uses when the workspace does not yet have its own `.venv`.

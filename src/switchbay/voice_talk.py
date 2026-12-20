@@ -108,7 +108,7 @@ def is_native_voice_model(model: str) -> bool:
 
 @dataclass(frozen=True)
 class Plan:
-    path: Literal["native", "browser"]
+    path: Literal["native", "local", "browser"]
     bill: Literal["none", "settings-key"]
     status: str
     provider: str
@@ -128,24 +128,65 @@ class Plan:
         }
 
 
+def _browser_status(provider_id: str, model: str) -> str:
+    if provider_id == "grok-build" and is_native_voice_model(model):
+        return (
+            "Speaking through the browser. The grok command has no voice "
+            "channel, so this stays on the subscription and does not call "
+            "the Voice API."
+        )
+    if provider_id == "xai" and is_native_voice_model(model):
+        return (
+            "Speaking through the browser. Native voice needs an xAI key "
+            "saved in Settings. An API key in the environment is not used."
+        )
+    return (
+        "Speaking through the browser. This model has no native voice "
+        "channel."
+    )
+
+
+def _local_plan(
+    provider_id: str, model: str, warning: str | None,
+) -> Plan:
+    return Plan(
+        path="local",
+        bill="none",
+        status=(
+            "Local voice. Listening and speaking stay on this machine. "
+            "The selected model still does the work."
+        ),
+        provider=provider_id,
+        model=model,
+        realtime_model=None,
+        warning=warning,
+    )
+
+
 def plan(
     provider_id: str,
     model: str,
     *,
     key_in_settings: bool,
     warning: str | None,
+    engine: str = "auto",
+    local_ready: bool = False,
 ) -> Plan:
     """How this selection speaks. Pure: no keyring, no environment."""
     provider_id = (provider_id or "").strip()
     model = model or ""
+    engine = (engine or "auto").strip().lower()
+    if engine not in ("auto", "local", "browser", "native"):
+        engine = "auto"
     native = (
         provider_id == "xai"
         and is_native_voice_model(model)
         and key_in_settings
     )
+    native_plan = None
     if native:
         shown = model or REALTIME_MODEL
-        return Plan(
+        native_plan = Plan(
             path="native",
             bill="settings-key",
             status=(
@@ -158,26 +199,52 @@ def plan(
             realtime_model=REALTIME_MODEL,
             warning=warning,
         )
-    if provider_id == "grok-build" and is_native_voice_model(model):
-        status = (
-            "Speaking through the browser. The grok command has no voice "
-            "channel, so this stays on the subscription and does not call "
-            "the Voice API."
+    if engine == "native":
+        if native_plan is not None:
+            return native_plan
+        return Plan(
+            path="browser",
+            bill="none",
+            status=_browser_status(provider_id, model),
+            provider=provider_id,
+            model=model,
+            realtime_model=None,
+            warning=warning,
         )
-    elif provider_id == "xai" and is_native_voice_model(model):
-        status = (
-            "Speaking through the browser. Native voice needs an xAI key "
-            "saved in Settings. An API key in the environment is not used."
+    if engine == "browser":
+        return Plan(
+            path="browser",
+            bill="none",
+            status=_browser_status(provider_id, model),
+            provider=provider_id,
+            model=model,
+            realtime_model=None,
+            warning=warning,
         )
-    else:
-        status = (
-            "Speaking through the browser. This model has no native voice "
-            "channel."
+    if engine == "local":
+        if local_ready:
+            return _local_plan(provider_id, model, warning)
+        return Plan(
+            path="browser",
+            bill="none",
+            status=(
+                "Speaking through the browser. Local voice needs the voice "
+                "extra and the speech models on disk."
+            ),
+            provider=provider_id,
+            model=model,
+            realtime_model=None,
+            warning=warning,
         )
+    # auto: native, then local, then browser.
+    if native_plan is not None:
+        return native_plan
+    if local_ready:
+        return _local_plan(provider_id, model, warning)
     return Plan(
         path="browser",
         bill="none",
-        status=status,
+        status=_browser_status(provider_id, model),
         provider=provider_id,
         model=model,
         realtime_model=None,
@@ -202,6 +269,10 @@ def assemble(workspace: Path, thread_id: str | None) -> Plan:
     key = False
     if provider_id == "xai" and is_native_voice_model(model):
         key = settings_key() is not None
+    from . import app_settings
+    from .voice.runtime import local_stt_available
     return plan(
         provider_id, model, key_in_settings=key, warning=warning,
+        engine=app_settings.get_voice_engine(),
+        local_ready=local_stt_available(),
     )

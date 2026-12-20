@@ -26,6 +26,8 @@ Nothing leaves because the daemon is running.
 
 **Hugging Face.** Off unless `hf_model_download` is on, which adds `huggingface.co`, `hf.co`, `cdn-lfs.huggingface.co`, and `cas-bridge.xethub.hf.co`.
 
+**Local voice models.** Off unless `local_voice_download` is on, which adds the Hugging Face hosts above plus `download.moonshine.ai`, `github.com`, `raw.githubusercontent.com`, and `objects.githubusercontent.com`. Files already on disk still work when the flag is off.
+
 **In-app update.** Off unless `in_app_update` is on, which adds `github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com`, and `objects.githubusercontent.com`.
 
 **GitHub publish.** Off unless `github_share` is on. `gh` then pushes. The preview lists files and secret-shaped strings. Publish refuses the export cap in [Controls](controls.md).

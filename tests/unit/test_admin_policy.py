@@ -42,6 +42,7 @@ def test_enterprise_default_allows_copilot_and_local(enterprise_env):
     assert not admin_policy.feature_enabled("pi_harness")
     assert not admin_policy.feature_enabled("browser_use")
     assert not admin_policy.feature_enabled("computer_use")
+    assert not admin_policy.feature_enabled("local_voice_download")
 
 
 def test_open_profile_allows_hosted_apis(monkeypatch):
@@ -55,6 +56,7 @@ def test_open_profile_allows_hosted_apis(monkeypatch):
     assert admin_policy.feature_enabled("pi_harness")
     assert admin_policy.feature_enabled("browser_use")
     assert admin_policy.feature_enabled("computer_use")
+    assert admin_policy.feature_enabled("local_voice_download")
     assert llmgateway.default_provider_id() == "anthropic"
 
 
@@ -65,6 +67,7 @@ def test_default_profile_is_open_without_env(monkeypatch):
     assert admin_policy.DEFAULT_PROFILE == "open"
     assert admin_policy.profile() == "open"
     assert admin_policy.feature_enabled("hf_model_download")
+    assert admin_policy.feature_enabled("local_voice_download")
     assert llmgateway.default_provider_id() == "anthropic"
 
 
