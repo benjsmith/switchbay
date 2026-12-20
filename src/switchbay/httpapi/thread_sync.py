@@ -433,60 +433,79 @@ async def stop_sync_pump(app: web.Application) -> None:
         slot["client"] = None
 
 
+def _sharing_ready() -> bool:
+    """True only when sharing can run. Does not open SQLite or the network."""
+    from switchbay.sync.errors import SharingDisabled
+    from switchbay.sync.policy import require_sharing
+    try:
+        return bool(require_sharing().get("enabled"))
+    except SharingDisabled:
+        return False
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def _pump_tick(app: web.Application) -> None:
+    """One pump pass. Sharing that is off does no disk or network I/O."""
+    workspace = app.get("workspace")
+    if workspace is None:
+        return
+    if not _sharing_ready():
+        return
+    slot = _slot(app)
+    client = slot.get("client")
+    if client is None or client.workspace != workspace:
+        client = ThreadSync(workspace)
+        slot["client"] = client
+    try:
+        opened = await client.accept_memberships()
+        for local_id in opened:
+            await _daemon_ns._broadcast(app, protocol.custom({
+                "type": "shared_thread_opened",
+                "thread_id": local_id,
+            }))
+    except Exception:  # noqa: BLE001
+        log.exception("membership catch-up failed")
+    if client.store.shared_count() == 0:
+        return
+    messages = await client.flush_all()
+    from switchbay.sync.runtime import on_applied_messages
+    await on_applied_messages(app, messages)
+    from switchbay import conversations
+    for row in client.store.list_threads():
+        local_id = row["local_thread_id"]
+        if conversations.thread_is_archived(workspace, local_id):
+            continue
+        try:
+            from switchbay.sync.runtime import running_agent_name
+            running = client.running_agent(local_id) or running_agent_name(local_id)
+            if running:
+                await client.heartbeat(
+                    local_id, state="agent_running", agent_name=running,
+                )
+            else:
+                await client.heartbeat(local_id, state="online")
+        except Exception:  # noqa: BLE001
+            pass
+    for message in messages:
+        await _daemon_ns._broadcast(app, protocol.custom({
+            "type": "shared_message",
+            "thread_id": message["local_thread_id"],
+            "kind": message["kind"],
+            "text": message["summary"],
+            "sender_name": message.get("sender_name") or "",
+            "sender_kind": message.get("sender_kind") or "person",
+            "sender_id": message.get("sender_id") or "",
+            "invoked_by": message.get("invoked_by") or "",
+            "seq": message.get("seq"),
+        }))
+
+
 async def _pump(app: web.Application) -> None:
     while True:
         try:
             await asyncio.sleep(2)
-            workspace = app.get("workspace")
-            if workspace is None:
-                continue
-            slot = _slot(app)
-            client = slot.get("client")
-            if client is None or client.workspace != workspace:
-                client = ThreadSync(workspace)
-                slot["client"] = client
-            try:
-                opened = await client.accept_memberships()
-                for local_id in opened:
-                    await _daemon_ns._broadcast(app, protocol.custom({
-                        "type": "shared_thread_opened",
-                        "thread_id": local_id,
-                    }))
-            except Exception:  # noqa: BLE001
-                log.exception("membership catch-up failed")
-            if client.store.shared_count() == 0:
-                continue
-            messages = await client.flush_all()
-            from switchbay.sync.runtime import on_applied_messages
-            await on_applied_messages(app, messages)
-            from switchbay import conversations
-            for row in client.store.list_threads():
-                local_id = row["local_thread_id"]
-                if conversations.thread_is_archived(workspace, local_id):
-                    continue
-                try:
-                    from switchbay.sync.runtime import running_agent_name
-                    running = client.running_agent(local_id) or running_agent_name(local_id)
-                    if running:
-                        await client.heartbeat(
-                            local_id, state="agent_running", agent_name=running,
-                        )
-                    else:
-                        await client.heartbeat(local_id, state="online")
-                except Exception:  # noqa: BLE001
-                    pass
-            for message in messages:
-                await _daemon_ns._broadcast(app, protocol.custom({
-                    "type": "shared_message",
-                    "thread_id": message["local_thread_id"],
-                    "kind": message["kind"],
-                    "text": message["summary"],
-                    "sender_name": message.get("sender_name") or "",
-                    "sender_kind": message.get("sender_kind") or "person",
-                    "sender_id": message.get("sender_id") or "",
-                    "invoked_by": message.get("invoked_by") or "",
-                    "seq": message.get("seq"),
-                }))
+            await _pump_tick(app)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001

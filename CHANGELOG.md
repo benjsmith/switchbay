@@ -80,6 +80,9 @@ Works with curiosity-engine v1.11.1
   confirm. Viewers cannot invoke a shared agent, and they can open a
   local thread. Posted drafts and merged lines show on the sender's
   rail. Presence keeps `agent running` for the length of the run.
+- **Sharing stays off the local path.** The rail hides Share when
+  policy turns sharing off. The sync pump and ordinary local chat
+  do not open sharing storage until sharing is enabled.
 
 ## 2026-12-20 — v0.37.0
 

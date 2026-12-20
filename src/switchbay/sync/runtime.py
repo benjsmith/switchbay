@@ -83,6 +83,9 @@ async def intercept_chat(
     tid = thread_id or app.get("thread_id")
     if not isinstance(tid, str) or not tid:
         return False
+    from switchbay.sync.localstore import store_exists
+    if not store_exists(workspace):
+        return False
     client = _client(app, workspace)
     if is_linked_side_thread(workspace, tid):
         try:

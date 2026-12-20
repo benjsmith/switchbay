@@ -132,6 +132,11 @@ Sharing stays off until a server URL is saved.
 2. In Settings → Thread sharing, set the server URL and save.
 3. On the thread bar, choose Share, then Share this thread.
 
+The Share button stays off the rail when an admin file sets
+`features.thread_sharing` to false, unless that thread is already
+shared. A local-only workspace does not create sharing tables until
+sharing is actually used.
+
 An admin file can set the URL and lock it. Until then, each install
 chooses its own server. See [Enterprise packaging](enterprise.md#thread-sharing).
 

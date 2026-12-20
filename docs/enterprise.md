@@ -124,7 +124,7 @@ Provider ids: `github_copilot`, `llamacpp`, `mlx`, `ollama`,
 | `pi_harness` | off | Optional PATH harness for hired packages. Off until IT opts in. When on, each user still switches Pi on in Settings; hired nodes use the rail until then. |
 | `browser_use` | off | Local browser for agents (Playwright 1.65.1 `playwright cli`, its skill, and the same browser builds as the UI tests). Off: install skips that step, and agents do not receive the skill or the `playwright_cli` tool. On: the user can still turn it off in Settings → Local browser. See [Local browser](browser.md). |
 | `computer_use` | off | Browser use and Computer use, opened from the rail's Permissions button with Web. Off: both stay off. On: the user may enable either or both for the thread they are looking at (a new thread starts off unless it copies a thread where a switch was on). The Act browser starts only while Browser use is on for that thread. Separate from `browser_use`. A baked false cannot be turned back on by a later overlay. |
-| `thread_sharing` | off | Share a thread through a sync server. Off: the share controls report that sharing is disabled. On is not enough by itself: `thread_sync.server_url` must be set, or the user must be allowed to set one. See [Thread sharing](thread-sharing.md). |
+| `thread_sharing` | off | Share a thread through a sync server. Off: the rail hides Share unless that thread is already shared. On is not enough by itself: `thread_sync.server_url` must be set, or the user must be allowed to set one. See [Thread sharing](thread-sharing.md). |
 
 ## Thread sharing
 

@@ -4,6 +4,7 @@ import {
   INVOKE_COST_HINT,
   canOpenLocalThread,
   canPost,
+  showShareButton,
   canSelectPickerChild,
   lockedUrl,
   orderedPickerChildren,
@@ -69,6 +70,30 @@ test("viewers can open a local thread and cannot post to the group", () => {
   assert.equal(canOpenLocalThread(false), false);
   assert.equal(canPost("viewer"), false);
   assert.equal(canPost("editor"), true);
+});
+
+test("the Share button hides when policy disables sharing", () => {
+  assert.equal(showShareButton({
+    feature_enabled: false,
+    reason: "disabled_by_policy",
+    shared: false,
+  }), false);
+  assert.equal(showShareButton({
+    feature_enabled: false,
+    reason: "policy_disabled",
+    shared: false,
+  }), false);
+  assert.equal(showShareButton({
+    feature_enabled: true,
+    reason: "no_sync_server",
+    shared: false,
+  }), true);
+  assert.equal(showShareButton({
+    feature_enabled: false,
+    reason: "disabled_by_policy",
+    shared: true,
+  }), true);
+  assert.equal(showShareButton(null), false);
 });
 
 test("picker lists own local threads first and keeps teammates unselectable", () => {

@@ -22,6 +22,27 @@ export function canOpenLocalThread(shared: boolean | null | undefined): boolean 
   return Boolean(shared);
 }
 
+/**
+ * Hide the rail Share button when policy turns sharing off, unless this
+ * thread is already shared. Open mode still shows the button so setup
+ * can explain a missing server URL.
+ */
+export function showShareButton(status: {
+  feature_enabled?: boolean;
+  featureEnabled?: boolean;
+  reason?: string;
+  shared?: boolean;
+} | null | undefined): boolean {
+  if (!status) return false;
+  if (status.shared) return true;
+  const featureOn = status.feature_enabled ?? status.featureEnabled;
+  if (featureOn === false) return false;
+  if (status.reason === "disabled_by_policy" || status.reason === "policy_disabled") {
+    return false;
+  }
+  return true;
+}
+
 /** Pull a share token out of a pasted link or a line of text. */
 export function parseInvite(text: string): string | null {
   const trimmed = text.trim();

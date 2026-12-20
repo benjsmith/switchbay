@@ -20,7 +20,11 @@ def open_profile(monkeypatch):
 
 
 def test_shared_thread_switch_lock_fails_closed(tmp_path: Path, open_profile, monkeypatch):
-    from switchbay.sync.localstore import LocalStore
+    from switchbay.sync.localstore import LocalStore, db_path
+
+    path = db_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")
 
     def boom(self, thread_id):
         raise RuntimeError("store unavailable")

@@ -183,9 +183,17 @@ def db_path(workspace: Path) -> Path:
     )
 
 
+def store_exists(workspace: Path) -> bool:
+    """True when the rail database is already on disk. Does not create it."""
+    return db_path(workspace).is_file()
+
+
 class LocalStore:
     def __init__(self, workspace: Path):
         self.workspace = Path(workspace)
+
+    def exists(self) -> bool:
+        return store_exists(self.workspace)
 
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
@@ -267,6 +275,8 @@ class LocalStore:
         return dict(row) if row else None
 
     def thread_by_remote(self, remote_thread_id: str) -> dict[str, Any] | None:
+        if "sync_threads" not in self._tables():
+            return None
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT * FROM sync_threads WHERE remote_thread_id = ?",
@@ -275,6 +285,8 @@ class LocalStore:
         return dict(row) if row else None
 
     def list_threads(self) -> list[dict[str, Any]]:
+        if "sync_threads" not in self._tables():
+            return []
         with self._conn() as conn:
             rows = conn.execute(
                 "SELECT * FROM sync_threads ORDER BY created_at",

@@ -36,6 +36,9 @@ def is_group_thread(workspace: Path, thread_id: str | None) -> bool:
     if not thread_id:
         return False
     try:
+        from .localstore import store_exists
+        if not store_exists(workspace):
+            return False
         return _store(workspace).thread_by_local(thread_id) is not None
     except Exception:  # noqa: BLE001
         return False
@@ -45,6 +48,9 @@ def is_linked_side_thread(workspace: Path, thread_id: str | None) -> bool:
     if not thread_id:
         return False
     try:
+        from .localstore import store_exists
+        if not store_exists(workspace):
+            return False
         return _store(workspace).link_by_side(thread_id) is not None
     except Exception:  # noqa: BLE001
         return False
@@ -134,6 +140,9 @@ def can_message_local(
 
 def picker_tree(workspace: Path, threads: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Nest parallel local threads under their group thread."""
+    from .localstore import store_exists
+    if not store_exists(workspace):
+        return threads
     store = _store(workspace)
     links = store.list_links()
     by_side = {row["side_thread_id"]: row for row in links}

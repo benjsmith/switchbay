@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { INVOKE_COST_HINT, canOpenLocalThread, canPost, parseInvite, statusReason } from "../lib/threadShare";
+import { INVOKE_COST_HINT, canOpenLocalThread, canPost, parseInvite, showShareButton, statusReason } from "../lib/threadShare";
 import { useEscToClose } from "../lib/useEscToClose";
 
 type Member = {
@@ -76,12 +76,14 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
   const [historyMode, setHistoryMode] = useState("future_only");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [visible, setVisible] = useState(false);
 
   const load = useCallback(async () => {
     const response = await fetch(`/api/threads/${encodeURIComponent(threadId)}/share`);
     if (!response.ok) return;
-    const next = await response.json() as ShareView;
+    const next = await response.json() as ShareView & { feature_enabled?: boolean };
     setView(next);
+    setVisible(showShareButton(next));
     if (next.shared) {
       const live = await fetch(`/api/threads/${encodeURIComponent(threadId)}/share/presence`, {
         method: "POST",
@@ -93,6 +95,9 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
     }
   }, [threadId]);
 
+  useEffect(() => {
+    void load();
+  }, [load]);
   useEffect(() => {
     if (!open) return;
     void load();
@@ -136,6 +141,8 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
   const role = view?.thread?.role ?? "";
   const reason = view ? statusReason(view) : "";
   const running = presence.filter((row) => row.state === "agent_running");
+
+  if (!visible) return null;
 
   return (
     <div className="sy-share-wrap">

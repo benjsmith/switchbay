@@ -168,8 +168,9 @@ def put(
     stored = {key: bool(triple.get(key)) for key in _KEYS}
     shared = False
     try:
-        from switchbay.sync.localstore import LocalStore
-        shared = LocalStore(workspace).thread_by_local(thread_id) is not None
+        from switchbay.sync.localstore import LocalStore, store_exists
+        if store_exists(workspace):
+            shared = LocalStore(workspace).thread_by_local(thread_id) is not None
     except Exception:  # noqa: BLE001
         log.exception("shared-thread switch lock failed")
         shared = True

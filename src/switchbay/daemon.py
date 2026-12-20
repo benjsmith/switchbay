@@ -769,6 +769,8 @@ from .httpapi.thread_sync import (
     _broadcast_new,
     _client,
     _pump,
+    _pump_tick,
+    _sharing_ready,
     _slot,
     handle_add,
     handle_agents,
