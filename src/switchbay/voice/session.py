@@ -111,6 +111,8 @@ async def run_local_session(
     finally:
         speak_gen += 1
         drain_queue()
+        if tts is not None:
+            tts.cancel()
         if worker is not None:
             await speak_q.put(None)
             try:
@@ -145,6 +147,12 @@ async def _speak(ws, tts, text: str, gen: int, current_gen) -> None:
     loop = asyncio.get_running_loop()
     chunks: asyncio.Queue[bytes | None | Exception] = asyncio.Queue()
 
+    def _emit(item: bytes | None | Exception) -> None:
+        try:
+            loop.call_soon_threadsafe(chunks.put_nowait, item)
+        except RuntimeError:
+            pass
+
     def produce() -> None:
         try:
             emitted = False
@@ -153,15 +161,13 @@ async def _speak(ws, tts, text: str, gen: int, current_gen) -> None:
                     break
                 if chunk:
                     emitted = True
-                    asyncio.run_coroutine_threadsafe(chunks.put(chunk), loop).result()
+                    _emit(chunk)
             if not emitted and gen == current_gen():
-                asyncio.run_coroutine_threadsafe(
-                    chunks.put(RuntimeError("empty tts")), loop,
-                ).result()
+                _emit(RuntimeError("empty tts"))
             else:
-                asyncio.run_coroutine_threadsafe(chunks.put(None), loop).result()
+                _emit(None)
         except Exception as exc:  # noqa: BLE001 — surfaced as fallback
-            asyncio.run_coroutine_threadsafe(chunks.put(exc), loop).result()
+            _emit(exc)
 
     producer = asyncio.create_task(asyncio.to_thread(produce))
     started = False

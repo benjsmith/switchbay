@@ -42,14 +42,15 @@ class KokoroTtsProvider:
         return tts_ready()
 
     def cancel(self) -> None:
+        # Must not take self._lock: the event loop calls this while a
+        # worker thread may be inside synthesize().
         self._cancel.set()
-        with self._lock:
-            tts = self._tts
-            if tts is not None:
-                try:
-                    tts.stop()
-                except Exception:
-                    log.info("kokoro stop failed", exc_info=True)
+        tts = self._tts
+        if tts is not None:
+            try:
+                tts.stop()
+            except Exception:
+                log.info("kokoro stop failed", exc_info=True)
 
     def close(self) -> None:
         self.cancel()
@@ -82,34 +83,35 @@ class KokoroTtsProvider:
         sentences = split_sentences(text) or ([text.strip()] if text.strip() else [])
         if not sentences:
             raise TtsError("empty utterance")
-        with self._lock:
-            try:
+        try:
+            with self._lock:
                 engine = self._ensure()
+        except Exception as exc:
+            log.info("kokoro tts failed to load", exc_info=True)
+            raise TtsError("kokoro failed to load") from exc
+        emitted = False
+        for sentence in sentences:
+            if self._cancel.is_set():
+                return
+            try:
+                with self._lock:
+                    samples, rate = engine.synthesize(sentence)
             except Exception as exc:
-                log.info("kokoro tts failed to load", exc_info=True)
-                raise TtsError("kokoro failed to load") from exc
-            emitted = False
-            for sentence in sentences:
+                log.info("kokoro synthesize failed", exc_info=True)
+                raise TtsError("kokoro synthesize failed") from exc
+            if rate != SAMPLE_RATE:
+                samples = _resample(samples, rate, SAMPLE_RATE)
+            pcm = _float_to_pcm16(list(samples))
+            if not pcm:
+                continue
+            step = CHUNK_SAMPLES * 2
+            for i in range(0, len(pcm), step):
                 if self._cancel.is_set():
                     return
-                try:
-                    samples, rate = engine.synthesize(sentence)
-                except Exception as exc:
-                    log.info("kokoro synthesize failed", exc_info=True)
-                    raise TtsError("kokoro synthesize failed") from exc
-                if rate != SAMPLE_RATE:
-                    samples = _resample(samples, rate, SAMPLE_RATE)
-                pcm = _float_to_pcm16(list(samples))
-                if not pcm:
-                    continue
-                step = CHUNK_SAMPLES * 2
-                for i in range(0, len(pcm), step):
-                    if self._cancel.is_set():
-                        return
-                    emitted = True
-                    yield pcm[i:i + step]
-            if not emitted and not self._cancel.is_set():
-                raise TtsError("kokoro produced no audio")
+                emitted = True
+                yield pcm[i:i + step]
+        if not emitted and not self._cancel.is_set():
+            raise TtsError("kokoro produced no audio")
 
 
 def _resample(samples: list[float], src: int, dst: int) -> list[float]:

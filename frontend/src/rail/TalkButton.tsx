@@ -456,7 +456,14 @@ export default function TalkButton({
           countdown: "",
           line: "Queued. Tap Pivot now or Resume.",
         });
-        ttsQueue = [...routed.resumeTts];
+        ttsQueue = [];
+        if (routed.resumeTts.length === 0 && queuedTurn) {
+          const next = queuedTurn;
+          queuedTurn = null;
+          publish({ ...view, paused: false, override: false, countdown: "" });
+          deliver(next);
+          return;
+        }
         for (const sentence of routed.resumeTts) speakLocal(sentence);
         return;
       }
@@ -503,7 +510,14 @@ export default function TalkButton({
       if (!barge.paused && !view.paused && !view.override) return;
       const routed = barge.commit(queuedTurn || "", "resume");
       publish({ ...view, paused: false, override: true });
-      ttsQueue = [...routed.resumeTts];
+      ttsQueue = [];
+      if (routed.resumeTts.length === 0 && queuedTurn) {
+        const next = queuedTurn;
+        queuedTurn = null;
+        publish({ ...view, paused: false, override: false });
+        deliver(next);
+        return;
+      }
       for (const sentence of routed.resumeTts) speakLocal(sentence);
     };
 

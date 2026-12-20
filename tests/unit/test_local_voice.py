@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -427,6 +428,99 @@ def test_settings_silence_windows_round_trip(tmp_path, monkeypatch):
     assert app_settings.get_voice_silence_complete_ms() == 900
     assert app_settings.set_voice_silence_incomplete_ms(2500) == 2500
     assert app_settings.get_voice_silence_incomplete_ms() == 2500
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_synthesize_does_not_deadlock():
+    import threading
+    import time
+
+    from switchbay.voice.kokoro_tts import KokoroTtsProvider
+
+    class SlowEngine:
+        def synthesize(self, sentence):
+            time.sleep(0.05)
+            return [0.1] * 4800, 24000
+
+        def stop(self):
+            return None
+
+        def close(self):
+            return None
+
+    provider = KokoroTtsProvider()
+    provider.available = lambda: True  # type: ignore[method-assign]
+    provider._ensure = lambda: SlowEngine()  # type: ignore[method-assign]
+    started = threading.Event()
+    finished = threading.Event()
+
+    def run() -> None:
+        try:
+            for _chunk in provider.synthesize("Hello there. More detail follows."):
+                started.set()
+                time.sleep(0.15)
+        finally:
+            finished.set()
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert started.wait(2.0)
+    t0 = time.monotonic()
+    provider.cancel()
+    assert time.monotonic() - t0 < 0.5
+    assert finished.wait(2.0)
+    worker.join(1.0)
+    assert not worker.is_alive()
+
+
+@pytest.mark.asyncio
+async def test_pause_during_speak_does_not_block_the_socket(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr(
+        "switchbay.httpapi.llm_http._resolve_default_provider",
+        lambda: "ollama",
+    )
+    monkeypatch.setattr(
+        "switchbay.httpapi.llm_http._effective_model",
+        lambda _pid: "llama3.2",
+    )
+
+    class SlowTts(MockTtsProvider):
+        def synthesize(self, text: str):
+            self.cancelled = False
+            self.spoken.append(text)
+            for _ in range(8):
+                if self.cancelled:
+                    return
+                time.sleep(0.05)
+                yield self.pcm
+
+    tts = SlowTts(pcm=b"\x03\x00" * 8)
+    set_factories(stt=lambda: MockSttProvider(), tts=lambda: tts)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    async with TestClient(TestServer(_app(workspace))) as client:
+        await client.post("/api/voice/session", json={"active": True})
+        ws = await client.ws_connect("/ws/voice")
+        await ws.receive_json()
+        await ws.send_json({"type": "speak", "text": "A long reply."})
+        start = await ws.receive_json()
+        assert start["type"] == "voice.tts.start"
+        await ws.send_json({"type": "pause"})
+        paused = None
+        deadline = asyncio.get_running_loop().time() + 2.0
+        while asyncio.get_running_loop().time() < deadline:
+            msg = await asyncio.wait_for(ws.receive(), timeout=2.0)
+            if msg.type.name != "TEXT":
+                continue
+            body = json.loads(msg.data)
+            if body.get("type") in ("voice.tts.paused", "voice.tts.fallback", "voice.tts.end"):
+                paused = body
+                break
+        assert paused is not None
+        assert paused["type"] in ("voice.tts.paused", "voice.tts.fallback", "voice.tts.end")
+        await ws.close()
 
 
 def test_pinned_manifest_entries_have_hashes():
