@@ -188,6 +188,28 @@ test("isSwitchbayReservedApi protects control-plane paths", () => {
   // so this stays on the Switchbay daemon for every wiki page.
   assert.equal(isSwitchbayReservedApi("/api/page?path=concepts/foo.md"), true);
   assert.equal(isSwitchbayReservedApi("/api/page"), true);
+  // Wiki health scan, pending card, and background fix stay on the daemon
+  // while Graph's CE fetch shim is installed.
+  assert.equal(isSwitchbayReservedApi("/api/wiki-health"), true);
+  assert.equal(isSwitchbayReservedApi("/api/wiki-health?limit=8"), true);
+  assert.equal(isSwitchbayReservedApi("/api/wiki-health/pending"), true);
+  assert.equal(isSwitchbayReservedApi("/api/wiki-health/check"), true);
+  assert.equal(isSwitchbayReservedApi("/api/wiki-health/decide"), true);
+  assert.equal(isSwitchbayReservedApi("/api/curate-cap/pending"), true);
+  assert.equal(isSwitchbayReservedApi("/api/curate-cap/decide"), true);
+  assert.equal(isSwitchbayReservedApi("/api/curate-usage"), true);
+  assert.equal(isSwitchbayReservedApi("/api/voice/session"), true);
+  assert.equal(isSwitchbayReservedApi("/api/voice/models"), true);
+  assert.equal(isSwitchbayReservedApi("/api/voice/models/download"), true);
+  assert.equal(isSwitchbayReservedApi("/api/thread-sync/status"), true);
+  assert.equal(isSwitchbayReservedApi("/api/thread-sync/settings"), true);
+  assert.equal(isSwitchbayReservedApi("/api/thread-sync/join"), true);
+  assert.equal(isSwitchbayReservedApi("/api/thread-sync/directory"), true);
+  assert.equal(isSwitchbayReservedApi("/api/thread-sync/drafts/d1/post"), true);
+  assert.equal(isSwitchbayReservedApi("/api/act"), true);
+  assert.equal(isSwitchbayReservedApi("/api/exports/policy"), true);
+  // /api/act must not reserve a longer unrelated name.
+  assert.equal(isSwitchbayReservedApi("/api/actx"), false);
   // Skill-owned paths stay remappable onto /embed/*
   assert.equal(isSwitchbayReservedApi("/api/vault/foo"), false);
   assert.equal(isSwitchbayReservedApi("/api/desk/status"), false);
@@ -228,6 +250,17 @@ test("embedFetchShimScript rewrites data.json onto public base", () => {
   void g.fetch("/api/runs/active");
   void g.fetch("/api/easter/thrusters", { method: "POST" });
   void g.fetch("/api/okstratr/harness");
+  void g.fetch("/api/wiki-health/decide", { method: "POST" });
+  void g.fetch("/api/wiki-health/check", { method: "POST" });
+  void g.fetch("/api/wiki-health/pending");
+  void g.fetch("/api/wiki-health?limit=8");
+  void g.fetch("/api/curate-cap/decide", { method: "POST" });
+  void g.fetch("/api/voice/session", { method: "POST" });
+  void g.fetch("/api/voice/models/download", { method: "POST" });
+  void g.fetch("/api/thread-sync/status");
+  void g.fetch("/api/act", { method: "POST" });
+  void g.fetch("/api/exports/policy");
+  void g.fetch("/api/actx");
   assert.equal(calls[0], "/embed/ce/data.json");
   assert.equal(calls[1], "/embed/ce/data.json?t=1");
   assert.equal(calls[2], "/api/page?path=concepts/foo.md");
@@ -243,6 +276,17 @@ test("embedFetchShimScript rewrites data.json onto public base", () => {
   assert.equal(calls[12], "/api/runs/active");
   assert.equal(calls[13], "/api/easter/thrusters");
   assert.equal(calls[14], "/api/okstratr/harness");
+  assert.equal(calls[15], "/api/wiki-health/decide");
+  assert.equal(calls[16], "/api/wiki-health/check");
+  assert.equal(calls[17], "/api/wiki-health/pending");
+  assert.equal(calls[18], "/api/wiki-health?limit=8");
+  assert.equal(calls[19], "/api/curate-cap/decide");
+  assert.equal(calls[20], "/api/voice/session");
+  assert.equal(calls[21], "/api/voice/models/download");
+  assert.equal(calls[22], "/api/thread-sync/status");
+  assert.equal(calls[23], "/api/act");
+  assert.equal(calls[24], "/api/exports/policy");
+  assert.equal(calls[25], "/embed/ce/api/actx");
   // Release restores fetch
   assert.equal(typeof g.window.__syEmbedReleaseFetch, "function");
   g.window.__syEmbedReleaseFetch();

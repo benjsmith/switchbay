@@ -16,6 +16,7 @@ import PermissionsMenu from "../widgets/PermissionsMenu";
 import ThreadShareButton from "./ThreadShareButton";
 import { SHARED_KILL_CONFIRM, needsSharedKillConfirm } from "../lib/threadHistory";
 import { SessionBadge } from "../layout/LeakageControls";
+import { submitWikiHealthDecision } from "./wikiHealthDecide";
 import {
   PendingImageChips,
   clearPendingImages,
@@ -1710,15 +1711,8 @@ export function WikiHealthRow(props: {
     setBusy(true);
     setErr(null);
     try {
-      const r = await fetch("/api/wiki-health/decide", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: entry.wh_id, decision }),
-      });
-      if (!r.ok) {
-        const b = await r.json().catch(() => ({} as { error?: string }));
-        setErr(b.error || ("HTTP " + r.status));
-      }
+      const result = await submitWikiHealthDecision(entry.wh_id, decision);
+      if (!result.ok) setErr(result.error);
       // Settled state arrives via wiki_health.review_resolved.
     } catch (e) {
       setErr((e as Error).message);

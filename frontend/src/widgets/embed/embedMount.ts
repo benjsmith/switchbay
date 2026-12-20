@@ -378,6 +378,19 @@ export const SWITCHBAY_API_RESERVED_PREFIXES = [
   "/api/ws",
   "/api/events",
   "/api/notify",
+  // Wiki health and the curate usage cap live on the Switch Bay daemon.
+  // Graph mounts CE's viewer and remaps unreserved /api/* onto /embed/ce,
+  // which 404s these routes and leaves the rail "Fix in the background"
+  // card unable to start a fix.
+  "/api/wiki-health",
+  "/api/curate-cap",
+  "/api/curate-usage",
+  // Voice, thread sharing, Act, and export policy are daemon routes.
+  // Graph's fetch shim remaps any unreserved /api/* onto /embed/ce.
+  "/api/voice",
+  "/api/thread-sync",
+  "/api/act",
+  "/api/exports",
 ] as const;
 
 /**
