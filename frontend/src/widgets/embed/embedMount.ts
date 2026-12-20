@@ -385,6 +385,12 @@ export const SWITCHBAY_API_RESERVED_PREFIXES = [
   "/api/wiki-health",
   "/api/curate-cap",
   "/api/curate-usage",
+  // Voice, thread sharing, Act, and export policy are daemon routes.
+  // Graph's fetch shim remaps any unreserved /api/* onto /embed/ce.
+  "/api/voice",
+  "/api/thread-sync",
+  "/api/act",
+  "/api/exports",
 ] as const;
 
 /**

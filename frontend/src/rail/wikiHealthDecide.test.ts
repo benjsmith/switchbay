@@ -85,6 +85,8 @@ test("Graph fetch shim leaves wiki-health decide on the daemon", async () => {
     window: any;
     fetch: typeof fetch;
   };
+  const originalWindow = g.window;
+  const originalFetch = g.fetch;
   g.window = g;
   g.fetch = (async (input: RequestInfo | URL) => {
     calls.push(typeof input === "string" ? input : String((input as Request).url ?? input));
@@ -98,5 +100,7 @@ test("Graph fetch shim leaves wiki-health decide on the daemon", async () => {
     assert.deepEqual(calls, ["/api/wiki-health/decide"]);
   } finally {
     g.window.__syEmbedReleaseFetch?.();
+    g.window = originalWindow;
+    g.fetch = originalFetch;
   }
 });
