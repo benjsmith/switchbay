@@ -28,6 +28,17 @@ export function parseInvite(text: string): string | null {
   return token;
 }
 
+/** TTS in a shared thread speaks only a local run, or a shared agent this member invoked. */
+export function shouldSpeakShared(opts: {
+  senderKind?: string;
+  invokedBy?: string;
+  selfId?: string;
+  localRun?: boolean;
+}): boolean {
+  if (opts.localRun) return true;
+  return opts.senderKind === "agent" && Boolean(opts.invokedBy) && opts.invokedBy === opts.selfId;
+}
+
 export function statusReason(status: Pick<SyncStatus, "enabled" | "reason">): string {
   if (status.enabled) return "";
   switch (status.reason) {

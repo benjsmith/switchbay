@@ -19,12 +19,13 @@ def note_local_message(
     kind: str,
     summary: str,
     actor: str | None = None,
+    payload: Any = None,
 ) -> None:
     if kind not in ("user", "assistant"):
         return
     try:
         from switchbay.sync.client import note_local_message as _enqueue
-        _enqueue(workspace, thread_id, kind, summary, actor)
+        _enqueue(workspace, thread_id, kind, summary, actor, payload=payload)
     except Exception:  # noqa: BLE001
         log.exception("thread sync enqueue failed")
 

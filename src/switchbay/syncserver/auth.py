@@ -33,6 +33,8 @@ class AuthContext:
     member_id: str
     sign_pub: bytes
     oidc_sub: str | None = None
+    oidc_name: str = ""
+    oidc_handle: str = ""
 
 
 def jwks_cache(config: ServerConfig):
@@ -65,7 +67,7 @@ def authenticate(
     path: str,
     now: float | None = None,
 ) -> AuthContext:
-    oidc_sub = _oidc(headers, config, now=now)
+    oidc_sub, oidc_name, oidc_handle = _oidc(headers, config, now=now)
     try:
         sign_pub = verify_request(
             member=headers.get("X-Switchbay-Member", ""),
@@ -83,6 +85,8 @@ def authenticate(
         member_id=headers.get("X-Switchbay-Member", ""),
         sign_pub=sign_pub,
         oidc_sub=oidc_sub,
+        oidc_name=oidc_name,
+        oidc_handle=oidc_handle,
     )
 
 
@@ -93,9 +97,11 @@ def _signed_path(request: Any) -> str:
     return rel.path
 
 
-def _oidc(headers: Mapping[str, str], config: ServerConfig, *, now: float | None) -> str | None:
+def _oidc(
+    headers: Mapping[str, str], config: ServerConfig, *, now: float | None,
+) -> tuple[str | None, str, str]:
     if not config.oidc_issuer:
-        return None
+        return None, "", ""
     header = headers.get("Authorization", "")
     if not header.lower().startswith("bearer "):
         raise SyncError("OIDC bearer token is required", code="oidc_required", status=401)
@@ -113,7 +119,9 @@ def _oidc(headers: Mapping[str, str], config: ServerConfig, *, now: float | None
         )
     except TokenError as exc:
         raise SyncError(str(exc), code="oidc_rejected", status=401) from exc
-    return str(claims.get("sub") or "")
+    name = str(claims.get("name") or claims.get("preferred_username") or "")
+    handle = str(claims.get("preferred_username") or claims.get("email") or "")
+    return str(claims.get("sub") or ""), name, handle
 
 
 def decode_key(text: str, *, what: str) -> bytes:

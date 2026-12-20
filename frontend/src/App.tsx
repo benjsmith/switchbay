@@ -27,6 +27,8 @@ import { ZEN_SYNTHETIC, isZenSynthetic } from "./zen/surfaces";
 import type { TerminalWsApi } from "./rail/PtyThreadSurface";
 import type { ActiveRun } from "./center/activeRun";
 import { noteAssistantDelta, noteAssistantSegmentEnd, noteVoiceRun, threadIsBusy } from "./rail/voiceTalk";
+import { speakIfLive } from "./rail/TalkButton";
+import { shouldSpeakShared } from "./lib/threadShare";
 import { installKeyRegistry, registerChord, registerCombo } from "./keys";
 import { RailSocket, type Mode, type Selection, type ServerMessage, type TabSpec, type WikiHealthReview, type CurateCapReview, type Workspaces } from "./ws";
 import { applyActPolicy, bindActPolicy, loadActPolicy } from "./lib/actPolicy";
@@ -806,8 +808,27 @@ export default function App() {
               done: true,
             },
           ]);
+          void fetch("/api/thread-sync/status").then(async (response) => {
+            if (!response.ok) return;
+            const status = await response.json() as { member_id?: string };
+            if (shouldSpeakShared({
+              senderKind: msg.sender_kind,
+              invokedBy: msg.invoked_by,
+              selfId: status.member_id,
+            })) {
+              speakIfLive(text);
+            }
+          }).catch(() => undefined);
         } else {
           setEntries((e) => [...e, { id: ++idRef.current, source: "user", text }]);
+        }
+      } else if (msg.type === "group_draft") {
+        if (msg.thread_id !== focusedThreadRef.current) return;
+        if (msg.text) {
+          setEntries((e) => [
+            ...e,
+            { id: ++idRef.current, source: "notice", text: `Draft for group: ${msg.text}`, kind: "chat" },
+          ]);
         }
       } else if (msg.type === "selection_state") {
         // Echo of our own broadcast OR change from another connected client.

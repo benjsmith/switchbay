@@ -69,6 +69,16 @@ async def _dispatch_auto(
     stealing the focused rail thread.
     """
     workspace: Path = workspace_override or app["workspace"]
+    try:
+        from switchbay.sync.runtime import intercept_chat
+        handled = await intercept_chat(
+            app, ws, text,
+            thread_id=thread_id_override or app.get("thread_id"),
+        )
+        if handled:
+            return None
+    except Exception:  # noqa: BLE001
+        log.exception("shared-thread chat intercept failed")
     headless = ws is None or workspace_override is not None
     from switchbay import kernel as sbk
     if not task_kind and sbk.looks_like_deck(text):

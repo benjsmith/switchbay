@@ -89,7 +89,11 @@ class ThreadSync:
         row = self.store.thread_by_local(local_thread_id)
         base = self.status()
         if row is None:
-            return {**base, "shared": False, "thread": None, "members": [], "audit": []}
+            linked = self._linked_view(local_thread_id)
+            return {
+                **base, "shared": False, "thread": None, "members": [], "audit": [],
+                "linked": linked, "profiles": [],
+            }
         members = []
         for member in self.store.members(row["remote_thread_id"]):
             members.append({
@@ -115,6 +119,22 @@ class ThreadSync:
             "members": members,
             "audit": self.store.list_audit(row["remote_thread_id"]),
             "outbox": len(self.store.outbox(row["remote_thread_id"])),
+            "profiles": self.store.profiles(row["remote_thread_id"]),
+            "linked": self._linked_view(local_thread_id),
+        }
+
+    def _linked_view(self, group_thread_id: str) -> dict[str, Any] | None:
+        link = self.store.link_by_group(group_thread_id)
+        if link is None:
+            side = self.store.link_by_side(group_thread_id)
+            if side is None:
+                return None
+            link = side
+        return {
+            "side_thread_id": link["side_thread_id"],
+            "group_thread_id": link["group_thread_id"],
+            "auto_post": bool(link["auto_post"]),
+            "drafts": self.store.pending_drafts(link["side_thread_id"]),
         }
 
     def posting_blocked(self, local_thread_id: str | None) -> str | None:
@@ -182,8 +202,14 @@ class ThreadSync:
             "status": "active",
         })
         self.store.audit(remote_id, "join", self.identity.member_id, {"role": "owner"})
+        from .group import force_act_off
+        force_act_off(self.workspace, local_thread_id)
         self._snapshot(local_thread_id, remote_id)
         await self.flush(local_thread_id)
+        try:
+            await self.register_directory()
+        except SyncError:
+            pass
         return self.share_view(local_thread_id)
 
     def _snapshot(self, local_thread_id: str, remote_thread_id: str) -> None:
@@ -194,14 +220,16 @@ class ThreadSync:
             log.exception("shared-thread snapshot failed")
             return
         for row in rows:
-            if row.get("kind") not in ("user", "assistant"):
+            # Historical assistant replies stay on this machine. Only the
+            # human lines already in the thread are copied into the room.
+            if row.get("kind") != "user":
                 continue
             if row.get("source") == "sync":
                 continue
             self.enqueue_text(
                 local_thread_id,
                 str(row.get("summary") or ""),
-                kind="assistant" if row.get("kind") == "assistant" else "user",
+                kind="user",
                 history=True,
             )
 
@@ -256,6 +284,8 @@ class ThreadSync:
         from switchbay import conversations
         title = "Shared thread"
         local_id = conversations.new_thread(self.workspace, title)
+        from .group import force_act_off
+        force_act_off(self.workspace, local_id)
         self.store.upsert_thread(
             local_thread_id=local_id,
             remote_thread_id=remote_id,
@@ -266,6 +296,10 @@ class ThreadSync:
         )
         self.store.audit(remote_id, "join", self.identity.member_id, {"role": joined.get("role")})
         await self.pull(local_id)
+        try:
+            await self.register_directory()
+        except SyncError:
+            pass
         return self.share_view(local_id)
 
     def enqueue_text(
@@ -279,6 +313,8 @@ class ThreadSync:
         history: bool = False,
         explicit_trace: bool = False,
         attachments: list[dict[str, Any]] | None = None,
+        extra: dict[str, Any] | None = None,
+        payload_kind: str | None = None,
     ) -> str | None:
         row = self.store.thread_by_local(local_thread_id)
         if row is None:
@@ -306,13 +342,15 @@ class ThreadSync:
         payload = {
             "v": 1,
             "text": text,
-            "kind": "trace" if explicit_trace else ("assistant" if agent else "user"),
+            "kind": payload_kind or ("trace" if explicit_trace else ("assistant" if agent else "user")),
             "sender_name": self.identity.display_name,
             "agent_name": agent_label or None,
             "history": history,
             "explicit_trace": explicit_trace,
             "attachments": attachments or [],
         }
+        if extra:
+            payload.update(extra)
         nonce, ciphertext = seal(
             key,
             json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -593,6 +631,188 @@ class ThreadSync:
         plain = open_sealed(key, nonce, ciphertext, blob_aad(row["remote_thread_id"], blob_id, epoch))
         return plain, epoch
 
+    async def publish_profile(self, local_thread_id: str, profile: dict[str, Any]) -> dict[str, Any]:
+        row = self.store.thread_by_local(local_thread_id)
+        if row is None:
+            raise SyncError("thread is not shared")
+        if row["role"] not in ("owner", "editor"):
+            raise SyncError("only an editor can publish a shared agent", code="forbidden", status=403)
+        profile_id = str(profile.get("id") or uuid.uuid4().hex)
+        name = str(profile.get("name") or "").strip()
+        if not name:
+            raise SyncError("shared agent name is required")
+        stored = {
+            "id": profile_id,
+            "name": name[:40],
+            "instructions": str(profile.get("instructions") or "")[:8000],
+            "model_hint": str(profile.get("model_hint") or "")[:80],
+            "designated_host_member_id": str(profile.get("designated_host_member_id") or ""),
+        }
+        self.store.put_profile(row["remote_thread_id"], stored)
+        self.enqueue_text(
+            local_thread_id,
+            stored["name"],
+            kind="user",
+            as_agent=False,
+            payload_kind="agent_profile",
+            extra={"profile": stored},
+        )
+        try:
+            await self.flush(local_thread_id)
+        except SyncOffline:
+            pass
+        return stored
+
+    def open_side_thread(self, group_thread_id: str) -> dict[str, Any]:
+        row = self.store.thread_by_local(group_thread_id)
+        if row is None:
+            raise SyncError("thread is not shared")
+        existing = self.store.link_by_group(group_thread_id)
+        if existing is not None:
+            return self._linked_view(group_thread_id) or {}
+        from switchbay import conversations
+        side_id = conversations.new_thread(self.workspace, "Personal agent")
+        self.store.put_link(side_thread_id=side_id, group_thread_id=group_thread_id, auto_post=False)
+        return self._linked_view(group_thread_id) or {}
+
+    def set_side_auto_post(self, side_thread_id: str, enabled: bool) -> dict[str, Any]:
+        link = self.store.link_by_side(side_thread_id)
+        if link is None:
+            raise SyncError("this thread is not a linked side-thread")
+        self.store.set_auto_post(side_thread_id, enabled)
+        return self._linked_view(side_thread_id) or {}
+
+    def draft_for_group(self, side_thread_id: str, text: str) -> dict[str, Any]:
+        link = self.store.link_by_side(side_thread_id)
+        if link is None:
+            raise SyncError("this thread is not a linked side-thread")
+        cleaned = " ".join(str(text or "").split())
+        if not cleaned:
+            raise SyncError("draft text is required")
+        draft_id = uuid.uuid4().hex
+        self.store.put_draft(
+            draft_id=draft_id,
+            side_thread_id=side_thread_id,
+            group_thread_id=str(link["group_thread_id"]),
+            text=cleaned[:2000],
+        )
+        return self.store.draft(draft_id) or {}
+
+    async def post_draft(self, draft_id: str) -> dict[str, Any]:
+        draft = self.store.draft(draft_id)
+        if draft is None or draft["status"] != "pending":
+            raise SyncError("draft is not waiting")
+        group_id = str(draft["group_thread_id"])
+        await self.post_text(group_id, str(draft["text"]), kind="user", as_agent=False)
+        self.store.set_draft_status(draft_id, "posted")
+        return {"ok": True, "draft_id": draft_id, "group_thread_id": group_id}
+
+    async def maybe_auto_post(self, side_thread_id: str, text: str) -> dict[str, Any] | None:
+        link = self.store.link_by_side(side_thread_id)
+        if link is None or not link["auto_post"]:
+            return None
+        cleaned = " ".join(str(text or "").split())
+        if not cleaned or len(cleaned) > 400:
+            return self.draft_for_group(side_thread_id, cleaned[:2000] if cleaned else text)
+        draft = self.draft_for_group(side_thread_id, cleaned)
+        return await self.post_draft(str(draft["id"]))
+
+    async def directory(self, query: str = "") -> list[dict[str, Any]]:
+        view = require_sharing()
+        transport = await self.transport_for(view["server_url"], view["backend"])
+        return await transport.directory(query)
+
+    async def register_directory(self) -> None:
+        view = require_sharing()
+        transport = await self.transport_for(view["server_url"], view["backend"])
+        await transport.register_directory(
+            display_name=self.identity.display_name,
+            handle="",
+            sign_pub=b64encode(self.identity.sign_pub),
+            kx_pub=b64encode(self.identity.kx_pub),
+        )
+
+    async def add_colleague(self, local_thread_id: str, member_id: str, role: str = "editor") -> dict[str, Any]:
+        row = self._require_role(local_thread_id, "owner")
+        if role not in ("owner", "editor", "viewer"):
+            raise SyncError("unknown role")
+        people = await self.directory("")
+        target = next((p for p in people if p.get("member_id") == member_id), None)
+        if target is None or not target.get("kx_pub"):
+            raise SyncError("that colleague is not in the directory")
+        epoch = int(row["key_epoch"])
+        key = self.store.get_key(row["remote_thread_id"], epoch)
+        if key is None:
+            raise SyncError("this install does not have the current thread key")
+        wrap = self._wrap(
+            key, row["remote_thread_id"], epoch, member_id, b64decode(str(target["kx_pub"])),
+        )
+        transport = await self.transport_for(row["server_url"], row["backend"])
+        await transport.add_member(
+            row["remote_thread_id"],
+            member_id=member_id,
+            role=role,
+            wrap=wrap,
+            epoch=epoch,
+            sign_pub=str(target.get("sign_pub") or ""),
+            kx_pub=str(target.get("kx_pub") or ""),
+            display_name=str(target.get("display_name") or ""),
+        )
+        self.store.audit(row["remote_thread_id"], "add", self.identity.member_id, {
+            "member_id": member_id, "role": role,
+        })
+        await self._refresh_members(row, transport)
+        return self.share_view(local_thread_id)
+
+    async def heartbeat(self, local_thread_id: str, *, state: str = "online", agent_name: str = "") -> None:
+        row = self.store.thread_by_local(local_thread_id)
+        if row is None:
+            return
+        transport = await self.transport_for(row["server_url"], row["backend"])
+        await transport.presence(
+            row["remote_thread_id"], state=state, agent_name=agent_name,
+        )
+
+    async def presence_view(self, local_thread_id: str) -> list[dict[str, Any]]:
+        row = self.store.thread_by_local(local_thread_id)
+        if row is None:
+            link = self.store.link_by_side(local_thread_id)
+            if link is None:
+                return []
+            row = self.store.thread_by_local(str(link["group_thread_id"]))
+            if row is None:
+                return []
+        transport = await self.transport_for(row["server_url"], row["backend"])
+        return await transport.list_presence(row["remote_thread_id"])
+
+    async def accept_memberships(self) -> list[str]:
+        """Open local threads for rooms this member was added to directly."""
+        view = require_sharing()
+        if not view.get("enabled"):
+            return []
+        transport = await self.transport_for(view["server_url"], view["backend"])
+        await self.register_directory()
+        opened: list[str] = []
+        for item in await transport.memberships():
+            remote_id = str(item.get("thread_id") or "")
+            if not remote_id or self.store.thread_by_remote(remote_id) is not None:
+                continue
+            from switchbay import conversations
+            from .group import force_act_off
+            local_id = conversations.new_thread(self.workspace, "Shared thread")
+            force_act_off(self.workspace, local_id)
+            self.store.upsert_thread(
+                local_thread_id=local_id,
+                remote_thread_id=remote_id,
+                backend=view["backend"],
+                server_url=view["server_url"],
+                role=str(item.get("role") or "viewer"),
+                key_epoch=int(item.get("epoch") or 1),
+            )
+            await self.pull(local_id)
+            opened.append(local_id)
+        return opened
+
     def _require_role(self, local_thread_id: str, role: str) -> dict[str, Any]:
         row = self.store.thread_by_local(local_thread_id)
         if row is None:
@@ -718,10 +938,39 @@ class ThreadSync:
             return None
         text = str(payload.get("text") or "")
         name = str(payload.get("agent_name") or payload.get("sender_name") or sender_id)
+        payload_kind = str(payload.get("kind") or "")
+        if payload_kind == "agent_profile":
+            profile = payload.get("profile") if isinstance(payload.get("profile"), dict) else {}
+            if profile.get("id") and profile.get("name"):
+                self.store.put_profile(row["remote_thread_id"], profile)
+            self.store.insert_log(
+                remote_thread_id=row["remote_thread_id"],
+                seq=int(event["seq"]) if event.get("seq") else None,
+                client_id=client_id,
+                key_epoch=epoch,
+                sender_id=sender_id,
+                sender_kind=sender_kind,
+                plaintext=text,
+                status="received",
+            )
+            return {
+                "local_thread_id": row["local_thread_id"],
+                "text": text,
+                "summary": f"shared agent {profile.get('name') or ''}".strip(),
+                "kind": "system",
+                "sender_id": sender_id,
+                "sender_kind": sender_kind,
+                "sender_name": name,
+                "seq": event.get("seq"),
+                "client_id": client_id,
+                "payload_kind": "agent_profile",
+                "profile": profile,
+            }
         summary = text
-        if sender_kind == "agent" or sender_id != self.identity.member_id:
+        remote = sender_id != self.identity.member_id or sender_kind == "agent"
+        if remote:
             summary = f"{name}: {text}" if text else name
-        kind = "assistant" if sender_kind == "agent" or payload.get("kind") == "assistant" else "user"
+        kind = "assistant" if sender_kind == "agent" or payload_kind == "assistant" else "user"
         if payload.get("explicit_trace"):
             kind = "user"
             summary = f"shared trace from {name}: {text}"
@@ -735,8 +984,12 @@ class ThreadSync:
             actor=name,
             payload={
                 "shared": True,
+                "untrusted": remote,
                 "sender_id": sender_id,
                 "sender_kind": sender_kind,
+                "sender_name": name,
+                "invoked_by": payload.get("invoked_by") or "",
+                "profile_id": payload.get("profile_id") or "",
                 "key_epoch": epoch,
                 "seq": event.get("seq"),
                 "client_id": client_id,
@@ -765,6 +1018,9 @@ class ThreadSync:
             "seq": event.get("seq"),
             "client_id": client_id,
             "attachments": payload.get("attachments") or [],
+            "invoked_by": payload.get("invoked_by") or "",
+            "untrusted": remote,
+            "payload_kind": payload_kind,
         }
 
     def _verify_event(self, remote_id: str, event: dict[str, Any], signed: bytes) -> None:
@@ -810,14 +1066,21 @@ def note_local_message(
     kind: str,
     summary: str,
     actor: str | None = None,
+    payload: Any = None,
 ) -> None:
-    """Queue a rail user or assistant line. Tool rows never reach here."""
-    if kind not in ("user", "assistant"):
+    """Queue a local human line. Assistant replies stay on this machine
+    unless a shared-agent run or an approved draft posts them.
+    """
+    if kind != "user":
+        return
+    if isinstance(payload, dict) and payload.get("skip_sync"):
         return
     try:
         client = ThreadSync(workspace)
+        if client.store.link_by_side(thread_id) is not None:
+            return
         if client.store.thread_by_local(thread_id) is None:
             return
-        client.enqueue_text(thread_id, summary or "", kind=kind)
+        client.enqueue_text(thread_id, summary or "", kind="user", as_agent=False)
     except Exception:  # noqa: BLE001
         log.exception("failed to queue a shared-thread message")

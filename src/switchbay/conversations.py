@@ -455,7 +455,7 @@ def append_event(
     # source="sync" is a remote echo and must not be queued again.
     if kind in ("user", "assistant") and source != "sync":
         from switchbay.sync.bridge import note_local_message
-        note_local_message(workspace, thread_id, kind, summary, actor)
+        note_local_message(workspace, thread_id, kind, summary, actor, payload=payload)
     return event_id
 
 
@@ -755,13 +755,34 @@ def working_set(
     token cost bounded and predictable."""
     with _connect(workspace) as conn:
         rows = conn.execute(
-            "SELECT kind, summary FROM events "
+            "SELECT kind, summary, source, actor, payload_json FROM events "
             "WHERE thread_id = ? AND kind IN ('user', 'assistant') "
             "ORDER BY id DESC LIMIT ?",
             (thread_id, limit),
         ).fetchall()
     rows.reverse()
-    return [{"role": r["kind"], "content": r["summary"]} for r in rows]
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        payload: Any = None
+        raw = r["payload_json"]
+        if raw:
+            try:
+                payload = json.loads(raw)
+            except json.JSONDecodeError:
+                payload = None
+        out.append({
+            "role": r["kind"],
+            "content": r["summary"],
+            "source": r["source"],
+            "actor": r["actor"],
+            "payload": payload if isinstance(payload, dict) else {},
+        })
+    try:
+        from switchbay.sync.group import tag_working_set
+        out = tag_working_set(workspace, thread_id, out)
+    except Exception:  # noqa: BLE001
+        pass
+    return [{"role": item["role"], "content": item["content"]} for item in out]
 
 
 # ── Tier-3: semantic recall via sqlite-vec ───────────────────────────

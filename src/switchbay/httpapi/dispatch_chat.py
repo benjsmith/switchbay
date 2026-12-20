@@ -95,6 +95,7 @@ async def _dispatch_chat(
     command: str | None = None,
     command_template: str | None = None,
     desk_id: str | None = None,
+    record_user: bool = True,
 ) -> str | None:
     """Run the rail agent against `text`. Multi-turn: streams assistant
     text + tool_use blocks back to every connected client; when the
@@ -342,7 +343,28 @@ async def _dispatch_chat(
     _daemon_ns._remember_run_thread(app, run_id, thread_id)
     session_id = sessions.get(thread_id)
     # Await this one: working_set must see the just-typed user turn.
-    await _daemon_ns._append_event_wait(app, workspace, thread_id, "user", text, run_id=run_id)
+    if record_user:
+        await _daemon_ns._append_event_wait(app, workspace, thread_id, "user", text, run_id=run_id)
+    try:
+        from switchbay.sync.group import (
+            force_act_off,
+            is_group_thread,
+            is_linked_side_thread,
+        )
+        from switchbay.sync.runtime import group_extra_system, side_extra_system
+        if is_group_thread(workspace, thread_id):
+            force_act_off(workspace, thread_id)
+            extra_system = (
+                f"{extra_system}\n\n{group_extra_system(workspace, thread_id, None)}"
+                if extra_system else group_extra_system(workspace, thread_id, None)
+            )
+        elif is_linked_side_thread(workspace, thread_id):
+            extra_system = (
+                f"{extra_system}\n\n{side_extra_system(workspace, thread_id)}"
+                if extra_system else side_extra_system(workspace, thread_id)
+            )
+    except Exception:  # noqa: BLE001
+        log.exception("shared-thread prompt guard failed")
     # Auto-title: the thread's FIRST user turn kicks a background
     # naming pass (small model, fail-soft) so the switcher shows a
     # real label within seconds of creation. Later turns skip it.
@@ -1203,6 +1225,11 @@ async def _dispatch_chat(
                         app, workspace, str(p["id"]), thread_id, run_id))
         except Exception:  # noqa: BLE001
             log.exception("run-end proposal scan failed")
+        try:
+            from switchbay.sync.runtime import after_personal_reply
+            await after_personal_reply(app, thread_id, run_id)
+        except Exception:  # noqa: BLE001
+            log.exception("linked side-thread draft failed")
         return run_id
     except asyncio.CancelledError:
         # User-initiated cancel via the Agent Dashboard's kill button.

@@ -118,6 +118,45 @@ class SyncTransport(ABC):
     async def audit(self, thread_id: str, since: int = 0) -> list[dict[str, Any]]:
         """Server audit rows with id greater than ``since``."""
 
+    @abstractmethod
+    async def register_directory(
+        self, *, display_name: str, handle: str, sign_pub: str, kx_pub: str,
+    ) -> dict[str, Any]:
+        """Publish this member's directory card."""
+
+    @abstractmethod
+    async def directory(self, query: str = "") -> list[dict[str, Any]]:
+        """Search colleagues by name or handle."""
+
+    @abstractmethod
+    async def add_member(
+        self,
+        thread_id: str,
+        *,
+        member_id: str,
+        role: str,
+        wrap: str,
+        epoch: int,
+        sign_pub: str,
+        kx_pub: str,
+        display_name: str,
+    ) -> dict[str, Any]:
+        """Add a directory member and store the wrapped thread key."""
+
+    @abstractmethod
+    async def memberships(self) -> list[dict[str, Any]]:
+        """Threads this member currently belongs to."""
+
+    @abstractmethod
+    async def presence(
+        self, thread_id: str, *, state: str, agent_name: str = "",
+    ) -> dict[str, Any]:
+        """Heartbeat online, active, or agent-running state."""
+
+    @abstractmethod
+    async def list_presence(self, thread_id: str) -> list[dict[str, Any]]:
+        """Current presence for members of ``thread_id``."""
+
 
 # Names a policy file may list. Only ``e2ee`` has an adapter today.
 KNOWN_BACKENDS = ("e2ee", "teams", "slack")
@@ -145,4 +184,10 @@ TRANSPORT_METHODS = (
     "put_wraps",
     "get_wraps",
     "audit",
+    "register_directory",
+    "directory",
+    "add_member",
+    "memberships",
+    "presence",
+    "list_presence",
 )

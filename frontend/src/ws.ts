@@ -148,7 +148,17 @@ export type SharedMessage = {
   text: string;
   sender_name?: string;
   sender_kind?: "person" | "agent";
+  sender_id?: string;
+  invoked_by?: string;
   seq?: number;
+};
+
+export type GroupDraft = {
+  type: "group_draft";
+  thread_id: string;
+  draft_id?: string;
+  text?: string;
+  group_thread_id?: string;
 };
 
 export type UserInput = {
@@ -704,6 +714,7 @@ export type ServerMessage =
   | Hello
   | Notice
   | SharedMessage
+  | GroupDraft
   | PublicWritePrompt
   | SelectionState
   | ThreadFocused

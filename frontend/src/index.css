@@ -9932,7 +9932,9 @@ body.sy-embed-hosting {
   top: 34px;
   right: 0;
   z-index: 40;
-  width: 280px;
+  width: 320px;
+  max-height: 70vh;
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
