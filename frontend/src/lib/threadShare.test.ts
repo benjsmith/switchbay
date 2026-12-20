@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canPost, lockedUrl, parseInvite, shouldSpeakShared, statusReason } from "./threadShare.ts";
+import {
+  INVOKE_COST_HINT,
+  canPost,
+  canSelectPickerChild,
+  lockedUrl,
+  orderedPickerChildren,
+  parseInvite,
+  shouldSpeakShared,
+  statusReason,
+} from "./threadShare.ts";
 
 test("an invite token is taken out of surrounding text", () => {
   const token = "switchbay-share:v1.aaa.bbb";
@@ -45,4 +54,21 @@ test("shared-thread speech skips remote humans and other agents", () => {
   assert.equal(shouldSpeakShared({ senderKind: "agent", invokedBy: "other", selfId: "me" }), false);
   assert.equal(shouldSpeakShared({ senderKind: "agent", invokedBy: "me", selfId: "me" }), true);
   assert.equal(shouldSpeakShared({ localRun: true, senderKind: "person", selfId: "me" }), true);
+});
+
+test("invoke confirm states the runner pays with their own model", () => {
+  assert.equal(
+    INVOKE_COST_HINT,
+    "Invoking runs on your model and uses your token quota.",
+  );
+});
+
+test("picker lists own local threads first and keeps teammates unselectable", () => {
+  const ordered = orderedPickerChildren([
+    { thread_id: "peer", title: "Bea notes", selectable: false, own: false },
+    { thread_id: "mine", title: "Planning", selectable: true, own: true },
+  ]);
+  assert.deepEqual(ordered.map((row) => row.thread_id), ["mine", "peer"]);
+  assert.equal(canSelectPickerChild(ordered[0]), true);
+  assert.equal(canSelectPickerChild(ordered[1]), false);
 });

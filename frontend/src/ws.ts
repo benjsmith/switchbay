@@ -161,6 +161,15 @@ export type GroupDraft = {
   group_thread_id?: string;
 };
 
+export type SharedAgentConfirm = {
+  type: "shared_agent_confirm";
+  thread_id: string;
+  profile_id?: string;
+  name?: string;
+  text?: string;
+  hint?: string;
+};
+
 export type UserInput = {
   type: "user_input";
   text: string;
@@ -715,6 +724,7 @@ export type ServerMessage =
   | Notice
   | SharedMessage
   | GroupDraft
+  | SharedAgentConfirm
   | PublicWritePrompt
   | SelectionState
   | ThreadFocused

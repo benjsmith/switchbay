@@ -27,13 +27,25 @@ Works with curiosity-engine v1.11.1
   The directory lists members who have registered a key. Presence
   shows who is online and when a shared agent is running.
 - **Shared agents.** An editor saves a named agent on the thread and
-  invokes it with an `@` mention. The agent runs on the invoker's
-  machine, or on a designated host when that host is online. The
-  reply is posted with the agent name.
+  invokes it with an `@` mention, then confirms. The agent runs on
+  the invoker's machine, or on a designated host when that host is
+  online. The invoker pays the token cost and uses their own model.
+  The reply is posted with the agent name.
 - **Personal agent side-thread.** Each member can open a private
   side-thread linked to the group. It can read the group log. Its
   own turns stay on that machine. A draft for the group posts with
   one tap. Auto-post of concise updates is off until you turn it on.
+- **Parallel local threads.** Any member, including the owner, can
+  attach several local threads to one group thread. They start
+  private. Marking one visible shows its title to teammates; its
+  messages still stay on that machine.
+- **Cross-thread messages.** `@` plus a group thread name sends a
+  targeted message to that group. An owner can merge two group
+  threads with full history or future messages only. A local thread
+  can `@` another local thread of the same member, and cannot
+  message another member's local thread.
+- **Several owners.** An owner can promote another owner and can
+  transfer ownership and hosting. The audit log records the transfer.
 - **Offline queue.** Replies typed while the server is unreachable
   wait in `conversations.db` and send on reconnect. The server
   numbers them in arrival order.

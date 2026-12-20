@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { canPost, parseInvite, statusReason } from "../lib/threadShare";
+import { INVOKE_COST_HINT, canPost, parseInvite, statusReason } from "../lib/threadShare";
 import { useEscToClose } from "../lib/useEscToClose";
 
 type Member = {
@@ -38,6 +38,8 @@ type Linked = {
   side_thread_id: string;
   group_thread_id: string;
   auto_post: boolean;
+  title?: string;
+  visibility?: string;
   drafts?: Draft[];
 };
 
@@ -53,6 +55,8 @@ type ShareView = {
   members?: Member[];
   profiles?: Profile[];
   linked?: Linked | null;
+  locals?: Linked[];
+  invoke_hint?: string;
 };
 
 export default function ThreadShareButton({ threadId }: { threadId: string }) {
@@ -66,6 +70,10 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
   const [presence, setPresence] = useState<Presence[]>([]);
   const [agentName, setAgentName] = useState("");
   const [agentInstructions, setAgentInstructions] = useState("");
+  const [localTitle, setLocalTitle] = useState("");
+  const [invokeText, setInvokeText] = useState("");
+  const [mergeTarget, setMergeTarget] = useState("");
+  const [historyMode, setHistoryMode] = useState("future_only");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -227,16 +235,40 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
                     <span>{member.kind === "agent" ? "agent" : member.role}</span>
                     {live && <span>{live.state === "agent_running" ? `${live.agent_name || "agent"} running` : live.state}</span>}
                     {role === "owner" && member.member_id !== view.member_id && member.kind !== "agent" && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void run(
-                          `/api/threads/${encodeURIComponent(threadId)}/share/remove`,
-                          { member_id: member.member_id },
+                      <>
+                        {member.role !== "owner" && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void run(
+                              `/api/threads/${encodeURIComponent(threadId)}/share/role`,
+                              { member_id: member.member_id, role: "owner" },
+                            )}
+                          >
+                            Make owner
+                          </button>
                         )}
-                      >
-                        Remove
-                      </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void run(
+                            `/api/threads/${encodeURIComponent(threadId)}/share/transfer`,
+                            { member_id: member.member_id, keep_owner: false, transfer_hosting: true },
+                          )}
+                        >
+                          Transfer
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void run(
+                            `/api/threads/${encodeURIComponent(threadId)}/share/remove`,
+                            { member_id: member.member_id },
+                          )}
+                        >
+                          Remove
+                        </button>
+                      </>
                     )}
                   </li>
                 );
@@ -273,35 +305,85 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
                 Save shared agent
               </button>
               {(view.profiles ?? []).map((profile) => (
-                <p key={profile.id} className="sy-share-note">@{profile.name}</p>
+                <div key={profile.id} className="sy-invoke-wrap">
+                  <button
+                    type="button"
+                    className="sy-share-action"
+                    title={view.invoke_hint || INVOKE_COST_HINT}
+                    disabled={busy}
+                    onClick={() => void run(
+                      `/api/threads/${encodeURIComponent(threadId)}/share/invoke`,
+                      { profile_id: profile.id, text: invokeText || `@${profile.name}` },
+                    )}
+                  >
+                    Invoke @{profile.name}
+                  </button>
+                  <span className="sy-invoke-tip" role="tooltip">
+                    {view.invoke_hint || INVOKE_COST_HINT}
+                  </span>
+                </div>
               ))}
+              <label className="sy-share-label">
+                Invoke prompt
+                <input
+                  value={invokeText}
+                  onChange={(event) => setInvokeText(event.target.value)}
+                  placeholder="@Reviewer please check"
+                />
+              </label>
+              <label className="sy-share-label">
+                New local thread
+                <input
+                  value={localTitle}
+                  onChange={(event) => setLocalTitle(event.target.value)}
+                  placeholder="Planning"
+                />
+              </label>
               <button
                 type="button"
                 className="sy-share-action"
                 disabled={busy}
-                onClick={() => void run(`/api/threads/${encodeURIComponent(threadId)}/share/side`, {})}
+                onClick={() => void run(
+                  `/api/threads/${encodeURIComponent(threadId)}/share/side`,
+                  { title: localTitle },
+                )}
               >
-                Open personal agent
+                Open local thread
               </button>
             </>
           )}
-          {view?.linked && (
-            <>
-              <p className="sy-share-note">Personal agent side-thread is open. Its turns stay on this machine.</p>
+          {(view?.locals ?? (view?.linked ? [view.linked] : [])).map((local) => (
+            <div key={local.side_thread_id}>
+              <p className="sy-share-note">
+                {local.title || "Local thread"} stays on this machine.
+              </p>
               <label className="sy-share-label">
                 <span>
                   <input
                     type="checkbox"
-                    checked={Boolean(view.linked.auto_post)}
+                    checked={local.visibility === "visible"}
                     onChange={(event) => void run(
-                      `/api/threads/${encodeURIComponent(view.linked?.side_thread_id || threadId)}/share/side/auto-post`,
+                      `/api/threads/${encodeURIComponent(local.side_thread_id)}/share/side/visibility`,
+                      { visibility: event.target.checked ? "visible" : "private" },
+                    )}
+                  />
+                  {" "}Visible to teammates
+                </span>
+              </label>
+              <label className="sy-share-label">
+                <span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(local.auto_post)}
+                    onChange={(event) => void run(
+                      `/api/threads/${encodeURIComponent(local.side_thread_id)}/share/side/auto-post`,
                       { enabled: event.target.checked },
                     )}
                   />
                   {" "}Auto-post concise updates
                 </span>
               </label>
-              {(view.linked.drafts ?? []).map((draft) => (
+              {(local.drafts ?? []).map((draft) => (
                 <div key={draft.id}>
                   <p className="sy-share-note">{draft.text}</p>
                   <button
@@ -314,6 +396,36 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
                   </button>
                 </div>
               ))}
+            </div>
+          ))}
+          {view?.shared && role === "owner" && (
+            <>
+              <label className="sy-share-label">
+                Merge into thread id
+                <input
+                  value={mergeTarget}
+                  onChange={(event) => setMergeTarget(event.target.value)}
+                  placeholder="target local thread id"
+                />
+              </label>
+              <label className="sy-share-label">
+                History
+                <select value={historyMode} onChange={(event) => setHistoryMode(event.target.value)}>
+                  <option value="future_only">Future only</option>
+                  <option value="full_history">Full history</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                className="sy-share-action"
+                disabled={busy || !mergeTarget.trim()}
+                onClick={() => void run(
+                  `/api/threads/${encodeURIComponent(threadId)}/share/merge`,
+                  { target_thread_id: mergeTarget.trim(), history_mode: historyMode },
+                )}
+              >
+                Merge group threads
+              </button>
             </>
           )}
           <label className="sy-share-label">

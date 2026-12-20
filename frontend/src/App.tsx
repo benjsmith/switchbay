@@ -822,6 +822,17 @@ export default function App() {
         } else {
           setEntries((e) => [...e, { id: ++idRef.current, source: "user", text }]);
         }
+      } else if (msg.type === "shared_agent_confirm") {
+        if (msg.thread_id !== focusedThreadRef.current) return;
+        setEntries((e) => [
+          ...e,
+          {
+            id: ++idRef.current,
+            source: "notice",
+            text: `Confirm invoke @${msg.name || "agent"}: ${msg.hint || "Invoking runs on your model and uses your token quota."}`,
+            kind: "chat",
+          },
+        ]);
       } else if (msg.type === "group_draft") {
         if (msg.thread_id !== focusedThreadRef.current) return;
         if (msg.text) {

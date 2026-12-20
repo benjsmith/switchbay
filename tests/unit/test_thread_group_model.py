@@ -10,10 +10,14 @@ from aiohttp import web
 from switchbay import admin_policy, conversations, permissions, thread_modes
 from switchbay.sync.client import ThreadSync, note_local_message
 from switchbay.sync.crypto import Identity
+from switchbay.sync.errors import SyncDenied, SyncError
 from switchbay.sync.group import (
+    INVOKE_COST_HINT,
+    can_message_local,
     is_group_thread,
     is_linked_side_thread,
     match_profile,
+    picker_tree,
     tag_untrusted,
 )
 from switchbay.syncserver.app import build_app
@@ -243,6 +247,146 @@ async def test_directory_direct_add_presence_and_invite_fallback(home):
             assert joined["thread"]["role"] == "viewer"
         finally:
             await cara.aclose()
+    finally:
+        await ada.aclose()
+        await bea.aclose()
+        await runner.cleanup()
+
+
+async def test_multiple_local_threads_visibility_and_picker(home):
+    url, runner = await _serve(home)
+    ada, bea = _pair(home)
+    try:
+        local = conversations.new_thread(ada.workspace, "room")
+        await ada.share_thread(local, server_url=url)
+        planning = ada.open_side_thread(local, "Planning")
+        research = ada.open_side_thread(local, "Research")
+        assert planning["side_thread_id"] != research["side_thread_id"]
+        assert planning["visibility"] == "private"
+        assert research["visibility"] == "private"
+        assert len(ada.store.links_by_group(local)) == 2
+        tree = picker_tree(ada.workspace, conversations.list_threads(ada.workspace, include_empty=True))
+        group = next(row for row in tree if row["thread_id"] == local)
+        own_ids = [child["thread_id"] for child in group["children"] if child["own"]]
+        assert planning["side_thread_id"] in own_ids
+        assert research["side_thread_id"] in own_ids
+        assert all(child["selectable"] for child in group["children"] if child["own"])
+
+        invite = await ada.create_invite(local, "editor")
+        joined = await bea.join_invite(invite["invite"])
+        bea_local = joined["thread"]["local_thread_id"]
+        await ada.pull(local)
+        await ada.set_side_visibility(planning["side_thread_id"], "visible")
+        await bea.pull(bea_local)
+        bea_tree = picker_tree(bea.workspace, conversations.list_threads(bea.workspace, include_empty=True))
+        bea_group = next(row for row in bea_tree if row["thread_id"] == bea_local)
+        peers = [child for child in bea_group.get("children") or [] if not child["own"]]
+        assert any(child["title"] == "Planning" and child["selectable"] is False for child in peers)
+        assert all(child.get("title") != "Research" for child in peers)
+        assert INVOKE_COST_HINT.startswith("Invoking runs on your model")
+    finally:
+        await ada.aclose()
+        await bea.aclose()
+        await runner.cleanup()
+
+
+async def test_cross_thread_mentions_merge_and_local_isolation(home):
+    url, runner = await _serve(home)
+    ada, bea = _pair(home)
+    try:
+        alpha = conversations.new_thread(ada.workspace, "Alpha")
+        beta = conversations.new_thread(ada.workspace, "Beta")
+        await ada.share_thread(alpha, server_url=url)
+        await ada.share_thread(beta, server_url=url)
+        delivered = await ada.route_mentions(alpha, "@Beta please look")
+        assert any(item["kind"] == "group" and item["thread_id"] == beta for item in delivered)
+        await ada.pull(beta)
+        beta_events = conversations.list_events(ada.workspace, beta, limit=20)
+        assert any("@Beta please look" in str(row.get("summary") or "") for row in beta_events)
+
+        planning = ada.open_side_thread(alpha, "Planning")
+        notes = ada.open_side_thread(alpha, "Notes")
+        local_delivered = await ada.route_mentions(planning["side_thread_id"], "@Notes ping")
+        assert any(item["kind"] == "local" and item["thread_id"] == notes["side_thread_id"] for item in local_delivered)
+
+        invite = await ada.create_invite(alpha, "editor")
+        joined = await bea.join_invite(invite["invite"])
+        bea_local = joined["thread"]["local_thread_id"]
+        await ada.pull(alpha)
+        await bea.pull(bea_local)
+        bea_side = bea.open_side_thread(bea_local, "BeaNotes")
+        await bea.set_side_visibility(bea_side["side_thread_id"], "visible")
+        await ada.pull(alpha)
+        assert can_message_local(
+            ada.workspace,
+            source_thread_id=planning["side_thread_id"],
+            target_thread_id=bea_side["side_thread_id"],
+            target_member_id=bea.identity.member_id,
+            self_member_id=ada.identity.member_id,
+        ) is False
+        with pytest.raises(SyncError, match="local thread"):
+            await ada.route_mentions(planning["side_thread_id"], "@BeaNotes hi")
+
+        transport = ada._transport
+        assert transport is not None
+        with pytest.raises((SyncDenied, SyncError)):
+            await transport.push_event(ada.store.thread_by_local(alpha)["remote_thread_id"], {
+                "client_id": "abcd1234efgh",
+                "key_epoch": 1,
+                "nonce": "AA",
+                "ciphertext": "AA",
+                "sender_id": ada.identity.member_id,
+                "sender_kind": "person",
+                "signature": "AA",
+                "target_kind": "local",
+                "target_member_id": bea.identity.member_id,
+            })
+
+        merged = await ada.merge_groups(alpha, beta, "future_only")
+        assert merged["history_mode"] == "future_only"
+        full = await ada.merge_groups(beta, alpha, "full_history")
+        assert full["history_mode"] == "full_history"
+    finally:
+        await ada.aclose()
+        await bea.aclose()
+        await runner.cleanup()
+
+
+async def test_multiple_owners_and_ownership_transfer(home):
+    url, runner = await _serve(home)
+    ada, bea = _pair(home)
+    try:
+        local = conversations.new_thread(ada.workspace, "room")
+        await ada.share_thread(local, server_url=url)
+        invite = await ada.create_invite(local, "editor")
+        joined = await bea.join_invite(invite["invite"])
+        bea_local = joined["thread"]["local_thread_id"]
+        await ada.pull(local)
+        await ada.publish_profile(local, {
+            "name": "Reviewer",
+            "instructions": "Check",
+            "designated_host_member_id": ada.identity.member_id,
+        })
+        view = await ada.set_role(local, bea.identity.member_id, "owner")
+        owners = [m for m in view["members"] if m["role"] == "owner" and m["status"] == "active"]
+        assert len(owners) == 2
+        transferred = await ada.transfer_ownership(
+            local, bea.identity.member_id, keep_owner=False, transfer_hosting=True,
+        )
+        assert transferred["thread"]["role"] == "editor"
+        remote = ada.store.thread_by_local(local)["remote_thread_id"]
+        profiles = ada.store.profiles(remote)
+        assert profiles[0]["designated_host_member_id"] == bea.identity.member_id
+        audit = ada.store.list_audit(remote)
+        assert any(row["action"] == "transfer" for row in audit)
+        await bea.pull(bea_local)
+        # Bea is now an owner and can remove Ada without leaving the thread ownerless.
+        await bea.remove_member(bea_local, ada.identity.member_id)
+        remaining = [
+            m for m in bea.store.members(bea.store.thread_by_local(bea_local)["remote_thread_id"])
+            if m["status"] == "active" and m["kind"] == "person"
+        ]
+        assert any(m["role"] == "owner" for m in remaining)
     finally:
         await ada.aclose()
         await bea.aclose()

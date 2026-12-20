@@ -325,6 +325,14 @@ async def handle_post_event(request: web.Request) -> web.Response:
     sender_kind = str(body.get("sender_kind") or "person")
     if sender_kind not in ("person", "agent"):
         raise SyncError("sender_kind must be person or agent")
+    target_kind = str(body.get("target_kind") or "")
+    target_member = str(body.get("target_member_id") or "")
+    if target_kind == "local" and target_member and target_member != auth.member_id:
+        raise SyncError(
+            "a local thread cannot message another member's local thread",
+            code="forbidden",
+            status=403,
+        )
     nonce = b64decode(str(body.get("nonce") or ""))
     ciphertext = b64decode(str(body.get("ciphertext") or ""))
     signature = b64decode(str(body.get("signature") or ""))

@@ -49,6 +49,10 @@ def register_routes(app: web.Application) -> None:
     app.router.add_post("/api/threads/{thread_id}/share/side/auto-post", handle_auto_post)
     app.router.add_post("/api/threads/{thread_id}/share/draft", handle_draft)
     app.router.add_post("/api/thread-sync/drafts/{draft_id}/post", handle_draft_post)
+    app.router.add_post("/api/threads/{thread_id}/share/side/visibility", handle_visibility)
+    app.router.add_post("/api/threads/{thread_id}/share/invoke", handle_invoke)
+    app.router.add_post("/api/threads/{thread_id}/share/transfer", handle_transfer)
+    app.router.add_post("/api/threads/{thread_id}/share/merge", handle_merge)
 
 
 def _slot(app: web.Application) -> dict:
@@ -287,9 +291,14 @@ async def handle_agents(request: web.Request) -> web.Response:
 
 
 async def handle_side(request: web.Request) -> web.Response:
+    body = await _body(request)
     client = _client(request)
     try:
-        view = await asyncio.to_thread(client.open_side_thread, request.match_info["thread_id"])
+        view = await asyncio.to_thread(
+            client.open_side_thread,
+            request.match_info["thread_id"],
+            str(body.get("title") or ""),
+        )
     except SyncError as exc:
         return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
     if view.get("side_thread_id"):
@@ -331,6 +340,64 @@ async def handle_draft_post(request: web.Request) -> web.Response:
     client = _client(request)
     try:
         result = await client.post_draft(request.match_info["draft_id"])
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    return web.json_response(result)
+
+
+async def handle_visibility(request: web.Request) -> web.Response:
+    body = await _body(request)
+    client = _client(request)
+    thread_id = request.match_info["thread_id"]
+    link = client.store.link_by_side(thread_id)
+    if link is None:
+        return web.json_response({"error": "not_linked", "message": "this thread is not a linked local thread"}, status=400)
+    try:
+        view = await client.set_side_visibility(thread_id, str(body.get("visibility") or "private"))
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    return web.json_response(view)
+
+
+async def handle_invoke(request: web.Request) -> web.Response:
+    body = await _body(request)
+    from switchbay.sync.runtime import confirm_shared_agent
+    try:
+        await confirm_shared_agent(
+            request.app,
+            request.match_info["thread_id"],
+            str(body.get("text") or ""),
+            str(body.get("profile_id") or ""),
+        )
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    return web.json_response({"ok": True})
+
+
+async def handle_transfer(request: web.Request) -> web.Response:
+    body = await _body(request)
+    client = _client(request)
+    try:
+        view = await client.transfer_ownership(
+            request.match_info["thread_id"],
+            str(body.get("member_id") or ""),
+            keep_owner=bool(body.get("keep_owner", True)),
+            transfer_hosting=bool(body.get("transfer_hosting", True)),
+        )
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    return web.json_response(view)
+
+
+async def handle_merge(request: web.Request) -> web.Response:
+    body = await _body(request)
+    client = _client(request)
+    try:
+        result = await client.merge_groups(
+            request.match_info["thread_id"],
+            str(body.get("target_thread_id") or ""),
+            str(body.get("history_mode") or "future_only"),
+        )
     except SyncError as exc:
         return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
     return web.json_response(result)

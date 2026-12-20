@@ -66,6 +66,11 @@ async def handle_threads_list(request: web.Request) -> web.Response:
             sid = thread_pty.get(t["thread_id"])
             s = sessions.get(sid) if sid else None
             t["pty_live"] = bool(s is not None and not s.exited)
+    try:
+        from switchbay.sync.group import picker_tree
+        threads = picker_tree(workspace, threads)
+    except Exception:  # noqa: BLE001
+        pass
     return web.json_response({
         "threads": threads,
         "focused": request.app.get("thread_id"),

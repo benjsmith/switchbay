@@ -11,11 +11,16 @@ the self-hosted server.
 
 ## Roles
 
-| Role | Post messages | Invite, add, and remove | Bring a shared agent |
-|---|---|---|---|
-| Owner | yes | yes | yes |
-| Editor | yes | no | yes |
-| Viewer | no | no | no |
+| Role | Post messages | Invite, add, and remove | Bring a shared agent | Merge group threads |
+|---|---|---|---|---|
+| Owner | yes | yes | yes | yes |
+| Editor | yes | no | yes | no |
+| Viewer | no | no | no | no |
+
+A thread can have more than one owner. An owner can promote another
+member to owner, and can transfer ownership and hosting to another
+member. The audit log records the transfer. Removal and key rotation
+need at least one remaining owner, not the original owner alone.
 
 A viewer can read the thread. The composer on their machine is told
 the thread is read-only, and the server rejects a post from them.
@@ -34,10 +39,17 @@ the text they chose, not a live tool channel.
 Remote human and agent text is marked untrusted when it is assembled
 into a model prompt. That text cannot authorise a tool action.
 
-Each member can open a linked private side-thread for their personal
-agent. The side-thread can read the group log as untrusted context.
-Its own turns, local files, Act tools, and reasoning stay on that
-machine. Incoming group lines never start a local Act run.
+Each member, including the owner, can attach several parallel local
+threads to one group thread, for planning, research, or documentation.
+A local thread uses that member's own Web, Browser, and Computer
+settings. Approvals there can be remembered for the turn or the
+thread. A workspace-wide or session-wide remembered approval does
+not apply. Incoming group lines never start a local Act run.
+
+A local thread starts private. Teammates do not see it in the group
+thread picker. The member can mark it visible; teammates then see
+its title in the indented tree, greyed out and not selectable. Its
+messages and traces still stay on that machine.
 
 The personal agent can draft a short update for the group. Posting
 that draft takes one tap. Auto-post of concise updates is off until
@@ -54,10 +66,35 @@ instructions, an optional model hint, and an optional designated
 host. Every member sees the same profiles.
 
 An editor invokes a shared agent with an `@` mention, for example
-`@Reviewer`. The agent runs on the invoking member's machine, or on
-the designated host when that host is online. It uses that runner's
-credentials. Act stays off. The reply is posted with the agent name.
+`@Reviewer`, then confirms. The agent runs on the invoking member's
+machine, or on the designated host when that host is online. The
+invoker pays the token cost and uses their own model. The confirm
+control says that invoking runs on your model and uses your token
+quota. Act stays off. The reply is posted with the agent name.
 While it runs, presence shows `agent running`.
+
+## Thread picker
+
+The thread picker shows a group thread with an indented tree of
+attached local threads. Your own local threads are listed first and
+can be opened. Teammates' visible local threads are listed below,
+greyed out, and cannot be opened.
+
+## Cross-thread messages and merge
+
+A group thread can send a targeted message to another group thread
+with `@` and that thread's name. That does not copy every later
+message between the two threads.
+
+An owner can merge two group threads. `history_mode` is
+`full_history` or `future_only`. Full history copies the source
+thread's human lines into the target. Future only sends later source
+messages to the target as well, without copying the old log.
+
+A member's own local threads can `@` each other. A local thread
+cannot message another member's local thread. The client refuses
+that route, and the sync server rejects an event that names another
+member's local thread.
 
 ## Voice
 

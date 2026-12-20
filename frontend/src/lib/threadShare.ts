@@ -28,6 +28,37 @@ export function parseInvite(text: string): string | null {
   return token;
 }
 
+export const INVOKE_COST_HINT =
+  "Invoking runs on your model and uses your token quota.";
+
+export type PickerChild = {
+  thread_id: string;
+  title: string;
+  selectable: boolean;
+  own: boolean;
+  visibility?: string;
+};
+
+export type PickerThread = {
+  thread_id: string;
+  title?: string | null;
+  group?: boolean;
+  children?: PickerChild[];
+};
+
+/** Own local threads first, then teammates' visible ones. */
+export function orderedPickerChildren(children: PickerChild[] | undefined): PickerChild[] {
+  const rows = children ?? [];
+  return [
+    ...rows.filter((row) => row.own),
+    ...rows.filter((row) => !row.own),
+  ];
+}
+
+export function canSelectPickerChild(child: PickerChild): boolean {
+  return Boolean(child.own && child.selectable);
+}
+
 /** TTS in a shared thread speaks only a local run, or a shared agent this member invoked. */
 export function shouldSpeakShared(opts: {
   senderKind?: string;

@@ -85,9 +85,27 @@ CREATE TABLE IF NOT EXISTS sync_agents (
 );
 CREATE TABLE IF NOT EXISTS sync_links (
     side_thread_id   TEXT PRIMARY KEY,
-    group_thread_id  TEXT NOT NULL UNIQUE,
+    group_thread_id  TEXT NOT NULL,
     auto_post        INTEGER NOT NULL DEFAULT 0,
+    title            TEXT,
+    visibility       TEXT NOT NULL DEFAULT 'private',
     created_at       REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_peer_locals (
+    group_thread_id  TEXT NOT NULL,
+    member_id        TEXT NOT NULL,
+    local_id         TEXT NOT NULL,
+    title            TEXT,
+    visibility       TEXT NOT NULL,
+    updated_at       REAL NOT NULL,
+    PRIMARY KEY (group_thread_id, member_id, local_id)
+);
+CREATE TABLE IF NOT EXISTS sync_merges (
+    source_thread_id TEXT NOT NULL,
+    target_thread_id TEXT NOT NULL,
+    history_mode     TEXT NOT NULL,
+    created_at       REAL NOT NULL,
+    PRIMARY KEY (source_thread_id, target_thread_id)
 );
 CREATE TABLE IF NOT EXISTS sync_agent_profiles (
     remote_thread_id TEXT NOT NULL,
@@ -114,6 +132,51 @@ CREATE INDEX IF NOT EXISTS sync_outbox_thread_idx
 """
 
 
+def _migrate_links(conn: sqlite3.Connection) -> None:
+    """Allow many local threads per group, and store title/visibility."""
+    cols = {
+        row[1]
+        for row in conn.execute("PRAGMA table_info(sync_links)")
+    }
+    if not cols:
+        return
+    indexes = list(conn.execute("PRAGMA index_list(sync_links)"))
+    unique_group = False
+    for index in indexes:
+        if not index[2]:
+            continue
+        info = list(conn.execute(f"PRAGMA index_info({index[1]})"))
+        names = [item[2] for item in info]
+        if names == ["group_thread_id"]:
+            unique_group = True
+    if unique_group or "title" not in cols or "visibility" not in cols:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sync_links_v2 (
+                side_thread_id   TEXT PRIMARY KEY,
+                group_thread_id  TEXT NOT NULL,
+                auto_post        INTEGER NOT NULL DEFAULT 0,
+                title            TEXT,
+                visibility       TEXT NOT NULL DEFAULT 'private',
+                created_at       REAL NOT NULL
+            )
+            """
+        )
+        title_expr = "title" if "title" in cols else "NULL"
+        vis_expr = "visibility" if "visibility" in cols else "'private'"
+        conn.execute(
+            f"""
+            INSERT OR IGNORE INTO sync_links_v2 (
+                side_thread_id, group_thread_id, auto_post, title, visibility, created_at
+            )
+            SELECT side_thread_id, group_thread_id, auto_post, {title_expr}, {vis_expr}, created_at
+            FROM sync_links
+            """
+        )
+        conn.execute("DROP TABLE sync_links")
+        conn.execute("ALTER TABLE sync_links_v2 RENAME TO sync_links")
+
+
 def db_path(workspace: Path) -> Path:
     return statedir.conversations_db(
         workspace, local=app_settings.get_rail_history_local(),
@@ -133,6 +196,7 @@ class LocalStore:
         conn.execute("PRAGMA busy_timeout=5000")
         try:
             conn.executescript(_SCHEMA)
+            _migrate_links(conn)
             yield conn
             conn.commit()
         finally:
@@ -471,17 +535,32 @@ class LocalStore:
             ).fetchone()
         return dict(row) if row else None
 
-    def put_link(self, *, side_thread_id: str, group_thread_id: str, auto_post: bool = False) -> None:
+    def put_link(
+        self,
+        *,
+        side_thread_id: str,
+        group_thread_id: str,
+        auto_post: bool = False,
+        title: str = "",
+        visibility: str = "private",
+    ) -> None:
+        vis = visibility if visibility in ("private", "visible") else "private"
         with self._conn() as conn:
             conn.execute(
                 """
-                INSERT INTO sync_links (side_thread_id, group_thread_id, auto_post, created_at)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO sync_links (
+                    side_thread_id, group_thread_id, auto_post, title, visibility, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(side_thread_id) DO UPDATE SET
                     group_thread_id=excluded.group_thread_id,
-                    auto_post=excluded.auto_post
+                    auto_post=excluded.auto_post,
+                    title=excluded.title,
+                    visibility=excluded.visibility
                 """,
-                (side_thread_id, group_thread_id, 1 if auto_post else 0, time.time()),
+                (
+                    side_thread_id, group_thread_id, 1 if auto_post else 0,
+                    title, vis, time.time(),
+                ),
             )
 
     def link_by_side(self, side_thread_id: str) -> dict[str, Any] | None:
@@ -495,14 +574,108 @@ class LocalStore:
         return dict(row) if row else None
 
     def link_by_group(self, group_thread_id: str) -> dict[str, Any] | None:
+        rows = self.links_by_group(group_thread_id)
+        return rows[0] if rows else None
+
+    def links_by_group(self, group_thread_id: str) -> list[dict[str, Any]]:
         if "sync_links" not in self._tables():
-            return None
+            return []
         with self._conn() as conn:
-            row = conn.execute(
-                "SELECT * FROM sync_links WHERE group_thread_id = ?",
+            rows = conn.execute(
+                """
+                SELECT * FROM sync_links
+                WHERE group_thread_id = ?
+                ORDER BY created_at, side_thread_id
+                """,
                 (group_thread_id,),
-            ).fetchone()
-        return dict(row) if row else None
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_links(self) -> list[dict[str, Any]]:
+        if "sync_links" not in self._tables():
+            return []
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM sync_links ORDER BY created_at, side_thread_id",
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def set_visibility(self, side_thread_id: str, visibility: str) -> None:
+        vis = visibility if visibility in ("private", "visible") else "private"
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE sync_links SET visibility = ? WHERE side_thread_id = ?",
+                (vis, side_thread_id),
+            )
+
+    def put_peer_local(
+        self,
+        *,
+        group_thread_id: str,
+        member_id: str,
+        local_id: str,
+        title: str,
+        visibility: str,
+    ) -> None:
+        with self._conn() as conn:
+            if visibility != "visible":
+                conn.execute(
+                    """
+                    DELETE FROM sync_peer_locals
+                    WHERE group_thread_id = ? AND member_id = ? AND local_id = ?
+                    """,
+                    (group_thread_id, member_id, local_id),
+                )
+                return
+            conn.execute(
+                """
+                INSERT INTO sync_peer_locals (
+                    group_thread_id, member_id, local_id, title, visibility, updated_at
+                ) VALUES (?, ?, ?, ?, 'visible', ?)
+                ON CONFLICT(group_thread_id, member_id, local_id) DO UPDATE SET
+                    title=excluded.title,
+                    visibility=excluded.visibility,
+                    updated_at=excluded.updated_at
+                """,
+                (group_thread_id, member_id, local_id, title, time.time()),
+            )
+
+    def peer_locals(self, group_thread_id: str) -> list[dict[str, Any]]:
+        if "sync_peer_locals" not in self._tables():
+            return []
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM sync_peer_locals
+                WHERE group_thread_id = ? AND visibility = 'visible'
+                ORDER BY title, local_id
+                """,
+                (group_thread_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def put_merge(self, source_thread_id: str, target_thread_id: str, history_mode: str) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO sync_merges (
+                    source_thread_id, target_thread_id, history_mode, created_at
+                ) VALUES (?, ?, ?, ?)
+                ON CONFLICT(source_thread_id, target_thread_id) DO UPDATE SET
+                    history_mode=excluded.history_mode
+                """,
+                (source_thread_id, target_thread_id, history_mode, time.time()),
+            )
+
+    def merges_from(self, source_thread_id: str) -> list[dict[str, Any]]:
+        if "sync_merges" not in self._tables():
+            return []
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM sync_merges WHERE source_thread_id = ?",
+                (source_thread_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def set_auto_post(self, side_thread_id: str, enabled: bool) -> None:
         with self._conn() as conn:

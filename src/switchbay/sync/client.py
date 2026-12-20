@@ -41,6 +41,7 @@ from .crypto import (
 from .errors import SyncDenied, SyncError, SyncOffline
 from .identity import load_or_create
 from .localstore import LocalStore
+from .group import INVOKE_COST_HINT
 from .policy import configure, effective, require_sharing
 from .registry import build
 from .transport import SyncTransport
@@ -121,21 +122,37 @@ class ThreadSync:
             "outbox": len(self.store.outbox(row["remote_thread_id"])),
             "profiles": self.store.profiles(row["remote_thread_id"]),
             "linked": self._linked_view(local_thread_id),
+            "locals": self._locals_view(local_thread_id),
+            "invoke_hint": INVOKE_COST_HINT,
         }
 
-    def _linked_view(self, group_thread_id: str) -> dict[str, Any] | None:
-        link = self.store.link_by_group(group_thread_id)
-        if link is None:
-            side = self.store.link_by_side(group_thread_id)
-            if side is None:
-                return None
-            link = side
+    def _link_payload(self, link: dict[str, Any]) -> dict[str, Any]:
         return {
             "side_thread_id": link["side_thread_id"],
             "group_thread_id": link["group_thread_id"],
             "auto_post": bool(link["auto_post"]),
+            "title": link.get("title") or "",
+            "visibility": link.get("visibility") or "private",
             "drafts": self.store.pending_drafts(link["side_thread_id"]),
         }
+
+    def _locals_view(self, thread_id: str) -> list[dict[str, Any]]:
+        links = self.store.links_by_group(thread_id)
+        if not links:
+            side = self.store.link_by_side(thread_id)
+            if side is None:
+                return []
+            links = self.store.links_by_group(str(side["group_thread_id"]))
+        return [self._link_payload(link) for link in links]
+
+    def _linked_view(self, group_thread_id: str) -> dict[str, Any] | None:
+        locals_ = self._locals_view(group_thread_id)
+        if not locals_:
+            return None
+        side = self.store.link_by_side(group_thread_id)
+        if side is not None:
+            return self._link_payload(side)
+        return locals_[0]
 
     def posting_blocked(self, local_thread_id: str | None) -> str | None:
         if not local_thread_id:
@@ -575,6 +592,176 @@ class ThreadSync:
         await self._refresh_members(row, transport)
         return self.share_view(local_thread_id)
 
+    async def transfer_ownership(
+        self,
+        local_thread_id: str,
+        member_id: str,
+        *,
+        keep_owner: bool = True,
+        transfer_hosting: bool = True,
+    ) -> dict[str, Any]:
+        row = self._require_role(local_thread_id, "owner")
+        if member_id == self.identity.member_id:
+            raise SyncError("choose another member to receive ownership")
+        await self.set_role(local_thread_id, member_id, "owner")
+        if transfer_hosting:
+            for profile in self.store.profiles(row["remote_thread_id"]):
+                host = str(profile.get("designated_host_member_id") or "")
+                if host in ("", self.identity.member_id):
+                    profile = dict(profile)
+                    profile["designated_host_member_id"] = member_id
+                    await self.publish_profile(local_thread_id, profile)
+        if not keep_owner:
+            await self.set_role(local_thread_id, self.identity.member_id, "editor")
+        self.store.audit(row["remote_thread_id"], "transfer", self.identity.member_id, {
+            "member_id": member_id,
+            "keep_owner": keep_owner,
+            "transfer_hosting": transfer_hosting,
+        })
+        return self.share_view(local_thread_id)
+
+    async def merge_groups(
+        self,
+        source_thread_id: str,
+        target_thread_id: str,
+        history_mode: str,
+    ) -> dict[str, Any]:
+        if history_mode not in ("full_history", "future_only"):
+            raise SyncError("history_mode must be full_history or future_only")
+        source = self._require_role(source_thread_id, "owner")
+        target = self._require_role(target_thread_id, "owner")
+        if source_thread_id == target_thread_id:
+            raise SyncError("choose two different group threads")
+        self.store.put_merge(source_thread_id, target_thread_id, history_mode)
+        copied = 0
+        if history_mode == "full_history":
+            from switchbay import conversations
+            rows = conversations.list_events(self.workspace, source_thread_id, limit=200)
+            for item in rows:
+                if item.get("kind") != "user":
+                    continue
+                if item.get("source") == "sync" and not item.get("summary"):
+                    continue
+                text = str(item.get("summary") or "")
+                if not text:
+                    continue
+                await self.post_text(
+                    target_thread_id,
+                    text,
+                    kind="user",
+                    as_agent=False,
+                    extra={"merged_from": source["remote_thread_id"]},
+                )
+                copied += 1
+        self.store.audit(target["remote_thread_id"], "merge", self.identity.member_id, {
+            "source": source["remote_thread_id"],
+            "history_mode": history_mode,
+            "copied": copied,
+        })
+        return {
+            "ok": True,
+            "source_thread_id": source_thread_id,
+            "target_thread_id": target_thread_id,
+            "history_mode": history_mode,
+            "copied": copied,
+        }
+
+    async def route_mentions(self, thread_id: str, text: str) -> list[dict[str, Any]]:
+        """Deliver explicit @ targets. Never auto-merge whole threads."""
+        from switchbay import conversations
+        from .group import can_message_local, match_named, mention_names
+        delivered: list[dict[str, Any]] = []
+        names = mention_names(text)
+        if not names:
+            return delivered
+        me = self.identity.member_id
+        groups = []
+        for row in self.store.list_threads():
+            title = ""
+            for item in conversations.list_threads(self.workspace, include_empty=True):
+                if item["thread_id"] == row["local_thread_id"]:
+                    title = str(item.get("title") or "")
+                    break
+            groups.append({
+                "thread_id": row["local_thread_id"],
+                "title": title,
+                "name": title,
+                "id": row["local_thread_id"],
+            })
+        locals_ = []
+        for link in self.store.list_links():
+            title = str(link.get("title") or "")
+            for item in conversations.list_threads(self.workspace, include_empty=True):
+                if item["thread_id"] == link["side_thread_id"]:
+                    title = str(item.get("title") or title)
+                    break
+            locals_.append({
+                "thread_id": link["side_thread_id"],
+                "title": title,
+                "name": title,
+                "id": link["side_thread_id"],
+            })
+        target_group = match_named(groups, text)
+        if target_group and target_group["thread_id"] != thread_id:
+            if self.store.thread_by_local(thread_id) is None and not can_message_local(
+                self.workspace,
+                source_thread_id=thread_id,
+                target_thread_id=str(target_group["thread_id"]),
+                self_member_id=me,
+            ):
+                raise SyncError("a local thread cannot message that target")
+            await self.post_text(
+                str(target_group["thread_id"]),
+                text,
+                kind="user",
+                as_agent=False,
+                extra={"cross_thread": True, "from_thread": thread_id},
+            )
+            conversations.append_event(
+                self.workspace,
+                str(target_group["thread_id"]),
+                "user",
+                text,
+                source="rail",
+                payload={"skip_sync": True, "cross_thread": True, "from_thread": thread_id},
+            )
+            delivered.append({"kind": "group", "thread_id": target_group["thread_id"]})
+        peer_locals = []
+        group_for_peers = thread_id
+        link = self.store.link_by_side(thread_id)
+        if link is not None:
+            group_for_peers = str(link["group_thread_id"])
+        for peer in self.store.peer_locals(group_for_peers):
+            peer_locals.append({
+                "thread_id": peer["local_id"],
+                "title": peer.get("title") or "",
+                "name": peer.get("title") or "",
+                "id": peer["local_id"],
+                "member_id": peer["member_id"],
+            })
+        peer_hit = match_named(peer_locals, text)
+        if peer_hit and peer_hit.get("member_id") != me:
+            raise SyncError("a local thread cannot message another member's local thread")
+        target_local = match_named(locals_, text)
+        if target_local and target_local["thread_id"] != thread_id:
+            if not can_message_local(
+                self.workspace,
+                source_thread_id=thread_id,
+                target_thread_id=str(target_local["thread_id"]),
+                self_member_id=me,
+            ):
+                raise SyncError("a local thread cannot message another member's local thread")
+            conversations.append_event(
+                self.workspace,
+                str(target_local["thread_id"]),
+                "user",
+                text,
+                source="rail",
+                payload={"skip_sync": True, "cross_thread": True, "from_thread": thread_id},
+            )
+            delivered.append({"kind": "local", "thread_id": target_local["thread_id"]})
+        return delivered
+
     async def upload_attachment(
         self, local_thread_id: str, name: str, data: bytes, *, mime: str = "application/octet-stream",
     ) -> dict[str, Any]:
@@ -663,17 +850,59 @@ class ThreadSync:
             pass
         return stored
 
-    def open_side_thread(self, group_thread_id: str) -> dict[str, Any]:
+    def open_side_thread(self, group_thread_id: str, title: str = "") -> dict[str, Any]:
         row = self.store.thread_by_local(group_thread_id)
         if row is None:
             raise SyncError("thread is not shared")
-        existing = self.store.link_by_group(group_thread_id)
-        if existing is not None:
-            return self._linked_view(group_thread_id) or {}
         from switchbay import conversations
-        side_id = conversations.new_thread(self.workspace, "Personal agent")
-        self.store.put_link(side_thread_id=side_id, group_thread_id=group_thread_id, auto_post=False)
-        return self._linked_view(group_thread_id) or {}
+        label = (title or "").strip() or "Personal agent"
+        side_id = conversations.new_thread(self.workspace, label)
+        self.store.put_link(
+            side_thread_id=side_id,
+            group_thread_id=group_thread_id,
+            auto_post=False,
+            title=label,
+            visibility="private",
+        )
+        view = self._link_payload(self.store.link_by_side(side_id) or {})
+        view["locals"] = self._locals_view(group_thread_id)
+        return view
+
+    async def set_side_visibility(self, side_thread_id: str, visibility: str) -> dict[str, Any]:
+        link = self.store.link_by_side(side_thread_id)
+        if link is None:
+            raise SyncError("this thread is not a linked side-thread")
+        vis = visibility if visibility in ("private", "visible") else "private"
+        self.store.set_visibility(side_thread_id, vis)
+        group_id = str(link["group_thread_id"])
+        title = str(link.get("title") or "")
+        from switchbay import conversations
+        try:
+            events_title = None
+            for item in conversations.list_threads(self.workspace, include_empty=True):
+                if item["thread_id"] == side_thread_id:
+                    events_title = item.get("title")
+                    break
+            title = str(events_title or title or "Local thread")
+        except Exception:  # noqa: BLE001
+            title = title or "Local thread"
+        self.enqueue_text(
+            group_id,
+            title,
+            kind="user",
+            as_agent=False,
+            payload_kind="local_thread_meta",
+            extra={"local_thread": {
+                "local_id": side_thread_id,
+                "title": title,
+                "visibility": vis,
+            }},
+        )
+        try:
+            await self.flush(group_id)
+        except SyncOffline:
+            pass
+        return self._link_payload(self.store.link_by_side(side_thread_id) or link)
 
     def set_side_auto_post(self, side_thread_id: str, enabled: bool) -> dict[str, Any]:
         link = self.store.link_by_side(side_thread_id)
@@ -939,6 +1168,38 @@ class ThreadSync:
         text = str(payload.get("text") or "")
         name = str(payload.get("agent_name") or payload.get("sender_name") or sender_id)
         payload_kind = str(payload.get("kind") or "")
+        if payload_kind == "local_thread_meta":
+            meta = payload.get("local_thread") if isinstance(payload.get("local_thread"), dict) else {}
+            if sender_id != self.identity.member_id and meta.get("local_id"):
+                self.store.put_peer_local(
+                    group_thread_id=row["local_thread_id"],
+                    member_id=sender_id,
+                    local_id=str(meta.get("local_id") or ""),
+                    title=str(meta.get("title") or ""),
+                    visibility=str(meta.get("visibility") or "private"),
+                )
+            self.store.insert_log(
+                remote_thread_id=row["remote_thread_id"],
+                seq=int(event["seq"]) if event.get("seq") else None,
+                client_id=client_id,
+                key_epoch=epoch,
+                sender_id=sender_id,
+                sender_kind=sender_kind,
+                plaintext=text,
+                status="received",
+            )
+            return {
+                "local_thread_id": row["local_thread_id"],
+                "text": text,
+                "summary": "",
+                "kind": "system",
+                "sender_id": sender_id,
+                "sender_kind": sender_kind,
+                "sender_name": name,
+                "seq": event.get("seq"),
+                "client_id": client_id,
+                "payload_kind": "local_thread_meta",
+            }
         if payload_kind == "agent_profile":
             profile = payload.get("profile") if isinstance(payload.get("profile"), dict) else {}
             if profile.get("id") and profile.get("name"):

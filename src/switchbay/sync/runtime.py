@@ -74,7 +74,12 @@ async def intercept_chat(
     tid = thread_id or app.get("thread_id")
     if not isinstance(tid, str) or not tid:
         return False
+    client = _client(app, workspace)
     if is_linked_side_thread(workspace, tid):
+        try:
+            await client.route_mentions(tid, text)
+        except Exception:  # noqa: BLE001
+            log.exception("local @ routing failed")
         return False
     if not is_group_thread(workspace, tid):
         return False
@@ -82,9 +87,17 @@ async def intercept_chat(
     from switchbay.httpapi._ns import _daemon_ns
     from switchbay import protocol
     await _daemon_ns._append_event_wait(app, workspace, tid, "user", text)
-    client = _client(app, workspace)
     try:
         await client.flush(tid)
+        await client.route_mentions(tid, text)
+        for merge in client.store.merges_from(tid):
+            await client.post_text(
+                str(merge["target_thread_id"]),
+                text,
+                kind="user",
+                as_agent=False,
+                extra={"merged_from": tid, "history_mode": merge["history_mode"]},
+            )
     except Exception:  # noqa: BLE001
         log.exception("group send flush failed")
     row = client.store.thread_by_local(tid)
@@ -94,11 +107,39 @@ async def intercept_chat(
         return True
     if row and row["role"] not in ("owner", "editor"):
         return True
+    await _daemon_ns._broadcast(app, protocol.custom({
+        "type": "shared_agent_confirm",
+        "thread_id": tid,
+        "profile_id": profile.get("id"),
+        "name": profile.get("name"),
+        "text": text,
+        "hint": "Invoking runs on your model and uses your token quota.",
+    }))
+    return True
+
+
+async def confirm_shared_agent(
+    app: web.Application,
+    thread_id: str,
+    text: str,
+    profile_id: str,
+) -> None:
+    workspace: Path = app["workspace"]
+    client = _client(app, workspace)
+    row = client.store.thread_by_local(thread_id)
+    if row is None:
+        return
+    profiles = client.store.profiles(row["remote_thread_id"])
+    profile = next((item for item in profiles if item.get("id") == profile_id), None)
+    if profile is None:
+        profile = match_profile(profiles, text)
+    if profile is None:
+        return
     host = str(profile.get("designated_host_member_id") or "")
     me = client.identity.member_id
     if host and host != me:
         try:
-            presence = await client.presence_view(tid)
+            presence = await client.presence_view(thread_id)
         except Exception:  # noqa: BLE001
             presence = []
         online = any(
@@ -106,9 +147,8 @@ async def intercept_chat(
             for item in presence
         )
         if online:
-            return True
-    await run_shared_agent(app, ws, tid, text, profile, invoked_by=me)
-    return True
+            return
+    await run_shared_agent(app, None, thread_id, text, profile, invoked_by=me)
 
 
 async def run_shared_agent(

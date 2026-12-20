@@ -17,7 +17,12 @@ from typing import Any
 UNTRUSTED_OPEN = "[untrusted remote]"
 UNTRUSTED_CLOSE = "[/untrusted remote]"
 
-_MENTION = re.compile(r"(^|[\s])@([A-Za-z][A-Za-z0-9_-]{0,39})\b")
+_MENTION = re.compile(
+    r"(^|[\s])@(?:\"([^\"]{1,80})\"|'([^']{1,80})'|([A-Za-z0-9][A-Za-z0-9_ -]{0,79}?))(?=$|[\s.,!?;:])"
+)
+INVOKE_COST_HINT = (
+    "Invoking runs on your model and uses your token quota."
+)
 
 OFF_TRIPLE = {"web": False, "browser": False, "computer": False}
 
@@ -86,21 +91,93 @@ def looks_untrusted(text: str) -> bool:
 def mention_names(text: str) -> list[str]:
     found: list[str] = []
     for match in _MENTION.finditer(str(text or "")):
-        name = match.group(2)
-        if name not in found:
+        name = (match.group(2) or match.group(3) or match.group(4) or "").strip()
+        if name and name not in found:
             found.append(name)
     return found
 
 
-def match_profile(profiles: list[dict[str, Any]], text: str) -> dict[str, Any] | None:
-    names = {name.lower(): name for name in mention_names(text)}
+def match_named(items: list[dict[str, Any]], text: str, *, key: str = "name") -> dict[str, Any] | None:
+    names = {name.lower() for name in mention_names(text)}
     if not names:
         return None
-    for profile in profiles:
-        label = str(profile.get("name") or "")
-        if label.lower() in names or str(profile.get("id") or "").lower() in names:
-            return profile
+    for item in items:
+        label = str(item.get(key) or item.get("title") or "")
+        if label.lower() in names or str(item.get("id") or item.get("thread_id") or "").lower() in names:
+            return item
     return None
+
+
+def match_profile(profiles: list[dict[str, Any]], text: str) -> dict[str, Any] | None:
+    return match_named(profiles, text, key="name")
+
+
+def can_message_local(
+    workspace: Path,
+    *,
+    source_thread_id: str,
+    target_thread_id: str,
+    target_member_id: str = "",
+    self_member_id: str = "",
+) -> bool:
+    """A local parallel thread may message only group threads or this user's own locals."""
+    if not is_linked_side_thread(workspace, source_thread_id):
+        return True
+    if is_group_thread(workspace, target_thread_id):
+        return True
+    if is_linked_side_thread(workspace, target_thread_id):
+        if target_member_id and self_member_id and target_member_id != self_member_id:
+            return False
+        return True
+    return False
+
+
+def picker_tree(workspace: Path, threads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Nest parallel local threads under their group thread."""
+    store = _store(workspace)
+    links = store.list_links()
+    by_side = {row["side_thread_id"]: row for row in links}
+    by_group: dict[str, list[dict[str, Any]]] = {}
+    for row in links:
+        by_group.setdefault(str(row["group_thread_id"]), []).append(row)
+    titles = {str(item.get("thread_id")): item for item in threads}
+    nested_ids = set(by_side)
+    out: list[dict[str, Any]] = []
+    for item in threads:
+        tid = str(item.get("thread_id") or "")
+        if tid in nested_ids:
+            continue
+        row = dict(item)
+        group = store.thread_by_local(tid)
+        if group is None:
+            out.append(row)
+            continue
+        row["group"] = True
+        own = []
+        for link in by_group.get(tid, []):
+            child = titles.get(str(link["side_thread_id"]))
+            own.append({
+                "thread_id": link["side_thread_id"],
+                "title": (child or {}).get("title") or link.get("title") or "Local thread",
+                "visibility": link.get("visibility") or "private",
+                "selectable": True,
+                "own": True,
+                "kind": (child or {}).get("kind") or "structured-agent",
+            })
+        peers = []
+        for peer in store.peer_locals(tid):
+            peers.append({
+                "thread_id": peer["local_id"],
+                "title": peer.get("title") or "Local thread",
+                "visibility": "visible",
+                "selectable": False,
+                "own": False,
+                "member_id": peer["member_id"],
+                "kind": "structured-agent",
+            })
+        row["children"] = own + peers
+        out.append(row)
+    return out
 
 
 def tag_working_set(
