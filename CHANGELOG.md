@@ -3,6 +3,30 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-20 — v0.38.1
+
+**Migration:** none. Sharing stays off until you set a sync server
+URL, or until an admin file sets one.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Fixed
+
+- **`switchbay sync-server` accepts its own flags.** The top-level
+  CLI treated `--http`, `--host`, `--port`, `--data`, and the other
+  server flags as unknown arguments, so the documented
+  `python -m switchbay sync-server --http --host 127.0.0.1 --port 8443 --data ./sync-data`
+  command failed. `sync-server --help` also showed a stub usage line
+  instead of the server's flags. The nested `sync-server` parser now
+  receives those arguments, including `--help`.
+- **`/thread-history revive` accepts an all-digit thread id prefix.**
+  Hex thread ids can start with seven decimal digits. Revive treated
+  any all-digit target as a list number and refused a prefix such as
+  `5399459`. A number that is not a current list index is now matched
+  as an id prefix.
+
 ## 2026-12-20 — v0.38.0
 
 **Migration:** none. Sharing stays off until you set a sync server

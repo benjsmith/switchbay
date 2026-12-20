@@ -8,6 +8,20 @@ from pathlib import Path
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        argv = sys.argv[1:]
+    else:
+        argv = list(argv)
+
+    # `sync-server` owns its own flags (`--http`, `--host`, `--help`, …).
+    # argparse cannot forward those through a subparser: `nargs=REMAINDER`
+    # still treats option-looking tokens as unknown arguments of this
+    # parser, and a leading `--` is then rejected by the nested parser.
+    # Hand the rest of argv to the nested CLI before this parser runs.
+    if argv[:1] == ["sync-server"]:
+        from .syncserver.cli import main as sync_main
+        return sync_main(argv[1:])
+
     parser = argparse.ArgumentParser(prog="switchbay")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -43,17 +57,16 @@ def main(argv: list[str] | None = None) -> int:
              "the browsers that CLI needs.",
     )
 
-    sync = sub.add_parser(
+    sub.add_parser(
         "sync-server",
         help="Run the self-hosted end-to-end encrypted sync server.",
     )
-    sync.add_argument("args", nargs=argparse.REMAINDER)
 
     args = parser.parse_args(argv)
 
     if args.cmd == "sync-server":
         from .syncserver.cli import main as sync_main
-        return sync_main(list(args.args))
+        return sync_main([])
 
     if args.cmd == "serve":
         from . import admin_policy
