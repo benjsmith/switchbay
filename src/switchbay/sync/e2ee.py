@@ -81,13 +81,14 @@ class E2EESyncTransport(SyncTransport):
         *,
         content_type: str = "application/json",
         extra_headers: dict[str, str] | None = None,
+        sign_path: str | None = None,
     ) -> Any:
         if self.offline:
             raise SyncOffline()
         await self.connect()
         assert self._session is not None
         raw = body or b""
-        headers = self._headers(method, path, raw)
+        headers = self._headers(method, sign_path or path, raw)
         if raw:
             headers["Content-Type"] = content_type
         if extra_headers:
@@ -342,9 +343,12 @@ class E2EESyncTransport(SyncTransport):
     async def directory(self, query: str = "") -> list[dict[str, Any]]:
         from urllib.parse import quote
         path = "/v1/directory"
+        sign_path = path
         if query:
+            # The server verifies the decoded query string aiohttp exposes.
             path = f"/v1/directory?q={quote(query)}"
-        data = await self._request("GET", path)
+            sign_path = f"/v1/directory?q={query}"
+        data = await self._request("GET", path, sign_path=sign_path)
         return list(data.get("people") or [])
 
     async def add_member(

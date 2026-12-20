@@ -465,7 +465,13 @@ async def _pump(app: web.Application) -> None:
                 if conversations.thread_is_archived(workspace, local_id):
                     continue
                 try:
-                    await client.heartbeat(local_id, state="online")
+                    running = client.running_agent(local_id)
+                    if running:
+                        await client.heartbeat(
+                            local_id, state="agent_running", agent_name=running,
+                        )
+                    else:
+                        await client.heartbeat(local_id, state="online")
                 except Exception:  # noqa: BLE001
                     pass
             for message in messages:

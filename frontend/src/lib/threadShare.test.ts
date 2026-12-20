@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   INVOKE_COST_HINT,
+  canOpenLocalThread,
   canPost,
   canSelectPickerChild,
   lockedUrl,
@@ -61,6 +62,13 @@ test("invoke confirm states the runner pays with their own model", () => {
     INVOKE_COST_HINT,
     "Invoking runs on your model and uses your token quota.",
   );
+});
+
+test("viewers can open a local thread and cannot post to the group", () => {
+  assert.equal(canOpenLocalThread(true), true);
+  assert.equal(canOpenLocalThread(false), false);
+  assert.equal(canPost("viewer"), false);
+  assert.equal(canPost("editor"), true);
 });
 
 test("picker lists own local threads first and keeps teammates unselectable", () => {

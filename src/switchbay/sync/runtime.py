@@ -14,6 +14,7 @@ from typing import Any
 from aiohttp import web
 
 from switchbay.sync.client import ThreadSync
+from switchbay.sync.errors import SyncError
 from switchbay.sync.group import (
     force_act_off,
     is_group_thread,
@@ -86,36 +87,51 @@ async def intercept_chat(
     force_act_off(workspace, tid)
     from switchbay.httpapi._ns import _daemon_ns
     from switchbay import protocol
-    await _daemon_ns._append_event_wait(app, workspace, tid, "user", text)
-    try:
-        await client.flush(tid)
-        await client.route_mentions(tid, text)
-        for merge in client.store.merges_from(tid):
-            await client.post_text(
-                str(merge["target_thread_id"]),
-                text,
-                kind="user",
-                as_agent=False,
-                extra={"merged_from": tid, "history_mode": merge["history_mode"]},
-            )
-    except Exception:  # noqa: BLE001
-        log.exception("group send flush failed")
     row = client.store.thread_by_local(tid)
     profiles = client.store.profiles(row["remote_thread_id"]) if row else []
     profile = match_profile(profiles, text)
-    if profile is None:
+    needs_confirm = (
+        profile is not None
+        and row is not None
+        and row["role"] in ("owner", "editor")
+    )
+    # Hold an @agent mention locally until the invoker confirms, so a
+    # designated host does not start if the confirm is cancelled.
+    await _daemon_ns._append_event_wait(
+        app, workspace, tid, "user", text,
+        payload={"skip_sync": True} if needs_confirm else None,
+    )
+    if needs_confirm:
+        await _daemon_ns._broadcast(app, protocol.custom({
+            "type": "shared_agent_confirm",
+            "thread_id": tid,
+            "profile_id": profile.get("id"),
+            "name": profile.get("name"),
+            "text": text,
+            "hint": "Invoking runs on your model and uses your token quota.",
+        }))
         return True
-    if row and row["role"] not in ("owner", "editor"):
-        return True
-    await _daemon_ns._broadcast(app, protocol.custom({
-        "type": "shared_agent_confirm",
-        "thread_id": tid,
-        "profile_id": profile.get("id"),
-        "name": profile.get("name"),
-        "text": text,
-        "hint": "Invoking runs on your model and uses your token quota.",
-    }))
+    try:
+        await _publish_group_send(client, tid, text, already_queued=True)
+    except Exception:  # noqa: BLE001
+        log.exception("group send flush failed")
     return True
+
+
+async def _publish_group_send(
+    client: ThreadSync, thread_id: str, text: str, *, already_queued: bool = False,
+) -> None:
+    if not already_queued:
+        client.enqueue_text(thread_id, text, kind="user", as_agent=False)
+    await client.flush(thread_id)
+    await client.route_mentions(thread_id, text)
+    for merge in client.store.merges_from(thread_id):
+        target = str(merge["target_thread_id"])
+        extra = {"merged_from": thread_id, "history_mode": merge["history_mode"]}
+        await client.post_text(
+            target, text, kind="user", as_agent=False, extra=extra,
+        )
+        client.append_local_post(target, text, extra=extra)
 
 
 async def confirm_shared_agent(
@@ -129,6 +145,8 @@ async def confirm_shared_agent(
     row = client.store.thread_by_local(thread_id)
     if row is None:
         return
+    if row["role"] not in ("owner", "editor"):
+        raise SyncError("viewers cannot invoke a shared agent", code="forbidden", status=403)
     profiles = client.store.profiles(row["remote_thread_id"])
     profile = next((item for item in profiles if item.get("id") == profile_id), None)
     if profile is None:
@@ -147,7 +165,15 @@ async def confirm_shared_agent(
             for item in presence
         )
         if online:
+            try:
+                await _publish_group_send(client, thread_id, text)
+            except Exception:  # noqa: BLE001
+                log.exception("confirmed mention flush failed")
             return
+    try:
+        await _publish_group_send(client, thread_id, text)
+    except Exception:  # noqa: BLE001
+        log.exception("confirmed mention flush failed")
     await run_shared_agent(app, None, thread_id, text, profile, invoked_by=me)
 
 
@@ -165,6 +191,7 @@ async def run_shared_agent(
     force_act_off(workspace, thread_id)
     client = _client(app, workspace)
     name = str(profile.get("name") or "agent")
+    client.mark_agent_running(thread_id, name)
     try:
         await client.heartbeat(thread_id, state="agent_running", agent_name=name)
     except Exception:  # noqa: BLE001
@@ -181,6 +208,7 @@ async def run_shared_agent(
             record_user=record_user,
         )
     finally:
+        client.clear_agent_running(thread_id)
         try:
             await client.heartbeat(thread_id, state="active", agent_name="")
         except Exception:  # noqa: BLE001
@@ -227,7 +255,9 @@ async def on_applied_messages(app: web.Application, messages: list[dict[str, Any
     except Exception:  # noqa: BLE001
         return
     for message in messages:
-        if message.get("payload_kind") == "agent_profile":
+        if message.get("payload_kind") in ("agent_profile", "local_thread_meta"):
+            continue
+        if str(message.get("sender_kind") or "") == "agent":
             continue
         text = str(message.get("text") or "")
         thread_id = str(message.get("local_thread_id") or "")

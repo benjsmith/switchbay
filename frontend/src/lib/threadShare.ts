@@ -17,6 +17,11 @@ export function canPost(role: string | null | undefined): boolean {
   return role === "owner" || role === "editor";
 }
 
+/** Viewers may attach a private local thread; posting stays with editors. */
+export function canOpenLocalThread(shared: boolean | null | undefined): boolean {
+  return Boolean(shared);
+}
+
 /** Pull a share token out of a pasted link or a line of text. */
 export function parseInvite(text: string): string | null {
   const trimmed = text.trim();

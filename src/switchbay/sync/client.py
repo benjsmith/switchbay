@@ -59,6 +59,7 @@ class ThreadSync:
         self._transport: SyncTransport | None = None
         self._transport_url = ""
         self._live: dict[str, PlainHandler] = {}
+        self._agent_running: dict[str, str] = {}
 
     @property
     def identity(self) -> Identity:
@@ -441,6 +442,27 @@ class ThreadSync:
             pass
         return client_id
 
+    def append_local_post(
+        self,
+        local_thread_id: str,
+        text: str,
+        *,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        """Record a line this install posted, without queueing it again."""
+        from switchbay import conversations
+        payload = {"skip_sync": True, "shared": True}
+        if extra:
+            payload.update(extra)
+        conversations.append_event(
+            self.workspace,
+            local_thread_id,
+            "user",
+            text,
+            source="rail",
+            payload=payload,
+        )
+
     async def share_trace(self, local_thread_id: str, text: str) -> str | None:
         """Post a tool trace the editor explicitly chose to share."""
         return await self.post_text(
@@ -649,13 +671,15 @@ class ThreadSync:
                 text = str(item.get("summary") or "")
                 if not text:
                     continue
+                extra = {"merged_from": source["remote_thread_id"]}
                 await self.post_text(
                     target_thread_id,
                     text,
                     kind="user",
                     as_agent=False,
-                    extra={"merged_from": source["remote_thread_id"]},
+                    extra=extra,
                 )
+                self.append_local_post(target_thread_id, text, extra=extra)
                 copied += 1
         self.store.audit(target["remote_thread_id"], "merge", self.identity.member_id, {
             "source": source["remote_thread_id"],
@@ -877,19 +901,26 @@ class ThreadSync:
         if link is None:
             raise SyncError("this thread is not a linked side-thread")
         vis = visibility if visibility in ("private", "visible") else "private"
+        previous = str(link.get("visibility") or "private")
         self.store.set_visibility(side_thread_id, vis)
+        # A thread that stayed private was never published, so there is
+        # nothing for teammates to hide and no title to send.
+        if vis == "private" and previous != "visible":
+            return self._link_payload(self.store.link_by_side(side_thread_id) or link)
         group_id = str(link["group_thread_id"])
-        title = str(link.get("title") or "")
-        from switchbay import conversations
-        try:
-            events_title = None
-            for item in conversations.list_threads(self.workspace, include_empty=True):
-                if item["thread_id"] == side_thread_id:
-                    events_title = item.get("title")
-                    break
-            title = str(events_title or title or "Local thread")
-        except Exception:  # noqa: BLE001
-            title = title or "Local thread"
+        title = ""
+        if vis == "visible":
+            title = str(link.get("title") or "")
+            from switchbay import conversations
+            try:
+                events_title = None
+                for item in conversations.list_threads(self.workspace, include_empty=True):
+                    if item["thread_id"] == side_thread_id:
+                        events_title = item.get("title")
+                        break
+                title = str(events_title or title or "Local thread")
+            except Exception:  # noqa: BLE001
+                title = title or "Local thread"
         self.enqueue_text(
             group_id,
             title,
@@ -936,7 +967,9 @@ class ThreadSync:
         if draft is None or draft["status"] != "pending":
             raise SyncError("draft is not waiting")
         group_id = str(draft["group_thread_id"])
-        await self.post_text(group_id, str(draft["text"]), kind="user", as_agent=False)
+        text = str(draft["text"])
+        await self.post_text(group_id, text, kind="user", as_agent=False)
+        self.append_local_post(group_id, text, extra={"from_draft": draft_id})
         self.store.set_draft_status(draft_id, "posted")
         return {"ok": True, "draft_id": draft_id, "group_thread_id": group_id}
 
@@ -969,7 +1002,7 @@ class ThreadSync:
         row = self._require_role(local_thread_id, "owner")
         if role not in ("owner", "editor", "viewer"):
             raise SyncError("unknown role")
-        people = await self.directory("")
+        people = await self.directory(member_id)
         target = next((p for p in people if p.get("member_id") == member_id), None)
         if target is None or not target.get("kx_pub"):
             raise SyncError("that colleague is not in the directory")
@@ -997,10 +1030,23 @@ class ThreadSync:
         await self._refresh_members(row, transport)
         return self.share_view(local_thread_id)
 
+    def mark_agent_running(self, local_thread_id: str, agent_name: str) -> None:
+        self._agent_running[local_thread_id] = agent_name
+
+    def clear_agent_running(self, local_thread_id: str) -> None:
+        self._agent_running.pop(local_thread_id, None)
+
+    def running_agent(self, local_thread_id: str) -> str:
+        return self._agent_running.get(local_thread_id, "")
+
     async def heartbeat(self, local_thread_id: str, *, state: str = "online", agent_name: str = "") -> None:
         row = self.store.thread_by_local(local_thread_id)
         if row is None:
             return
+        running = self.running_agent(local_thread_id)
+        if running and state != "agent_running":
+            state = "agent_running"
+            agent_name = running
         transport = await self.transport_for(row["server_url"], row["backend"])
         await transport.presence(
             row["remote_thread_id"], state=state, agent_name=agent_name,

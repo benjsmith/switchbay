@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { INVOKE_COST_HINT, canPost, parseInvite, statusReason } from "../lib/threadShare";
+import { INVOKE_COST_HINT, canOpenLocalThread, canPost, parseInvite, statusReason } from "../lib/threadShare";
 import { useEscToClose } from "../lib/useEscToClose";
 
 type Member = {
@@ -331,6 +331,10 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
                   placeholder="@Reviewer please check"
                 />
               </label>
+            </>
+          )}
+          {canOpenLocalThread(view?.shared) && (
+            <>
               <label className="sy-share-label">
                 New local thread
                 <input
@@ -370,20 +374,22 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
                   {" "}Visible to teammates
                 </span>
               </label>
-              <label className="sy-share-label">
-                <span>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(local.auto_post)}
-                    onChange={(event) => void run(
-                      `/api/threads/${encodeURIComponent(local.side_thread_id)}/share/side/auto-post`,
-                      { enabled: event.target.checked },
-                    )}
-                  />
-                  {" "}Auto-post concise updates
-                </span>
-              </label>
-              {(local.drafts ?? []).map((draft) => (
+              {canPost(role) && (
+                <label className="sy-share-label">
+                  <span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(local.auto_post)}
+                      onChange={(event) => void run(
+                        `/api/threads/${encodeURIComponent(local.side_thread_id)}/share/side/auto-post`,
+                        { enabled: event.target.checked },
+                      )}
+                    />
+                    {" "}Auto-post concise updates
+                  </span>
+                </label>
+              )}
+              {canPost(role) && (local.drafts ?? []).map((draft) => (
                 <div key={draft.id}>
                   <p className="sy-share-note">{draft.text}</p>
                   <button

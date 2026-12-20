@@ -73,6 +73,11 @@ Works with curiosity-engine v1.11.1
 - **Voice in a shared thread.** Voice chat speaks your own
   linked-agent replies and shared-agent replies you invoked. Remote
   messages are not spoken. Dictation still waits for Send.
+- **Shared-thread review fixes.** A private local thread does not
+  publish its title. A shared-agent mention stays local until you
+  confirm. Viewers cannot invoke a shared agent, and they can open a
+  local thread. Posted drafts and merged lines show on the sender's
+  rail. Presence keeps `agent running` for the length of the run.
 
 ## 2026-12-20 — v0.37.0
 
