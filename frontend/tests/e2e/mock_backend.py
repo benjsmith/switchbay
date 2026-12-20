@@ -20,11 +20,20 @@ from aiohttp import WSMsgType, web
 
 WS_A = "/tmp/switchbay-e2e-mock-ws"
 WS_B = "/tmp/switchbay-e2e-mock-ws-b"
+WS_LARGE = "/tmp/switchbay-e2e-biocure"
 GALLERY_WS = pathlib.Path("/tmp/switchbay-e2e-plots-ws")
 
 STATE: dict[str, Any] = {
     "workspace": WS_A,
-    "policies": {WS_A: False, WS_B: True},
+    "policies": {WS_A: False, WS_B: True, WS_LARGE: False},
+    "switch_seq": 0,
+    "hydrating": False,
+    "hydrate_delay": {},
+    "graph_delay": {},
+    "fail_switch": set(),
+    "rail_events_by_ws": {},
+    "rail_events_override": None,
+    "emit_stale_hello": False,
     "act": {
         WS_A: {"browser": False, "computer": False},
         WS_B: {"browser": False, "computer": False},
@@ -161,10 +170,12 @@ def _hello() -> dict[str, Any]:
         },
         "selection": None,
         "workspaces": {
-            "paths": [WS_A, WS_B],
+            "paths": [WS_A, WS_B, WS_LARGE],
             "active": ws,
         },
         "thread_id": "th-e2e",
+        "hydrating": bool(STATE.get("hydrating")),
+        "switch_seq": int(STATE.get("switch_seq") or 0),
         "web_policy": _policy(ws),
         "act_policy": _act(ws),
     }
@@ -382,9 +393,28 @@ async def handle_settings_post(request: web.Request) -> web.Response:
 
 async def handle_workspaces(_request: web.Request) -> web.Response:
     return web.json_response({
-        "paths": [WS_A, WS_B],
+        "paths": [WS_A, WS_B, WS_LARGE],
         "active": STATE["workspace"],
     })
+
+
+async def _finish_hydrate(seq: int, path: str) -> None:
+    delay = float((STATE.get("hydrate_delay") or {}).get(path) or 0)
+    if delay > 0:
+        await asyncio.sleep(delay)
+    stale = int(STATE.get("switch_seq") or 0) != seq or STATE["workspace"] != path
+    if stale and not STATE.get("emit_stale_hello"):
+        return
+    if not stale:
+        STATE["hydrating"] = False
+        await _broadcast(_hello())
+        return
+    hello = _hello()
+    hello["workspace"] = path
+    hello["workspaces"] = {**hello["workspaces"], "active": path}
+    hello["hydrating"] = False
+    hello["switch_seq"] = seq
+    await _broadcast(hello)
 
 
 async def handle_workspaces_switch(request: web.Request) -> web.Response:
@@ -393,10 +423,33 @@ async def handle_workspaces_switch(request: web.Request) -> web.Response:
     except json.JSONDecodeError:
         body = {}
     path = str((body or {}).get("path") or WS_A)
+    if path in (STATE.get("fail_switch") or set()):
+        # A refetch after a rejected switch must not look like the
+        # restored snapshot. The previous workspace keeps its own events
+        # unless the client asks again.
+        STATE["rail_events_override"] = [{
+            "event_id": 99,
+            "thread_id": "th-e2e",
+            "created_at": 0,
+            "kind": "user",
+            "source": "user",
+            "actor": None,
+            "summary": "refetch decoy transcript",
+            "payload": None,
+            "ref_id": None,
+            "run_id": None,
+        }]
+        return web.json_response({"error": "switch refused"}, status=400)
+    STATE["switch_seq"] = int(STATE.get("switch_seq") or 0) + 1
+    seq = int(STATE["switch_seq"])
     STATE["workspace"] = path
     STATE["policies"].setdefault(path, path == WS_B)
+    delay = float((STATE.get("hydrate_delay") or {}).get(path) or 0)
+    STATE["hydrating"] = delay > 0
     await _broadcast(_hello())
-    return web.json_response({"ok": True, "active": path})
+    if delay > 0:
+        asyncio.create_task(_finish_hydrate(seq, path))
+    return web.json_response({"ok": True, "active": path, "hydrating": STATE["hydrating"]})
 
 
 async def handle_mode(_request: web.Request) -> web.Response:
@@ -431,7 +484,17 @@ def _empty_graph() -> dict[str, Any]:
     }
 
 
-async def handle_graph(_request: web.Request) -> web.Response:
+async def handle_graph(request: web.Request) -> web.Response:
+    ws = str(request.rel_url.query.get("workspace") or STATE["workspace"])
+    delay = float((STATE.get("graph_delay") or {}).get(ws) or 0)
+    if delay > 0:
+        await asyncio.sleep(delay)
+    if ws != STATE["workspace"] and request.rel_url.query.get("workspace"):
+        # Still return the requested workspace's empty bundle so a
+        # stale in-flight load can complete without rewriting active.
+        payload = _empty_graph()
+        payload["workspace"] = ws
+        return web.json_response(payload)
     return web.json_response(_empty_graph())
 
 
@@ -539,7 +602,19 @@ async def handle_json(request: web.Request) -> web.Response:
     if path.startswith("/api/threads"):
         return await handle_threads(request)
     if path.startswith("/api/rail/events"):
-        return web.json_response({"events": [], "has_more": False})
+        override = STATE.get("rail_events_override")
+        if override is not None:
+            events = list(override)
+        else:
+            by_ws = STATE.get("rail_events_by_ws") or {}
+            events = list(by_ws.get(STATE["workspace"]) or [])
+        thread_id = request.rel_url.query.get("thread_id")
+        if thread_id:
+            events = [row for row in events if row.get("thread_id") == thread_id]
+        return web.json_response({
+            "events": events,
+            "has_more": False,
+        })
     if path.startswith("/api/runs"):
         return web.json_response({"runs": []})
     if path.startswith("/api/permission/pending"):
@@ -795,6 +870,35 @@ async def handle_e2e_seed(request: web.Request) -> web.Response:
         if isinstance(body.get("slideshow"), dict):
             _write_slideshow(body["slideshow"])
             STATE["show_slideshow"] = True
+        if body.get("reset_workspace"):
+            STATE["workspace"] = WS_A
+            STATE["hydrating"] = False
+            STATE["hydrate_delay"] = {}
+            STATE["graph_delay"] = {}
+            STATE["rail_events_by_ws"] = {}
+            STATE["rail_events_override"] = None
+            await _broadcast(_hello())
+        if isinstance(body.get("rail_events_by_ws"), dict):
+            STATE["rail_events_by_ws"] = {
+                str(path): list(rows) for path, rows in body["rail_events_by_ws"].items()
+                if isinstance(rows, list)
+            }
+        if isinstance(body.get("rail_events"), list):
+            by_ws = dict(STATE.get("rail_events_by_ws") or {})
+            by_ws[str(STATE["workspace"])] = body["rail_events"]
+            STATE["rail_events_by_ws"] = by_ws
+        if isinstance(body.get("hydrate_delay"), dict):
+            STATE["hydrate_delay"] = {
+                str(k): float(v) for k, v in body["hydrate_delay"].items()
+            }
+        if isinstance(body.get("graph_delay"), dict):
+            STATE["graph_delay"] = {
+                str(k): float(v) for k, v in body["graph_delay"].items()
+            }
+        if isinstance(body.get("fail_switch"), list):
+            STATE["fail_switch"] = {str(p) for p in body["fail_switch"]}
+        if "emit_stale_hello" in body:
+            STATE["emit_stale_hello"] = bool(body.get("emit_stale_hello"))
     return web.json_response({"ok": True, "e2e_mock": True})
 
 

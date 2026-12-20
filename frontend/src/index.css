@@ -276,6 +276,11 @@ html body {
   color: var(--text);
   border-color: var(--text-faint);
 }
+.sy-ws-loading {
+  margin-left: 6px;
+  font-size: var(--fs-xs, 11px);
+  color: var(--text-faint);
+}
 .sy-ws-menu {
   position: absolute;
   top: calc(100% + 6px);

@@ -58,7 +58,7 @@ type Props = {
   entries: RailEntry[];
   onSubmit: (text: string, opts: {
     n: number; preference?: number; threadId?: string | null; workspace?: string | null;
-  }) => void;
+  }) => boolean | void;
   focusedThread: string | null;
   focusedThreadKind: string | null;
   onSwitchThread: (threadId: string, kind: string) => void;
@@ -382,7 +382,7 @@ export default function ZenChatBox({
       return;
     }
     if (!plan.message) return;
-    onSubmit(plan.message, orch.opts);
+    if (onSubmit(plan.message, orch.opts) === false) return;
     clearPendingImages();
     setInput("");
     setShellHint(false);

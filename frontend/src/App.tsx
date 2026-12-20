@@ -45,6 +45,13 @@ import {
   stashFormula, stashSheetSelect, stashSheetValues, stashSql, stashSketchShow, stashPlotShow,
 } from "./lib/pendingUiCommands";
 import { loadGraph } from "./lib/daemonReads";
+import {
+  helloMatchesPendingSwitch,
+  onWorkspaceSwitchFailed,
+  onWorkspaceSwitching,
+  settleWorkspaceSwitch,
+  switchWorkspace,
+} from "./lib/workspaceSwitch";
 import { notifyHtmlDeckOpen } from "./widgets/htmldeck/htmlDeckOpen";
 import { notifyReportDocOpen } from "./widgets/library/reportDocOpen";
 import { notifyReportOpen } from "./widgets/report/reportOpen";
@@ -151,6 +158,18 @@ export default function App() {
   const [workspace, setWorkspace] = useState(cachedInit.workspace);
   const [mode, setMode] = useState<Mode>(EMPTY_MODE);
   const [workspacesState, setWorkspacesState] = useState<Workspaces>(cachedInit.workspaces);
+  const [workspaceHydrating, setWorkspaceHydrating] = useState(false);
+  const workspaceHydratingRef = useRef(false);
+  workspaceHydratingRef.current = workspaceHydrating;
+  const suppressRailHydrateRef = useRef(false);
+  const railEpochRef = useRef(0);
+  const switchSnapshotRef = useRef<{
+    workspace: string;
+    workspaces: Workspaces;
+    entries: RailEntry[];
+    thread: string | null;
+    kind: string | null;
+  } | null>(null);
   // Persist every workspace state transition so the next reload's
   // dropdown is hot from the first paint.
   useEffect(() => {
@@ -158,6 +177,10 @@ export default function App() {
   }, [workspace, workspacesState]);
   const [activeTab, setActiveTab] = useState<string | null>(null);
   const [entries, setEntries] = useState<RailEntry[]>([]);
+  const entriesRef = useRef<RailEntry[]>([]);
+  entriesRef.current = entries;
+  const workspacesStateRef = useRef(cachedInit.workspaces);
+  workspacesStateRef.current = workspacesState;
   // Permission cards NOT owned by the focused thread — external CLI
   // sessions (bench runs, scripts) and background threads. Rendered in
   // the rail's pinned "outside this thread" strip, never the
@@ -656,6 +679,73 @@ export default function App() {
     } catch { /* daemon down */ }
   }, []);
 
+  // Paint the destination workspace as soon as the user picks it.
+  // Hello and graph/wiki hydration follow; a failed switch reverts.
+  useEffect(() => {
+    const applyPath = (path: string) => {
+      if (!switchSnapshotRef.current) {
+        switchSnapshotRef.current = {
+          workspace: focusedWsRef.current,
+          workspaces: workspacesStateRef.current,
+          entries: entriesRef.current,
+          thread: focusedThreadRef.current,
+          kind: focusedThreadKindRef.current,
+        };
+      }
+      focusedWsRef.current = path;
+      focusedThreadRef.current = null;
+      setFocusedThread(null);
+      focusedThreadKindRef.current = null;
+      setFocusedThreadKind(null);
+      setWorkspace(path);
+      setWorkspacesState((cur) => ({ ...cur, active: path }));
+      workspaceHydratingRef.current = true;
+      setWorkspaceHydrating(true);
+      setEntries([{
+        id: ++idRef.current,
+        source: "system",
+        text: `Loading workspace ${path.split("/").filter(Boolean).pop() ?? path}…`,
+      }]);
+    };
+    const restoreSnapshot = () => {
+      const snap = switchSnapshotRef.current;
+      switchSnapshotRef.current = null;
+      workspaceHydratingRef.current = false;
+      setWorkspaceHydrating(false);
+      if (!snap) return;
+      focusedWsRef.current = snap.workspace;
+      focusedThreadRef.current = snap.thread;
+      focusedThreadKindRef.current = snap.kind;
+      // Drop in-flight hydrates, including a threads callback that
+      // resolves before the workspace effect cleanup runs.
+      railEpochRef.current += 1;
+      hydrateSeqRef.current += 1;
+      suppressRailHydrateRef.current = true;
+      setWorkspace(snap.workspace);
+      setWorkspacesState(snap.workspaces);
+      setFocusedThread(snap.thread);
+      setFocusedThreadKind(snap.kind);
+      setEntries(snap.entries);
+    };
+    const offStart = onWorkspaceSwitching((path) => { applyPath(path); });
+    const offFail = onWorkspaceSwitchFailed((_path, _previous, error) => {
+      toast(`workspace switch failed: ${error}`, { err: true });
+      restoreSnapshot();
+      void fetch("/api/workspaces")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((b) => {
+          if (!b?.active) return;
+          setWorkspacesState(b as Workspaces);
+          if (!sameWorkspace(focusedWsRef.current, String(b.active))) {
+            focusedWsRef.current = String(b.active);
+            setWorkspace(String(b.active));
+          }
+        })
+        .catch(() => { /* snapshot already restored the last painted state */ });
+    });
+    return () => { offStart(); offFail(); };
+  }, []);
+
   // Issue 5 — paint chrome immediately on (re)load. WS hello can lag
   // by seconds when claude_code probes auth or another provider does
   // an opening handshake; we don't need to gate the workspace name,
@@ -734,6 +824,7 @@ export default function App() {
         window.dispatchEvent(new CustomEvent("sy:agent-activity"));
       }
       if (msg.type === "hello") {
+        if (!helloMatchesPendingSwitch(msg.workspace, msg.switch_seq, msg.boot_id)) return;
         bindWebPolicy(msg.workspace, msg.web_policy);
         bindActPolicy(msg.workspace, msg.act_policy);
         // Just set the workspace; the [workspace] reset effect below
@@ -791,6 +882,11 @@ export default function App() {
           void maybeAutoStartWalkthrough(() => setWalkthroughOpen(true))
             .then((scheduled) => { if (!scheduled) setWalkthroughSettled(true); });
         }
+        const stillHydrating = msg.hydrating === true;
+        workspaceHydratingRef.current = stillHydrating;
+        setWorkspaceHydrating(stillHydrating);
+        settleWorkspaceSwitch(msg.workspace, stillHydrating);
+        if (!stillHydrating) switchSnapshotRef.current = null;
       } else if (msg.type === "notice") {
         if (msg.workspace && !sameWorkspace(msg.workspace, focusedWsRef.current)) return;
         if (msg.run_id && (
@@ -906,6 +1002,9 @@ export default function App() {
         noteVoiceRun({ kind: "start", runId: msg.runId, threadId: msg.threadId });
         if (msg.hide_from_rail) return;
         if (focusedThreadRef.current === null) {
+          // During a workspace hydrate the destination thread is not
+          // known yet — do not adopt a background RUN_STARTED.
+          if (workspaceHydratingRef.current) return;
           // Our own dispatch on a fresh rail lazily created this
           // thread server-side — adopt it. No re-hydrate: we're
           // already live on an empty transcript. Chat runs only ever
@@ -2197,12 +2296,16 @@ export default function App() {
 
   const onSubmit = (text: string, opts: {
     n: number; preference?: number; threadId?: string | null; workspace?: string | null;
-  }) => {
+  }): boolean => {
+    if (workspaceHydratingRef.current) {
+      toast("Workspace is still loading.");
+      return false;
+    }
     if (/^\/permissions\b/i.test(text.trim())) {
       window.dispatchEvent(new CustomEvent("sy:open-settings", {
         detail: { section: "permissions" },
       }));
-      return;
+      return true;
     }
     const aimed = opts.threadId || "";
     if (!aimed || aimed === focusedThreadRef.current) {
@@ -2218,6 +2321,7 @@ export default function App() {
     if (opts.threadId) payload.thread_id = opts.threadId;
     if (opts.workspace) payload.workspace = opts.workspace;
     socketRef.current?.send(payload);
+    return true;
   };
 
   /** Drop displayed rail entries to match the daemon-side reset.
@@ -2295,6 +2399,7 @@ export default function App() {
    *  so the in-flight bubbles survive. */
   const hydrateThread = useCallback((tid: string | null) => {
     const seq = ++hydrateSeqRef.current;
+    const epoch = railEpochRef.current;
     setEntries([]);
     setOldestEventId(null);
     if (!tid) {
@@ -2309,7 +2414,7 @@ export default function App() {
         return r.json();
       })
       .then((body: { events: RailEvent[] }) => {
-        if (seq !== hydrateSeqRef.current) return;
+        if (seq !== hydrateSeqRef.current || epoch !== railEpochRef.current) return;
         setEntries(hydrateEvents(body.events));
         if (body.events.length > 0) {
           setOldestEventId(body.events[0]!.event_id);
@@ -2402,7 +2507,7 @@ export default function App() {
           .catch(() => { /* older daemon — no curate cap card */ });
       })
       .catch((e: Error) => {
-        if (seq !== hydrateSeqRef.current) return;
+        if (seq !== hydrateSeqRef.current || epoch !== railEpochRef.current) return;
         setHasMoreHistory(false);
         setEntries([{
           id: ++idRef.current,
@@ -2484,12 +2589,8 @@ export default function App() {
   ) => {
     if (wsPath && wsPath !== focusedWsRef.current) {
       try {
-        const r = await fetch("/api/workspaces/switch", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ path: wsPath }),
-        });
-        if (!r.ok) return;
+        const switched = await switchWorkspace(wsPath, { current: focusedWsRef.current });
+        if (!switched.ok) return;
         await fetch("/api/threads/focus", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2517,11 +2618,7 @@ export default function App() {
           await jumpToThread(d.workspace, d.thread_id, kind);
         } else if (d.workspace !== focusedWsRef.current) {
           try {
-            await fetch("/api/workspaces/switch", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ path: d.workspace }),
-            });
+            await switchWorkspace(String(d.workspace), { current: focusedWsRef.current });
           } catch { /* daemon down */ }
         }
         if (openAgents) {
@@ -2570,7 +2667,12 @@ export default function App() {
    *  first turn creates one (RUN_STARTED adopts it). */
   useEffect(() => {
     if (!workspace) return;
+    if (suppressRailHydrateRef.current) {
+      suppressRailHydrateRef.current = false;
+      return;
+    }
     let cancelled = false;
+    const epoch = railEpochRef.current;
     const helloTid = focusedThreadRef.current;
     if (helloTid) hydrateThread(helloTid); // paint fast; kind resolves below
     else {
@@ -2591,13 +2693,18 @@ export default function App() {
         threads: { thread_id: string; kind: string }[];
         focused: string | null;
       }) => {
-        if (cancelled) return;
+        if (cancelled || epoch !== railEpochRef.current) return;
         const tid = helloTid ?? body.focused ?? body.threads[0]?.thread_id ?? null;
         if (!tid) return; // brand-new workspace — empty rail
         const row = body.threads.find((t) => t.thread_id === tid);
         focusedThreadKindRef.current = row?.kind ?? "structured-agent";
         setFocusedThreadKind(row?.kind ?? "structured-agent");
-        if (tid !== focusedThreadRef.current) {
+        // hello can adopt this thread after the effect started with no
+        // focus. In that case the opening hydrate was skipped, so load
+        // history here even though focusedThreadRef already matches.
+        // Do not overwrite a thread the user focused while this fetch
+        // was in flight.
+        if (!helloTid && !focusedThreadRef.current) {
           focusedThreadRef.current = tid;
           setFocusedThread(tid);
           hydrateThread(tid);
@@ -2608,6 +2715,8 @@ export default function App() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ thread_id: tid }),
           }).catch(() => { /* reconnect hello resyncs */ });
+        } else if (!helloTid && focusedThreadRef.current === tid) {
+          hydrateThread(tid);
         }
       })
       .catch((e: Error) => {
@@ -2796,6 +2905,7 @@ export default function App() {
           <ZenShell
             workspace={workspace}
             workspaces={workspacesState}
+            workspaceHydrating={workspaceHydrating}
             graphData={graphData}
             graphError={graphError}
             filesVersion={filesVersion}
@@ -2828,6 +2938,7 @@ export default function App() {
             <TopBar
               workspaces={workspacesState}
               modeName={mode.name}
+              hydrating={workspaceHydrating}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenHelp={() => setHelpOpen(true)}
             />
@@ -2959,11 +3070,7 @@ export default function App() {
                     onClick={() => {
                       const path = t.switchTo!;
                       setToasts((cur) => cur.filter((x) => x.id !== t.id));
-                      void fetch("/api/workspaces/switch", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ path }),
-                      });
+                      void switchWorkspace(path, { current: focusedWsRef.current });
                     }}
                   >
                     open ↗

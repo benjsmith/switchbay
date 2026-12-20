@@ -135,6 +135,8 @@ async def _dispatch_chat(
     `command_template` is the user-command markdown used to infer
     tools. Ignored for cloud providers.
     """
+    if workspace_override is None:
+        await _daemon_ns.await_workspace_hydrate(app)
     workspace: Path = workspace_override or app["workspace"]
     # Micro-edit autorouter: short UI-focused edits use the micro-edit
     # policy rung (default trivial) when no explicit override is set.

@@ -43,6 +43,7 @@ function readSplit(): number {
 type Props = {
   workspace: string;
   workspaces: Workspaces;
+  workspaceHydrating?: boolean;
   graphData: GraphData | null;
   graphError: string | null;
   /** Bumped on `files_changed` — reaches the Browser surface's tree. */
@@ -57,7 +58,7 @@ type Props = {
   entries: RailEntry[];
   onSubmit: (text: string, opts: {
     n: number; preference?: number; threadId?: string | null; workspace?: string | null;
-  }) => void;
+  }) => boolean | void;
   focusedThread: string | null;
   focusedThreadKind: string | null;
   onSwitchThread: (threadId: string, kind: string) => void;
@@ -76,7 +77,7 @@ type Props = {
 };
 
 export default function ZenShell({
-  workspace, workspaces, graphData, graphError, filesVersion,
+  workspace, workspaces, workspaceHydrating = false, graphData, graphError, filesVersion,
   tabs, surface, setSurface, artifact, onJumpArtifact,
   entries, onSubmit, focusedThread, focusedThreadKind,
   onSwitchThread, onNewThread, termWs, activeRunIds, activeRuns,
@@ -274,6 +275,7 @@ export default function ZenShell({
         workspaces={workspaces}
         modeName="zen"
         fallbackLabel={wsName}
+        hydrating={workspaceHydrating}
       />
       <div className="sy-zen-chrome sy-zen-chrome--top">
         <RunningTasksButton />

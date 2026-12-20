@@ -172,7 +172,7 @@ type Props = {
   entries: RailEntry[];
   onSubmit: (text: string, opts: {
     n: number; preference?: number; threadId?: string | null; workspace?: string | null;
-  }) => void;
+  }) => boolean | void;
   onReset: () => void;
   onLoadOlder: () => void;
   hasMoreHistory: boolean;
@@ -894,7 +894,7 @@ export default function Rail({
       return;
     }
     if (!plan.message) return;
-    onSubmit(plan.message, orch.opts);
+    if (onSubmit(plan.message, orch.opts) === false) return;
     clearPendingImages();
     setInput("");
     setShellHint(false);

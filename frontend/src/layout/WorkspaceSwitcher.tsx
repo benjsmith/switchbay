@@ -1,7 +1,7 @@
 import { loadGraph } from "../lib/daemonReads";
+import { switchWorkspace } from "../lib/workspaceSwitch";
 import { useEffect, useRef, useState } from "react";
 import type { Workspaces } from "../ws";
-import { toast } from "../lib/toast";
 
 type Props = {
   workspaces: Workspaces;
@@ -15,6 +15,7 @@ type Props = {
    *  runtime fact) — keeps the brand showing the LIVE workspace name
    *  rather than "—". */
   fallbackLabel?: string;
+  hydrating?: boolean;
 };
 
 type AddState =
@@ -473,7 +474,7 @@ function ShareDialog({ onClose }: { onClose: () => void }) {
 }
 
 export default function WorkspaceSwitcher({
-  workspaces, modeName, variant = "power", fallbackLabel,
+  workspaces, modeName, variant = "power", fallbackLabel, hydrating = false,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [add, setAdd] = useState<AddState>({ kind: "closed" });
@@ -506,28 +507,9 @@ export default function WorkspaceSwitcher({
   const switchTo = async (path: string) => {
     setOpen(false);
     if (path === workspaces.active) return;
-    try {
-      const r = await fetch("/api/workspaces/switch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path }),
-      });
-      if (!r.ok) {
-        const body = await r.json().catch(() => ({}));
-        toast(`workspace switch failed: ${body.error ?? r.status}`, { err: true });
-        return;
-      }
-    } catch (e) {
-      // Network throw (daemon down / restarting) — surface instead of a
-      // silent no-op that looks like a frozen switcher.
-      toast(`workspace switch failed: ${(e as Error).message}`, { err: true });
-      return;
-    }
-    // No reload — daemon broadcasts a fresh `hello` to every
-    // connected WS client; App.tsx + the Graph embed + Sidebar all
-    // re-init from the new workspace's data when graphData
-    // updates. Reloading just made everything blank for 3–5
-    // seconds during the bundle re-parse.
+    await switchWorkspace(path, { current: workspaces.active });
+    // App paints the destination immediately and hydrates wiki/graph
+    // data as it arrives. Hello reconciles thread, mode, and tabs.
   };
 
   // On hover, warm the daemon's per-workspace cache AND the
@@ -671,6 +653,7 @@ export default function WorkspaceSwitcher({
         >
           <span className="sy-zen-brand">Switch Bay</span>
           {zenLabel !== "—" && <span className="sy-zen-wsname">{zenLabel}</span>}
+          {hydrating && <span className="sy-ws-loading" aria-live="polite">Loading…</span>}
           <span className="chev">▾</span>
         </button>
       ) : (
@@ -678,11 +661,12 @@ export default function WorkspaceSwitcher({
           type="button"
           className="sy-mode-switcher sy-ws-trigger"
           onClick={() => setOpen((o) => !o)}
+          aria-busy={hydrating}
           title={activeIsRegistered ? `workspace: ${active}\nmode: ${modeName}` : "no workspace selected"}
         >
           <span>{activeLabel}</span>
           <span className="sy-mode-sep">·</span>
-          <span>{modeName}</span>
+          <span>{hydrating ? "Loading…" : modeName}</span>
           <span className="chev">▾</span>
         </button>
       )}
