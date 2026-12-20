@@ -861,6 +861,94 @@ a.sy-source-cite { color: var(--accent-text); }
   flex-direction: column;
   min-height: 0;
 }
+.sy-settings .sy-confirm-title {
+  margin-bottom: 8px;
+}
+.sy-settings-lead {
+  margin: 0 0 10px 0;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.sy-settings-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 12px 0;
+}
+.sy-settings-jump-btn {
+  font: inherit;
+  font-size: var(--fs-xs);
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-soft);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.sy-settings-jump-btn:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+.sy-settings-group {
+  margin: 22px 0 4px 0;
+  padding-top: 4px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.sy-settings-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 0 12px 0;
+}
+.sy-settings-fields--pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.sy-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.sy-settings-field-label {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+.sy-settings-field-hint {
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+  line-height: 1.4;
+}
+.sy-settings-field .sy-settings-input,
+.sy-settings-field select.sy-settings-input,
+.sy-settings-field input.sy-settings-input {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.sy-settings-field select.sy-settings-input {
+  text-overflow: clip;
+}
+.sy-settings-status-list {
+  margin: 0 0 12px 0;
+  padding: 8px 12px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-soft);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+.sy-settings-status-list li + li { margin-top: 4px; }
+.sy-settings .sy-share-note { margin: 0 0 10px 0; }
 /* Wrap long content (absolute paths, model ids, git URLs, auth_help)
  * instead of overflowing horizontally; never show a sideways scrollbar. */
 .sy-settings-body { overflow-x: hidden; }
@@ -1241,12 +1329,14 @@ a.sy-source-cite { color: var(--accent-text); }
 }
 
 /* ── Settings → Packs panel ──────────────────────────────────────── */
-.sy-settings-packs {
+.sy-settings-packs,
+.sy-settings-section {
   margin-top: 24px;
   padding-top: 18px;
   border-top: 1px solid var(--line);
 }
-.sy-settings-h3 {
+.sy-settings-h3,
+.sy-settings-h {
   margin: 0 0 6px 0;
   font-size: var(--fs-md);
   color: var(--text);
@@ -2178,6 +2268,20 @@ a.sy-source-cite { color: var(--accent-text); }
   color: var(--text);
   font-size: var(--fs-md);
   line-height: 1.5;
+}
+/* Settings shares the confirm chrome, but must stay wide. The later
+ * .sy-confirm max-width was collapsing this dialog to 380px and
+ * clipping the speech-model and engine selects. */
+.sy-confirm.sy-settings {
+  max-width: 920px;
+  width: calc(100vw - 80px);
+  max-height: 80vh;
+}
+@media (max-width: 720px) {
+  .sy-confirm.sy-settings {
+    width: calc(100vw - 24px);
+    max-height: 88vh;
+  }
 }
 .sy-confirm-title {
   font-size: 15px;

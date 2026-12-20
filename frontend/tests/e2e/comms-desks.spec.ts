@@ -102,6 +102,22 @@ test("live cap control is in Settings", async ({ page }) => {
   expect(body.desk_max_live_workers).toBe(6);
 });
 
+test("speech model dropdown lists catalog options", async ({ page }) => {
+  await openPower(page);
+  const settings = page.getByRole("button", { name: /settings/i }).or(page.locator("[title*='Settings']"));
+  await settings.first().click();
+  await page.getByRole("button", { name: "Voice", exact: true }).click();
+  const select = page.locator("#sy-voice-speech-model");
+  await expect(select).toBeVisible({ timeout: 8000 });
+  await expect(select.locator("option")).toHaveCount(3);
+  await expect(select).toHaveValue("large-v3-turbo-q5_0");
+  const labels = await select.locator("option").allTextContents();
+  expect(labels.every((text) => text.trim().length > 0)).toBeTruthy();
+  expect(labels.join(" ")).toMatch(/large-v3-turbo-q5_0/);
+  expect(labels.join(" ")).toMatch(/small-q5_1/);
+  expect(labels.join(" ")).toMatch(/base-q5_1/);
+});
+
 test("Comms is in Zen surface list", async ({ page }) => {
   await page.goto(BASE + "/", { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(400);
