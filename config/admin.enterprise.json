@@ -30,6 +30,7 @@
     "uv_python_install": false,
     "scan_other_app_caches": false,
     "hf_model_download": false,
+    "local_voice_download": false,
     "comms_streams": false,
     "github_share": false,
     "media_generation": false,

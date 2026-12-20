@@ -77,6 +77,9 @@ FEATURE_DEFAULTS_OPEN: dict[str, bool] = {
     # here means the user may enable them (still default-off in the
     # workspace file). Separate from browser_use (the Playwright CLI).
     "computer_use": True,
+    # First-use download of on-device voice models. Off in enterprise
+    # until IT opts in. Files already on disk still work when this is off.
+    "local_voice_download": True,
 }
 
 FEATURE_DEFAULTS_ENTERPRISE: dict[str, bool] = {
@@ -111,6 +114,7 @@ FEATURE_DEFAULTS_ENTERPRISE: dict[str, bool] = {
     # Workspace Browser use and Computer use. Off until IT opts in.
     # Separate from browser_use. A baked false cannot be turned back on.
     "computer_use": False,
+    "local_voice_download": False,
 }
 
 _cache: dict[str, Any] | None = None
@@ -608,6 +612,15 @@ def egress_allowed(url: str) -> bool:
         allow.update({
             "huggingface.co", "hf.co", "cdn-lfs.huggingface.co",
             "cas-bridge.xethub.hf.co",
+        })
+    if feature_enabled("local_voice_download"):
+        allow.update({
+            "huggingface.co", "hf.co", "cdn-lfs.huggingface.co",
+            "cas-bridge.xethub.hf.co",
+            "download.moonshine.ai",
+            "github.com",
+            "raw.githubusercontent.com",
+            "objects.githubusercontent.com",
         })
     if feature_enabled("in_app_update"):
         allow.update({

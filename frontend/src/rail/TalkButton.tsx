@@ -1,8 +1,13 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { startPcmCapture, pcm16ToFloat, type CaptureHandle } from "./audioCapture";
+import {
+  BargeInMachine,
+  silenceWindowMs,
+  utteranceReady as localUtteranceReady,
+} from "./turnTaking";
 import {
   appendReply,
   bindReplyRun,
-  downsampleTo24k,
   finishReply,
   markHandoffSent,
   nextUtterance,
@@ -38,11 +43,19 @@ type TalkView = {
   warning: string;
   line: string;
   caption: string;
+  countdown: string;
+  paused: boolean;
+  override: boolean;
 };
 
-const IDLE: TalkView = { live: false, warning: "", line: "", caption: "" };
+const IDLE: TalkView = {
+  live: false, warning: "", line: "", caption: "", countdown: "", paused: false, override: false,
+};
 let view: TalkView = IDLE;
 const listeners = new Set<() => void>();
+let instantSend: (() => void) | null = null;
+let pivotNow: (() => void) | null = null;
+let resumeTalk: (() => void) | null = null;
 
 function publish(next: TalkView) {
   view = next;
@@ -89,7 +102,6 @@ function socketUrl(threadId: string | null): string {
 
 type Props = {
   onUtterance: (text: string, threadId: string | null, workspace: string | null) => void;
-  /** Runs on the workbench. Busy is judged for the thread the call started on. */
   runs?: BusyRun[];
   busy?: boolean;
   threadId: string | null;
@@ -206,37 +218,37 @@ export default function TalkButton({
     window.dispatchEvent(new CustomEvent("sy-routing-changed"));
     const warning = typeof plan?.warning === "string" ? plan.warning : "";
     const line = plan?.status || "Speaking through the browser.";
-    publish({ live: true, warning, line, caption: "" });
+    publish({ live: true, warning, line, caption: "", countdown: "", paused: false, override: false });
 
     let closed = false;
     let rec: SpeechRec | null = null;
     let socket: WebSocket | null = null;
     let audioCtx: AudioContext | null = null;
-    let stream: MediaStream | null = null;
-    let proc: ScriptProcessorNode | null = null;
-    let micSource: MediaStreamAudioSourceNode | null = null;
-    let micGain: GainNode | null = null;
+    let capture: CaptureHandle | null = null;
     let captureGen = 0;
     let finalBuf = "";
     let interim = "";
     let lastAt = 0;
     let silence: number | null = null;
     let native = false;
+    let local = false;
     let pauseForSpeech = false;
     let faults = 0;
     const sources: AudioBufferSourceNode[] = [];
     let playAt = 0;
+    const barge = new BargeInMachine();
+    let ttsQueue: string[] = [];
+    let localTts = false;
+    let streamEnded = true;
+    let sentenceSerial = 0;
+    let playingSentence = 0;
+    let queuedTurn: string | null = null;
+    const playMeta: { source: AudioBufferSourceNode; sentence: number }[] = [];
 
     const releaseCapture = () => {
       captureGen += 1;
-      try { proc?.disconnect(); } catch { /* already gone */ }
-      try { micSource?.disconnect(); } catch { /* already gone */ }
-      try { micGain?.disconnect(); } catch { /* already gone */ }
-      proc = null;
-      micSource = null;
-      micGain = null;
-      stream?.getTracks().forEach((track) => track.stop());
-      stream = null;
+      try { capture?.stop(); } catch { /* already gone */ }
+      capture = null;
       for (const source of sources) {
         try { source.stop(); } catch { /* already ended */ }
       }
@@ -267,10 +279,22 @@ export default function TalkButton({
     const onLeave = () => { if (!closed) endSession(); };
     window.addEventListener("pagehide", onLeave);
 
+    const stopPlayback = () => {
+      for (const source of sources) {
+        try { source.stop(); } catch { /* already ended */ }
+      }
+      sources.length = 0;
+      playMeta.length = 0;
+      playAt = 0;
+    };
+
     const stop = (notice?: string) => {
       if (closed) return;
       closed = true;
       nativeRef.current = false;
+      instantSend = null;
+      pivotNow = null;
+      resumeTalk = null;
       if (silence !== null) window.clearTimeout(silence);
       try { rec?.stop(); } catch { /* already stopped */ }
       try { socket?.close(); } catch { /* already closed */ }
@@ -279,15 +303,26 @@ export default function TalkButton({
       setAssistantSink(null);
       setRunListener(null);
       window.removeEventListener("pagehide", onLeave);
+      window.removeEventListener("keydown", onKey);
       heldRef.current = null;
       trackRef.current = replyTrack();
       publish(notice
-        ? { live: false, warning: "", line: notice, caption: "" }
+        ? { live: false, warning: "", line: notice, caption: "", countdown: "", paused: false, override: false }
         : IDLE);
       window.dispatchEvent(new CustomEvent("sy:voice-talk", { detail: { active: false } }));
       endSession();
     };
     stopRef.current = stop;
+
+    const onKey = (ev: KeyboardEvent) => {
+      if (closed || !view.live) return;
+      if (ev.code !== "Space" || ev.repeat) return;
+      const target = ev.target as HTMLElement | null;
+      if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT")) return;
+      ev.preventDefault();
+      instantSend?.();
+    };
+    window.addEventListener("keydown", onKey);
 
     setRunListener((note: RunNote) => {
       const pin = pinRef.current;
@@ -315,7 +350,7 @@ export default function TalkButton({
     });
 
     let reopen = () => {};
-    const speak = (text: string) => {
+    const speakBrowser = (text: string) => {
       const clean = speakableText(text);
       const synth = window.speechSynthesis;
       if (!clean || !synth || native) return;
@@ -326,9 +361,44 @@ export default function TalkButton({
       utter.onend = () => {
         if (synth.speaking || synth.pending) return;
         pauseForSpeech = false;
+        barge.playback_finished();
         if (!closed) reopen();
       };
+      barge.startSpeaking([clean]);
       synth.speak(utter);
+    };
+
+    const maybeFinishPlayback = () => {
+      while (ttsQueue.length) {
+        const idx = sentenceSerial - ttsQueue.length;
+        const stillPlaying = playMeta.some((row) => row.sentence === idx);
+        if (stillPlaying) break;
+        if (playingSentence <= idx && !streamEnded) break;
+        ttsQueue.shift();
+      }
+      if (ttsQueue.length === 0 && playMeta.length === 0 && streamEnded) {
+        barge.playback_finished();
+        if (queuedTurn) {
+          const next = queuedTurn;
+          queuedTurn = null;
+          publish({ ...view, paused: false, override: false });
+          deliver(next);
+        }
+      }
+    };
+
+    const speakLocal = (text: string) => {
+      const clean = speakableText(text);
+      if (!clean) return;
+      ttsQueue.push(clean);
+      sentenceSerial += 1;
+      barge.startSpeaking([...ttsQueue]);
+      streamEnded = false;
+      if (localTts && socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "speak", text: clean }));
+        return;
+      }
+      speakBrowser(clean);
     };
 
     const armBrowserSink = () => {
@@ -338,16 +408,73 @@ export default function TalkButton({
         if (delta) buf += delta;
         const split = splitSpeakable(buf);
         buf = split.rest;
-        for (const sentence of split.ready) speak(sentence);
+        for (const sentence of split.ready) {
+          if (local) speakLocal(sentence);
+          else speakBrowser(sentence);
+        }
         if (ended) {
           const tail = speakableText(buf);
           buf = "";
-          if (tail) speak(tail);
+          if (tail) {
+            if (local) speakLocal(tail);
+            else speakBrowser(tail);
+          }
         }
       });
     };
 
+    const commitLocal = (instant = false) => {
+      const text = localUtteranceReady({
+        text: `${finalBuf} ${interim}`.trim(),
+        lastVoiceAt: lastAt,
+        now: Date.now(),
+        instant,
+      });
+      if (!text) return;
+      finalBuf = "";
+      interim = "";
+      publish({ ...view, caption: "", countdown: "" });
+      if (barge.paused || view.override) {
+        const routed = barge.commit(text);
+        if (routed.action === "pivot") {
+          ttsQueue = [];
+          queuedTurn = null;
+          stopPlayback();
+          window.speechSynthesis?.cancel();
+          if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ type: "cancel" }));
+          }
+          publish({ ...view, paused: false, override: false, countdown: "" });
+          deliver(routed.send);
+          return;
+        }
+        queuedTurn = routed.send || queuedTurn;
+        publish({
+          ...view,
+          paused: true,
+          override: true,
+          countdown: "",
+          line: "Queued. Tap Pivot now or Resume.",
+        });
+        ttsQueue = [];
+        if (routed.resumeTts.length === 0 && queuedTurn) {
+          const next = queuedTurn;
+          queuedTurn = null;
+          publish({ ...view, paused: false, override: false, countdown: "" });
+          deliver(next);
+          return;
+        }
+        for (const sentence of routed.resumeTts) speakLocal(sentence);
+        return;
+      }
+      deliver(text);
+    };
+
     const commit = () => {
+      if (local) {
+        commitLocal(false);
+        return;
+      }
       const text = utteranceReady({
         finalText: finalBuf,
         interim,
@@ -357,12 +484,58 @@ export default function TalkButton({
       if (!text) return;
       finalBuf = "";
       interim = "";
-      publish({ ...view, caption: "" });
+      publish({ ...view, caption: "", countdown: "" });
       deliver(text);
+    };
+
+    instantSend = () => {
+      if (local) commitLocal(true);
+      else commit();
+    };
+    pivotNow = () => {
+      if (!barge.paused && !view.override) return;
+      const text = `${finalBuf} ${interim}`.trim() || queuedTurn || barge.queuedTurn || "";
+      const routed = barge.commit(text, "pivot");
+      ttsQueue = [];
+      queuedTurn = null;
+      stopPlayback();
+      window.speechSynthesis?.cancel();
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "cancel" }));
+      }
+      publish({ ...view, paused: false, override: false });
+      if (routed.send) deliver(routed.send);
+    };
+    resumeTalk = () => {
+      if (!barge.paused && !view.paused && !view.override) return;
+      const routed = barge.commit(queuedTurn || "", "resume");
+      publish({ ...view, paused: false, override: true });
+      ttsQueue = [];
+      if (routed.resumeTts.length === 0 && queuedTurn) {
+        const next = queuedTurn;
+        queuedTurn = null;
+        publish({ ...view, paused: false, override: false });
+        deliver(next);
+        return;
+      }
+      for (const sentence of routed.resumeTts) speakLocal(sentence);
+    };
+
+    const armSilence = () => {
+      if (silence !== null) window.clearTimeout(silence);
+      const wait = local
+        ? silenceWindowMs(`${finalBuf} ${interim}`.trim())
+        : 680;
+      publish({
+        ...view,
+        countdown: local ? `Listening · ${Math.round(wait / 100) / 10}s` : view.countdown,
+      });
+      silence = window.setTimeout(commit, wait);
     };
 
     const startBrowser = () => {
       native = false;
+      local = false;
       armBrowserSink();
       const Ctor = recognitionCtor();
       if (!Ctor) {
@@ -391,8 +564,7 @@ export default function TalkButton({
           lastAt = Date.now();
           if (pending) window.speechSynthesis?.cancel();
           publish({ ...view, caption: `${finalBuf} ${pending}`.trim() });
-          if (silence !== null) window.clearTimeout(silence);
-          silence = window.setTimeout(commit, 680);
+          armSilence();
         };
         next.onerror = (ev) => {
           const err = ev.error || "";
@@ -423,12 +595,11 @@ export default function TalkButton({
       open();
     };
 
-    const playPcm = async (encoded: string) => {
+    const playFloats = async (floats: Float32Array, rate: number) => {
       if (!audioCtx) audioCtx = new AudioContext();
       if (audioCtx.state === "suspended") await audioCtx.resume();
-      const floats = pcm16Base64ToFloat(encoded);
       if (!floats.length) return;
-      const buffer = audioCtx.createBuffer(1, floats.length, 24000);
+      const buffer = audioCtx.createBuffer(1, floats.length, rate);
       const channel = new Float32Array(new ArrayBuffer(floats.length * 4));
       channel.set(floats);
       buffer.copyToChannel(channel, 0);
@@ -439,18 +610,128 @@ export default function TalkButton({
       source.start(startAt);
       playAt = startAt + buffer.duration;
       sources.push(source);
+      playMeta.push({ source, sentence: playingSentence });
       source.onended = () => {
         const at = sources.indexOf(source);
         if (at >= 0) sources.splice(at, 1);
+        const meta = playMeta.findIndex((row) => row.source === source);
+        if (meta >= 0) playMeta.splice(meta, 1);
+        maybeFinishPlayback();
       };
     };
 
-    const barge = () => {
-      for (const source of sources) {
-        try { source.stop(); } catch { /* already ended */ }
+    const playPcm = async (encoded: string) => {
+      await playFloats(pcm16Base64ToFloat(encoded), 24000);
+    };
+
+    const playBinary = async (buffer: ArrayBuffer) => {
+      await playFloats(pcm16ToFloat(buffer), 24000);
+    };
+
+    const pausePlayback = () => {
+      stopPlayback();
+      window.speechSynthesis?.cancel();
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "pause" }));
       }
-      sources.length = 0;
-      playAt = 0;
+      publish({ ...view, paused: true, override: true, line: "Paused. Keep talking, or tap Pivot now / Resume." });
+    };
+
+    const startCapture = async (targetRate: number, onFrame: (pcm: ArrayBuffer) => void) => {
+      const gen = ++captureGen;
+      const started = await startPcmCapture({ targetRate, onFrame });
+      if (closed || gen !== captureGen) {
+        started.handle.stop();
+        return;
+      }
+      capture = started.handle;
+      audioCtx = started.context;
+    };
+
+    const startLocal = async () => {
+      local = true;
+      native = false;
+      armBrowserSink();
+      socket = new WebSocket(socketUrl(pinRef.current?.threadId ?? null));
+      socket.binaryType = "arraybuffer";
+      const opened = await new Promise<boolean>((resolve) => {
+        const sock = socket!;
+        const timer = window.setTimeout(() => resolve(false), 8000);
+        sock.onmessage = (ev) => {
+          if (ev.data instanceof ArrayBuffer) {
+            void playBinary(ev.data);
+            return;
+          }
+          let msg: {
+            type?: string; path?: string; status?: string; text?: string;
+            speech?: boolean; tts?: boolean;
+          } = {};
+          try { msg = JSON.parse(String(ev.data)); } catch { return; }
+          if (msg.type === "voice.ready") {
+            window.clearTimeout(timer);
+            localTts = Boolean(msg.tts);
+            resolve(true);
+            return;
+          }
+          if (msg.type === "voice.status") {
+            window.clearTimeout(timer);
+            if (msg.status) publish({ ...view, line: msg.status });
+            resolve(false);
+            return;
+          }
+          if (msg.type === "voice.partial" && msg.text) {
+            interim = msg.text;
+            lastAt = Date.now();
+            publish({ ...view, caption: `${finalBuf} ${interim}`.trim() });
+            armSilence();
+          }
+          if (msg.type === "voice.final" && msg.text) {
+            finalBuf = `${finalBuf} ${msg.text}`.trim();
+            interim = "";
+            lastAt = Date.now();
+            publish({ ...view, caption: finalBuf });
+            armSilence();
+          }
+          if (msg.type === "voice.vad") {
+            if (msg.speech) lastAt = Date.now();
+            if (barge.noteVad(Boolean(msg.speech), 30)) pausePlayback();
+          }
+          if (msg.type === "voice.tts.start") {
+            streamEnded = false;
+          }
+          if (msg.type === "voice.tts.fallback" && msg.text) {
+            speakBrowser(msg.text);
+          }
+          if (msg.type === "voice.tts.end") {
+            streamEnded = true;
+            playingSentence += 1;
+            sentenceSerial = Math.max(sentenceSerial, playingSentence);
+            maybeFinishPlayback();
+          }
+        };
+        sock.onerror = () => { window.clearTimeout(timer); resolve(false); };
+        sock.onclose = () => {
+          window.clearTimeout(timer);
+          resolve(false);
+        };
+      });
+      if (closed) return;
+      if (!opened || !socket || socket.readyState !== WebSocket.OPEN) {
+        local = false;
+        try { socket?.close(); } catch { /* gone */ }
+        socket = null;
+        publish({ ...view, line: "Local voice did not start. Speaking through the browser." });
+        startBrowser();
+        return;
+      }
+      try {
+        await startCapture(16000, (pcm) => {
+          if (!socket || socket.readyState !== WebSocket.OPEN || closed) return;
+          socket.send(pcm);
+        });
+      } catch {
+        stop("Microphone blocked. Allow it in the browser settings, then start voice chat again.");
+      }
     };
 
     if (plan?.path === "native") {
@@ -477,7 +758,7 @@ export default function TalkButton({
               return;
             }
             if (msg.type === "voice.audio" && msg.pcm) void playPcm(msg.pcm);
-            if (msg.type === "voice.barge") barge();
+            if (msg.type === "voice.barge") stopPlayback();
             if (msg.type === "voice.transcript" && msg.text) {
               publish({ ...view, caption: msg.text });
             }
@@ -516,28 +797,11 @@ export default function TalkButton({
           startBrowser();
           return;
         }
-        const gen = ++captureGen;
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
-        });
-        if (closed || gen !== captureGen) {
-          stream.getTracks().forEach((track) => track.stop());
-          stream = null;
-          return;
-        }
-        if (!audioCtx) audioCtx = new AudioContext();
-        micSource = audioCtx.createMediaStreamSource(stream);
-        proc = audioCtx.createScriptProcessor(1024, 1, 1);
-        micGain = audioCtx.createGain();
-        micGain.gain.value = 0;
-        proc.onaudioprocess = (ev) => {
+        await startCapture(24000, (pcm) => {
           if (!socket || socket.readyState !== WebSocket.OPEN || closed) return;
-          const pcm = downsampleTo24k(ev.inputBuffer.getChannelData(0), audioCtx!.sampleRate);
-          socket.send(JSON.stringify({ type: "audio", pcm: pcm16ToBase64(pcm) }));
-        };
-        micSource.connect(proc);
-        proc.connect(micGain);
-        micGain.connect(audioCtx.destination);
+          const samples = new Int16Array(pcm);
+          socket.send(JSON.stringify({ type: "audio", pcm: pcm16ToBase64(samples) }));
+        });
         return;
       } catch {
         native = false;
@@ -551,6 +815,10 @@ export default function TalkButton({
         });
         startBrowser();
       }
+      return;
+    }
+    if (plan?.path === "local") {
+      await startLocal();
       return;
     }
     startBrowser();
@@ -582,6 +850,21 @@ export function TalkStatus() {
       {state.warning && <div className="sy-rail-pickwarn">{state.warning}</div>}
       {(state.line || state.caption) && (
         <p>{state.caption || state.line}</p>
+      )}
+      {state.live && state.countdown && (
+        <button
+          type="button"
+          className="sy-talk-send"
+          onClick={() => instantSend?.()}
+        >
+          {state.countdown} · tap or Space to send
+        </button>
+      )}
+      {(state.paused || state.override) && (
+        <div className="sy-talk-barge">
+          <button type="button" onClick={() => pivotNow?.()}>Pivot now</button>
+          <button type="button" onClick={() => resumeTalk?.()}>Resume</button>
+        </div>
       )}
     </div>
   );

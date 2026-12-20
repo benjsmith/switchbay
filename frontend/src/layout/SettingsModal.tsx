@@ -474,6 +474,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           )}
           <WorkspacesHomePanel open={open} />
           <CuratorPanel open={open} />
+          <LocalVoicePanel open={open} downloadAllowed={feat(info, "local_voice_download")} />
           <WikiHealthPanel open={open} />
           {feat(info, "watch_folders") && (
             <WatchFoldersPanel open={open} />
@@ -5751,4 +5752,187 @@ function linkify(text: string): React.ReactNode[] {
   }
   if (last < text.length) parts.push(text.slice(last));
   return parts;
+}
+
+type VoiceModelsBody = {
+  extra: boolean;
+  stt_ready: boolean;
+  tts_ready: boolean;
+  download_allowed: boolean;
+  stt_model: string;
+  models: { id: string; installed: boolean; size: number; default: boolean }[];
+  download: { state: string; file: string; received: number; total: number; error: string | null };
+};
+
+function LocalVoicePanel({ open, downloadAllowed }: { open: boolean; downloadAllowed: boolean }) {
+  const [engine, setEngine] = useState("auto");
+  const [model, setModel] = useState("large-v3-turbo-q5_0");
+  const [body, setBody] = useState<VoiceModelsBody | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [completeMs, setCompleteMs] = useState(1100);
+  const [incompleteMs, setIncompleteMs] = useState(2300);
+
+  const reload = useCallback(async () => {
+    try {
+      const [settings, models] = await Promise.all([
+        fetch("/api/settings"),
+        fetch("/api/voice/models"),
+      ]);
+      if (settings.ok) {
+        const s = await settings.json() as {
+          voice_engine?: string;
+          voice_stt_model?: string;
+          voice_silence_complete_ms?: number;
+          voice_silence_incomplete_ms?: number;
+        };
+        if (s.voice_engine) setEngine(s.voice_engine);
+        if (s.voice_stt_model) setModel(s.voice_stt_model);
+        if (typeof s.voice_silence_complete_ms === "number") setCompleteMs(s.voice_silence_complete_ms);
+        if (typeof s.voice_silence_incomplete_ms === "number") setIncompleteMs(s.voice_silence_incomplete_ms);
+      }
+      if (models.ok) setBody(await models.json() as VoiceModelsBody);
+    } catch { /* older daemon */ }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void reload();
+  }, [open, reload]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (body?.download?.state !== "running" && !busy) return;
+    const id = window.setInterval(() => { void reload(); }, 500);
+    return () => window.clearInterval(id);
+  }, [open, body?.download?.state, busy, reload]);
+
+  if (!open) return null;
+
+  const save = async (patch: Record<string, unknown>) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!r.ok) {
+        const b = await r.json().catch(() => ({} as { error?: string }));
+        setMsg(b.error || ("HTTP " + r.status));
+      }
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const download = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await fetch("/api/voice/models/download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model }),
+      });
+      const b = await r.json().catch(() => ({} as { error?: string }));
+      if (!r.ok) setMsg(b.error || ("HTTP " + r.status));
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="sy-settings-section">
+      <h3 className="sy-settings-h">Local voice</h3>
+      <p className="sy-settings-blurb">
+        On-device listening and speaking. Models stay in the machine state
+        folder. Auto uses native Grok Voice when that path is available,
+        then local models, then the browser.
+      </p>
+      <label className="sy-settings-row">
+        Engine
+        <select
+          value={engine}
+          disabled={busy}
+          onChange={(e) => { void save({ voice_engine: e.target.value }); }}
+        >
+          <option value="auto">Auto</option>
+          <option value="local">Local</option>
+          <option value="browser">Browser</option>
+          <option value="native">Native</option>
+        </select>
+      </label>
+      <label className="sy-settings-row">
+        Speech model
+        <select
+          value={model}
+          disabled={busy}
+          onChange={(e) => { void save({ voice_stt_model: e.target.value }); }}
+        >
+          {(body?.models ?? [
+            { id: "large-v3-turbo-q5_0", installed: false, size: 0, default: true },
+            { id: "small-q5_1", installed: false, size: 0, default: false },
+            { id: "base-q5_1", installed: false, size: 0, default: false },
+          ]).filter((row) => downloadAllowed || row.installed).map((row) => (
+            <option key={row.id} value={row.id}>
+              {row.id}{row.installed ? " · installed" : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="sy-settings-blurb">
+        {body?.extra ? "Voice extra installed." : "Voice extra is not installed."}
+        {" "}
+        {body?.stt_ready ? "Listening models are on disk." : "Listening models are not on disk."}
+        {" "}
+        {body?.tts_ready ? "Speaking models are on disk." : "Speaking falls back to the browser until Kokoro models are present."}
+      </p>
+      <label className="sy-settings-row">
+        Short pause (ms)
+        <input
+          type="number"
+          min={400}
+          max={5000}
+          value={completeMs}
+          disabled={busy}
+          onChange={(e) => setCompleteMs(Number(e.target.value))}
+          onBlur={() => { void save({ voice_silence_complete_ms: completeMs }); }}
+        />
+      </label>
+      <label className="sy-settings-row">
+        Unfinished pause (ms)
+        <input
+          type="number"
+          min={800}
+          max={8000}
+          value={incompleteMs}
+          disabled={busy}
+          onChange={(e) => setIncompleteMs(Number(e.target.value))}
+          onBlur={() => { void save({ voice_silence_incomplete_ms: incompleteMs }); }}
+        />
+      </label>
+      {downloadAllowed ? (
+        <button type="button" disabled={busy} onClick={() => { void download(); }}>
+          Download voice models
+        </button>
+      ) : (
+        <p className="sy-settings-blurb">
+          Model download is off. Pre-seeded files still work.
+        </p>
+      )}
+      {body?.download?.state === "running" && (
+        <p className="sy-settings-blurb">
+          Downloading {body.download.file || "models"}: {body.download.received} / {body.download.total} bytes
+        </p>
+      )}
+      {body?.download?.error && (
+        <p className="sy-settings-blurb">{body.download.error}</p>
+      )}
+      {msg && <p className="sy-settings-blurb">{msg}</p>}
+    </section>
+  );
 }

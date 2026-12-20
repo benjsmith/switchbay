@@ -5,7 +5,7 @@
 # switchbay`. This sidesteps the macOS UF_HIDDEN issue that breaks editable
 # `.pth` files inside `.venv/`.
 
-.PHONY: install sync sync-semantic sync-semantic-torch sync-frontend \
+.PHONY: install sync sync-semantic sync-semantic-torch sync-voice sync-frontend \
         dev-daemon dev-frontend build-frontend install-service \
         uninstall-service start stop restart status refresh test test-py check e2e \
         enterprise-local open-local enterprise-bake vscode-compile vsix
@@ -27,6 +27,11 @@ sync:
 # (ONNX, no PyTorch), ~150 MB. Recall fail-softs to FTS-only without it.
 sync-semantic:
 	uv sync --locked --group semantic
+
+# Opt-in on-device voice (Whisper STT, Silero VAD, Kokoro TTS). The base
+# install stays lean; local voice fail-softs to the browser without it.
+sync-voice:
+	uv sync --locked --extra voice
 
 # Heavyweight semantic path: sentence-transformers + PyTorch (~450 MB).
 # Only if you need byte-exact interop with a curiosity-engine vault index.
