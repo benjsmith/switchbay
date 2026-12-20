@@ -166,6 +166,13 @@ def put(
 ) -> dict[str, bool]:
     """Store this thread's three switches. Setting them updates ``last``."""
     stored = {key: bool(triple.get(key)) for key in _KEYS}
+    try:
+        from switchbay.sync.group import is_group_thread
+        if is_group_thread(workspace, thread_id):
+            stored = {key: False for key in _KEYS}
+            update_last = False
+    except Exception:  # noqa: BLE001
+        log.exception("shared-thread switch lock failed")
     with _lock_for(workspace):
         store = _load(workspace)
         threads = dict(store.get("threads") or {})

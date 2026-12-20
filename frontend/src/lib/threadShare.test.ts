@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canPost, lockedUrl, parseInvite, statusReason } from "./threadShare.ts";
+import { canPost, lockedUrl, parseInvite, shouldSpeakShared, statusReason } from "./threadShare.ts";
 
 test("an invite token is taken out of surrounding text", () => {
   const token = "switchbay-share:v1.aaa.bbb";
@@ -38,4 +38,11 @@ test("an unlocked policy keeps the URL the user typed", () => {
     lockedUrl({ lock: false, server_url: "" }, "http://127.0.0.1:8443/"),
     "http://127.0.0.1:8443",
   );
+});
+
+test("shared-thread speech skips remote humans and other agents", () => {
+  assert.equal(shouldSpeakShared({ senderKind: "person", invokedBy: "", selfId: "me" }), false);
+  assert.equal(shouldSpeakShared({ senderKind: "agent", invokedBy: "other", selfId: "me" }), false);
+  assert.equal(shouldSpeakShared({ senderKind: "agent", invokedBy: "me", selfId: "me" }), true);
+  assert.equal(shouldSpeakShared({ localRun: true, senderKind: "person", selfId: "me" }), true);
 });

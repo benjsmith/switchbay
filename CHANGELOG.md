@@ -3,6 +3,61 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-20 — v0.38.0
+
+**Migration:** none. Sharing stays off until you set a sync server
+URL, or until an admin file sets one. Existing threads stay on this
+machine. Voice chat is unchanged.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Shared threads.** Share the thread you are looking at from the
+  rail. An owner can add a colleague from the server directory, or
+  send a signed invite that expires in 24 hours. Roles are owner,
+  editor, and viewer. A viewer can read and cannot post. See
+  [Thread sharing](docs/thread-sharing.md).
+- **Self-hosted sync server.** `switchbay sync-server` stores
+  ciphertext and fans it out over HTTPS and WebSocket. SQLite is the
+  default. Postgres is selected with a connection URL. A Dockerfile
+  is included. The server does not see message text or file bytes.
+  The directory lists members who have registered a key. Presence
+  shows who is online and when a shared agent is running.
+- **Shared agents.** An editor saves a named agent on the thread and
+  invokes it with an `@` mention. The agent runs on the invoker's
+  machine, or on a designated host when that host is online. The
+  reply is posted with the agent name.
+- **Personal agent side-thread.** Each member can open a private
+  side-thread linked to the group. It can read the group log. Its
+  own turns stay on that machine. A draft for the group posts with
+  one tap. Auto-post of concise updates is off until you turn it on.
+- **Offline queue.** Replies typed while the server is unreachable
+  wait in `conversations.db` and send on reconnect. The server
+  numbers them in arrival order.
+- **Encrypted attachments.** Files are encrypted with the thread key
+  before upload. The default limit is 25 MB. Retention is optional.
+- **Member removal.** Removing someone revokes them on the server,
+  closes their live connection, and rotates the thread key. Older
+  messages stay readable to the people who remain.
+- **Enterprise lock.** `features.thread_sharing` and `thread_sync`
+  in the admin file can turn sharing off, limit the backend to the
+  self-hosted server (Teams and Slack names are reserved), and lock
+  the server URL. Optional OIDC on the sync server checks a bearer
+  token before a device key is accepted.
+
+### Changed
+
+- **Shared-thread tools.** Web, Browser use, and Computer use stay
+  off in a shared thread, including after a join. Remote lines are
+  untrusted context. A local assistant reply is not posted to the
+  group unless a shared agent was invoked or you post a draft.
+- **Voice in a shared thread.** Voice chat speaks your own
+  linked-agent replies and shared-agent replies you invoked. Remote
+  messages are not spoken. Dictation still waits for Send.
+
 ## 2026-12-20 — v0.37.0
 
 **Migration:** none. Voice chat stays off until you start it. Local

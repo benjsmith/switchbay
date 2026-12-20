@@ -688,6 +688,14 @@ def change_scope(
         _rescind(workspace, pat, scope, thread_id, session=session)
         return
     if action == "promote":
+        try:
+            from switchbay.sync.group import is_linked_side_thread
+            if is_linked_side_thread(workspace, thread_id) and scope == "thread":
+                raise ScopeError("a linked side-thread cannot widen a grant past this thread")
+        except ScopeError:
+            raise
+        except Exception:  # noqa: BLE001
+            pass
         _promote(workspace, pat, scope, thread_id, session=session)
         return
     _demote(workspace, pat, scope, thread_id, run_id, session=session)
@@ -999,8 +1007,16 @@ def is_pre_approved(
         # protected egress (web search/fetch) still needs consent.
         return not (target and is_protected_egress(target))
     allows = _builtin_allow(workspace)
-    allows.extend(_load_allow(workspace))
-    allows.extend(_SESSION_ALLOW.get(str(workspace), ()))
+    linked = False
+    if thread_id:
+        try:
+            from switchbay.sync.group import is_linked_side_thread
+            linked = is_linked_side_thread(workspace, thread_id)
+        except Exception:  # noqa: BLE001
+            linked = False
+    if not linked:
+        allows.extend(_load_allow(workspace))
+        allows.extend(_SESSION_ALLOW.get(str(workspace), ()))
     if thread_id:
         allows.extend(list_thread_grants(workspace, thread_id))
         allows.extend(_match_turn(workspace, thread_id, run_id))
@@ -1247,6 +1263,13 @@ def resolve(
         return None
     rec.decision = decision
     rec.reason = " ".join(str(reason or "").split())[:300]
+    try:
+        from switchbay.sync.group import restrict_linked_approval
+        remember, session, _scope = restrict_linked_approval(
+            Path(rec.workspace), rec.thread_id, remember=remember, session=session,
+        )
+    except Exception:  # noqa: BLE001
+        pass
     protected = (
         is_protected_egress(rec.tool)
         or is_protected_pattern(rec.pattern)
@@ -1270,6 +1293,19 @@ def resolve(
             return rec
         if session:
             _SESSION_ALLOW.setdefault(str(rec.workspace), set()).add(pat)
+        elif rec.thread_id:
+            try:
+                from switchbay.sync.group import is_linked_side_thread
+                linked = is_linked_side_thread(Path(rec.workspace), rec.thread_id)
+            except Exception:  # noqa: BLE001
+                linked = False
+            if linked:
+                _add_thread_grant(Path(rec.workspace), rec.thread_id, pat)
+            else:
+                cur = _load_allow(Path(rec.workspace))
+                if pat not in cur:
+                    cur.append(pat)
+                _save_allow(Path(rec.workspace), cur)
         else:
             cur = _load_allow(Path(rec.workspace))
             if pat not in cur:

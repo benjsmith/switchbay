@@ -155,10 +155,15 @@ a sync server URL is set.
   if a later overlay also tries to set one; a baked `"lock": true`
   is not cleared by an overlay.
 
+The feature flag is `features.thread_sharing`. The sync settings
+live in the `thread_sync` block. Those two names are the ones the
+code, this file, and `config/admin.enterprise.json` use.
+
 The sync server is a separate process (`switchbay sync-server`).
 Its own OIDC check is configured there, not in this file. Message
-bodies and files are encrypted before upload. Tool calls do not
-leave the endpoint unless the editor shares a trace. See
+bodies and files are encrypted before upload. Web, Browser use, and
+Computer use stay off in a shared thread. Tool calls do not leave
+the endpoint unless the editor shares a trace. See
 [Thread sharing](thread-sharing.md).
 
 ## Live worker ceiling

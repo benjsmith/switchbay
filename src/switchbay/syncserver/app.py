@@ -73,6 +73,20 @@ class Hub:
             except (ConnectionResetError, RuntimeError):
                 await self.forget(ws)
 
+    async def notify_member(self, member_id: str, payload: dict[str, Any]) -> None:
+        async with self._lock:
+            targets = [
+                ws for ws, rec in self.sockets.items()
+                if rec["member_id"] == member_id
+            ]
+        for ws in targets:
+            if ws.closed:
+                continue
+            try:
+                await ws.send_json(payload)
+            except (ConnectionResetError, RuntimeError):
+                await self.forget(ws)
+
     async def drop_member(self, thread_id: str, member_id: str) -> None:
         """Revoke one thread on this member's sockets. Other threads stay up."""
         async with self._lock:
@@ -121,6 +135,12 @@ def build_app(config: ServerConfig, *, store: ServerStore | None = None) -> web.
     app.router.add_post("/v1/threads/{thread_id}/blobs/{blob_id}", handle_put_blob)
     app.router.add_get("/v1/threads/{thread_id}/blobs/{blob_id}", handle_get_blob)
     app.router.add_get("/v1/ws", handle_ws)
+    app.router.add_post("/v1/directory", handle_directory_put)
+    app.router.add_get("/v1/directory", handle_directory_get)
+    app.router.add_get("/v1/memberships", handle_memberships)
+    app.router.add_post("/v1/threads/{thread_id}/members", handle_add_member)
+    app.router.add_post("/v1/threads/{thread_id}/presence", handle_presence_put)
+    app.router.add_get("/v1/threads/{thread_id}/presence", handle_presence_get)
     app.on_startup.append(_start_cleanup)
     app.on_cleanup.append(_stop_cleanup)
     return app
@@ -560,6 +580,115 @@ def _event_json(row: dict[str, Any]) -> dict[str, Any]:
         "agent_cert": row.get("agent_cert") or "",
         "created_at": row.get("created_at"),
     }
+
+
+async def handle_directory_put(request: web.Request) -> web.Response:
+    body = _json_body(request)
+    auth: AuthContext = request["auth"]
+    sign_pub = _pub(body.get("sign_pub"), auth)
+    kx_pub = _kx(body.get("kx_pub"))
+    display_name = _name(body.get("display_name") or auth.oidc_name)
+    handle = _name(body.get("handle") or auth.oidc_handle)
+    request.app["store"].upsert_directory(
+        member_id=auth.member_id,
+        oidc_sub=auth.oidc_sub,
+        display_name=display_name,
+        handle=handle,
+        sign_pub=sign_pub,
+        kx_pub=kx_pub,
+    )
+    return web.json_response({"ok": True, "member_id": auth.member_id})
+
+
+async def handle_directory_get(request: web.Request) -> web.Response:
+    query = str(request.rel_url.query.get("q") or "")
+    rows = request.app["store"].search_directory(query)
+    people = []
+    for row in rows:
+        people.append({
+            "member_id": row["member_id"],
+            "display_name": row.get("display_name") or "",
+            "handle": row.get("handle") or "",
+            "sign_pub": b64encode(bytes(row["sign_pub"])) if row.get("sign_pub") else "",
+            "kx_pub": b64encode(bytes(row["kx_pub"])) if row.get("kx_pub") else "",
+        })
+    return web.json_response({"people": people})
+
+
+async def handle_memberships(request: web.Request) -> web.Response:
+    auth: AuthContext = request["auth"]
+    rows = request.app["store"].memberships(auth.member_id)
+    return web.json_response({"threads": rows})
+
+
+async def handle_add_member(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    body = _json_body(request)
+    auth: AuthContext = request["auth"]
+    member_id = str(body.get("member_id") or "")
+    card = request.app["store"].directory_row(member_id)
+    if card is None:
+        raise SyncError("that colleague is not in the directory", code="not_found", status=404)
+    sign_pub = bytes(card["sign_pub"])
+    kx_pub = bytes(card["kx_pub"])
+    if body.get("sign_pub") and b64decode(str(body["sign_pub"])) != sign_pub:
+        raise SyncError("directory signing key does not match")
+    if body.get("kx_pub") and b64decode(str(body["kx_pub"])) != kx_pub:
+        raise SyncError("directory key-exchange key does not match")
+    wrap = b64decode(str(body.get("wrap") or ""))
+    added = request.app["store"].add_member(
+        thread_id=thread_id,
+        actor_id=auth.member_id,
+        member_id=member_id,
+        role=str(body.get("role") or "editor"),
+        sign_pub=sign_pub,
+        kx_pub=kx_pub,
+        display_name=str(card.get("display_name") or body.get("display_name") or ""),
+        wrap=wrap,
+        epoch=int(body.get("epoch") or 0),
+        oidc_sub=card.get("oidc_sub"),
+    )
+    await request.app["hub"].publish(thread_id, {
+        "op": "control",
+        "action": "member_joined",
+        "thread_id": thread_id,
+        "member_id": member_id,
+        "role": added["role"],
+    })
+    await request.app["hub"].notify_member(member_id, {
+        "op": "control",
+        "action": "added",
+        "thread_id": thread_id,
+        "role": added["role"],
+    })
+    return web.json_response(added)
+
+
+async def handle_presence_put(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    body = _json_body(request)
+    auth: AuthContext = request["auth"]
+    state = str(body.get("state") or "online")
+    agent_name = _name(body.get("agent_name"))
+    request.app["store"].put_presence(
+        thread_id, auth.member_id, state=state, agent_name=agent_name,
+    )
+    await request.app["hub"].publish(thread_id, {
+        "op": "control",
+        "action": "presence",
+        "thread_id": thread_id,
+        "member_id": auth.member_id,
+        "state": state,
+        "agent_name": agent_name,
+    })
+    return web.json_response({"ok": True})
+
+
+async def handle_presence_get(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    auth: AuthContext = request["auth"]
+    rows = request.app["store"].list_presence(thread_id, auth.member_id)
+    return web.json_response({"presence": rows})
 
 
 def _member_json(row: dict[str, Any]) -> dict[str, Any]:

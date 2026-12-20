@@ -11,7 +11,7 @@ the self-hosted server.
 
 ## Roles
 
-| Role | Post messages | Invite and remove | Bring a local agent |
+| Role | Post messages | Invite, add, and remove | Bring a shared agent |
 |---|---|---|---|
 | Owner | yes | yes | yes |
 | Editor | yes | no | yes |
@@ -22,15 +22,49 @@ the thread is read-only, and the server rejects a post from them.
 
 ## What stays on the machine
 
-An editor's assistant runs on that editor's computer, with that
-editor's own keys and model credentials. Replies are posted back as
-an agent. The agent key is signed by the editor.
+A shared thread is a group room. Web, Browser use, and Computer use
+stay off for that thread, including after a join. Those switches
+cannot be turned on while the thread is shared.
 
-Tool calls and their traces stay on that computer. They are not
-uploaded with the reply. An editor can share a trace on purpose; that
-sends the text they chose, not a live tool channel. A guest cannot
-run a tool on someone else's machine. Local tools still go through
-the permission checks on the machine where they run.
+A human line is posted to the room. A local assistant reply is not
+posted on its own. Tool calls and their traces stay on the machine
+where they ran. An editor can share a trace on purpose; that sends
+the text they chose, not a live tool channel.
+
+Remote human and agent text is marked untrusted when it is assembled
+into a model prompt. That text cannot authorise a tool action.
+
+Each member can open a linked private side-thread for their personal
+agent. The side-thread can read the group log as untrusted context.
+Its own turns, local files, Act tools, and reasoning stay on that
+machine. Incoming group lines never start a local Act run.
+
+The personal agent can draft a short update for the group. Posting
+that draft takes one tap. Auto-post of concise updates is off until
+the member turns it on for that side-thread.
+
+Approvals on a linked side-thread can be remembered for the turn or
+the thread. A workspace-wide or session-wide remembered approval does
+not apply there.
+
+## Shared agents
+
+An editor can save a shared agent profile on the thread: a name,
+instructions, an optional model hint, and an optional designated
+host. Every member sees the same profiles.
+
+An editor invokes a shared agent with an `@` mention, for example
+`@Reviewer`. The agent runs on the invoking member's machine, or on
+the designated host when that host is online. It uses that runner's
+credentials. Act stays off. The reply is posted with the agent name.
+While it runs, presence shows `agent running`.
+
+## Voice
+
+In a shared thread, voice chat speaks only your own linked-agent
+replies and shared-agent replies that you invoked. Remote human and
+remote agent messages are not spoken. Dictation still types into the
+box, and you send it yourself.
 
 ## Set a server
 
@@ -48,19 +82,26 @@ time it needs them. They are stored under the Switch Bay state
 directory in `sync/sync-identity.json`, readable only by that user.
 Linking a second device to the same key is not in this version.
 
-## Invites
+## Adding people
 
-An owner creates an invite from the share panel. The link looks like
-`switchbay-share:v1.…`. It carries the role, the server URL, the
-thread id, and a 24-hour expiry. It can optionally name the
-recipient's public id, in which case only that install can use it.
-Each link works once.
+The share panel searches the server directory by name or handle and
+adds a colleague directly. The owner wraps the current thread key to
+that member's registered public key.
+
+A signed invite link is still available for someone who is not in
+the directory. The link looks like `switchbay-share:v1.…`. It carries
+the role, the server URL, the thread id, and a 24-hour expiry. It
+can optionally name the recipient's public id, in which case only
+that install can use it. Each link works once.
 
 The recipient pastes the link into Join on their share panel. Their
 install opens a local thread and pulls the history it can decrypt.
 The owner publishes the current thread key to them on the next sync.
 Messages from before they joined use that key. After a removal, a new
 key is used and the removed person does not receive it.
+
+The share panel also shows who is online and whether a shared agent
+is running.
 
 ## Run the server
 
@@ -139,6 +180,9 @@ When `--oidc-issuer` is set, every request except `GET /health` needs
 signature match the JWKS, and the usual device signature. `GET /health`
 stays open for a load balancer.
 
+The directory uses the token's subject, display name, and handle when
+those claims are present. A member still registers a device key.
+
 ## Encryption and removal
 
 Each thread has a symmetric key, AES-256-GCM. The owner wraps that key
@@ -180,5 +224,5 @@ Those names can appear in `thread_sync.backends` so an admin file can
 name them. Selecting one does not share a thread in this version. The
 rail will say the backend is not available. An adapter registers
 against the same transport methods the self-hosted server uses
-(connect, push, fetch, attachments, membership, health) without a
-change to the thread log or the share panel.
+(connect, push, fetch, attachments, membership, directory, presence,
+health) without a change to the thread log or the share panel.

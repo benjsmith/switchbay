@@ -87,6 +87,23 @@ CREATE TABLE IF NOT EXISTS blobs (
     created_at DOUBLE PRECISION NOT NULL,
     PRIMARY KEY (thread_id, blob_id)
 );
+CREATE TABLE IF NOT EXISTS directory (
+    member_id TEXT PRIMARY KEY,
+    oidc_sub TEXT,
+    display_name TEXT,
+    handle TEXT,
+    sign_pub BLOB NOT NULL,
+    kx_pub BLOB NOT NULL,
+    updated_at DOUBLE PRECISION NOT NULL
+);
+CREATE TABLE IF NOT EXISTS presence (
+    thread_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    agent_name TEXT,
+    updated_at DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (thread_id, member_id)
+);
 """
 
 
@@ -632,6 +649,177 @@ class ServerStore:
                 self._rollback()
                 raise
         return [(row["thread_id"], row["blob_id"]) for row in rows]
+
+    def upsert_directory(
+        self,
+        *,
+        member_id: str,
+        oidc_sub: str | None,
+        display_name: str,
+        handle: str,
+        sign_pub: bytes,
+        kx_pub: bytes,
+    ) -> None:
+        with self._lock:
+            self._exec(
+                """
+                INSERT INTO directory (
+                    member_id, oidc_sub, display_name, handle, sign_pub, kx_pub, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(member_id) DO UPDATE SET
+                    oidc_sub=excluded.oidc_sub,
+                    display_name=excluded.display_name,
+                    handle=excluded.handle,
+                    sign_pub=excluded.sign_pub,
+                    kx_pub=excluded.kx_pub,
+                    updated_at=excluded.updated_at
+                """,
+                (member_id, oidc_sub, display_name, handle, sign_pub, kx_pub, time.time()),
+            )
+            if self.dialect == "postgres":
+                self._commit()
+
+    def search_directory(self, query: str = "") -> list[dict[str, Any]]:
+        needle = f"%{(query or '').strip().lower()}%"
+        with self._lock:
+            if query.strip():
+                return self._all(
+                    """
+                    SELECT member_id, oidc_sub, display_name, handle, sign_pub, kx_pub, updated_at
+                    FROM directory
+                    WHERE lower(display_name) LIKE ? OR lower(handle) LIKE ? OR lower(member_id) LIKE ?
+                    ORDER BY display_name, member_id
+                    LIMIT 50
+                    """,
+                    (needle, needle, needle),
+                )
+            return self._all(
+                """
+                SELECT member_id, oidc_sub, display_name, handle, sign_pub, kx_pub, updated_at
+                FROM directory
+                ORDER BY display_name, member_id
+                LIMIT 50
+                """
+            )
+
+    def directory_row(self, member_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            return self._one("SELECT * FROM directory WHERE member_id = ?", (member_id,))
+
+    def add_member(
+        self,
+        *,
+        thread_id: str,
+        actor_id: str,
+        member_id: str,
+        role: str,
+        sign_pub: bytes,
+        kx_pub: bytes,
+        display_name: str,
+        wrap: bytes,
+        epoch: int,
+        oidc_sub: str | None = None,
+    ) -> dict[str, Any]:
+        if role not in ("owner", "editor", "viewer"):
+            raise SyncError("unknown role")
+        with self._lock:
+            try:
+                self._begin()
+                actor = self._active(thread_id, actor_id)
+                if actor is None or actor["role"] != "owner":
+                    raise SyncError("only an owner can add a member", code="forbidden", status=403)
+                thread = self._one("SELECT * FROM threads WHERE id = ?", (thread_id,))
+                if thread is None:
+                    raise SyncError("thread not found", code="not_found", status=404)
+                if int(epoch) != int(thread["current_epoch"]):
+                    raise SyncError("key epoch does not match the thread")
+                existing = self._one(
+                    "SELECT status FROM members WHERE thread_id = ? AND member_id = ?",
+                    (thread_id, member_id),
+                )
+                if existing and existing["status"] == "active":
+                    raise SyncError("already a member", code="exists", status=409)
+                if existing is None:
+                    self._exec(
+                        """
+                        INSERT INTO members (
+                            thread_id, member_id, role, sign_pub, kx_pub, kind,
+                            editor_id, display_name, status, oidc_sub
+                        ) VALUES (?, ?, ?, ?, ?, 'person', NULL, ?, 'active', ?)
+                        """,
+                        (thread_id, member_id, role, sign_pub, kx_pub, display_name, oidc_sub),
+                    )
+                else:
+                    self._exec(
+                        """
+                        UPDATE members SET role = ?, sign_pub = ?, kx_pub = ?,
+                            display_name = ?, status = 'active', oidc_sub = ?
+                        WHERE thread_id = ? AND member_id = ?
+                        """,
+                        (role, sign_pub, kx_pub, display_name, oidc_sub, thread_id, member_id),
+                    )
+                self._exec(
+                    """
+                    INSERT INTO wraps (thread_id, epoch, member_id, wrap)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(thread_id, epoch, member_id) DO UPDATE SET wrap=excluded.wrap
+                    """,
+                    (thread_id, int(epoch), member_id, wrap),
+                )
+                self._audit(thread_id, "add", actor_id, member_id)
+                self._commit()
+            except Exception:
+                self._rollback()
+                raise
+        return {"thread_id": thread_id, "member_id": member_id, "role": role, "epoch": int(epoch)}
+
+    def memberships(self, member_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return self._all(
+                """
+                SELECT m.thread_id, m.role, t.current_epoch AS epoch
+                FROM members m
+                JOIN threads t ON t.id = m.thread_id
+                WHERE m.member_id = ? AND m.status = 'active'
+                ORDER BY m.thread_id
+                """,
+                (member_id,),
+            )
+
+    def put_presence(
+        self, thread_id: str, member_id: str, *, state: str, agent_name: str = "",
+    ) -> None:
+        if state not in ("online", "active", "agent_running"):
+            raise SyncError("unknown presence state")
+        with self._lock:
+            self._require_reader(thread_id, member_id)
+            self._exec(
+                """
+                INSERT INTO presence (thread_id, member_id, state, agent_name, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(thread_id, member_id) DO UPDATE SET
+                    state=excluded.state,
+                    agent_name=excluded.agent_name,
+                    updated_at=excluded.updated_at
+                """,
+                (thread_id, member_id, state, agent_name, time.time()),
+            )
+            if self.dialect == "postgres":
+                self._commit()
+
+    def list_presence(self, thread_id: str, member_id: str, *, ttl: float = 20.0) -> list[dict[str, Any]]:
+        with self._lock:
+            self._require_reader(thread_id, member_id)
+            cutoff = time.time() - ttl
+            return self._all(
+                """
+                SELECT member_id, state, agent_name, updated_at
+                FROM presence
+                WHERE thread_id = ? AND updated_at >= ?
+                ORDER BY member_id
+                """,
+                (thread_id, cutoff),
+            )
 
     def _active(self, thread_id: str, member_id: str) -> dict[str, Any] | None:
         row = self._one(

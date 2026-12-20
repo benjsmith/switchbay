@@ -83,6 +83,30 @@ CREATE TABLE IF NOT EXISTS sync_agents (
     cert             TEXT NOT NULL,
     PRIMARY KEY (remote_thread_id, agent_id)
 );
+CREATE TABLE IF NOT EXISTS sync_links (
+    side_thread_id   TEXT PRIMARY KEY,
+    group_thread_id  TEXT NOT NULL UNIQUE,
+    auto_post        INTEGER NOT NULL DEFAULT 0,
+    created_at       REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_agent_profiles (
+    remote_thread_id TEXT NOT NULL,
+    profile_id       TEXT NOT NULL,
+    name             TEXT NOT NULL,
+    instructions     TEXT NOT NULL,
+    model_hint       TEXT,
+    designated_host_member_id TEXT,
+    updated_at       REAL NOT NULL,
+    PRIMARY KEY (remote_thread_id, profile_id)
+);
+CREATE TABLE IF NOT EXISTS sync_drafts (
+    id               TEXT PRIMARY KEY,
+    side_thread_id   TEXT NOT NULL,
+    group_thread_id  TEXT NOT NULL,
+    text             TEXT NOT NULL,
+    status           TEXT NOT NULL,
+    created_at       REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS sync_log_thread_idx
     ON sync_log(remote_thread_id, seq);
 CREATE INDEX IF NOT EXISTS sync_outbox_thread_idx
@@ -446,3 +470,135 @@ class LocalStore:
                 (remote_thread_id, name),
             ).fetchone()
         return dict(row) if row else None
+
+    def put_link(self, *, side_thread_id: str, group_thread_id: str, auto_post: bool = False) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO sync_links (side_thread_id, group_thread_id, auto_post, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(side_thread_id) DO UPDATE SET
+                    group_thread_id=excluded.group_thread_id,
+                    auto_post=excluded.auto_post
+                """,
+                (side_thread_id, group_thread_id, 1 if auto_post else 0, time.time()),
+            )
+
+    def link_by_side(self, side_thread_id: str) -> dict[str, Any] | None:
+        if "sync_links" not in self._tables():
+            return None
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM sync_links WHERE side_thread_id = ?",
+                (side_thread_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def link_by_group(self, group_thread_id: str) -> dict[str, Any] | None:
+        if "sync_links" not in self._tables():
+            return None
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM sync_links WHERE group_thread_id = ?",
+                (group_thread_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def set_auto_post(self, side_thread_id: str, enabled: bool) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE sync_links SET auto_post = ? WHERE side_thread_id = ?",
+                (1 if enabled else 0, side_thread_id),
+            )
+
+    def put_profile(self, remote_thread_id: str, profile: dict[str, Any]) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO sync_agent_profiles (
+                    remote_thread_id, profile_id, name, instructions,
+                    model_hint, designated_host_member_id, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(remote_thread_id, profile_id) DO UPDATE SET
+                    name=excluded.name,
+                    instructions=excluded.instructions,
+                    model_hint=excluded.model_hint,
+                    designated_host_member_id=excluded.designated_host_member_id,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    remote_thread_id,
+                    str(profile["id"]),
+                    str(profile.get("name") or ""),
+                    str(profile.get("instructions") or ""),
+                    str(profile.get("model_hint") or "") or None,
+                    str(profile.get("designated_host_member_id") or "") or None,
+                    time.time(),
+                ),
+            )
+
+    def profiles(self, remote_thread_id: str) -> list[dict[str, Any]]:
+        if "sync_agent_profiles" not in self._tables():
+            return []
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM sync_agent_profiles
+                WHERE remote_thread_id = ?
+                ORDER BY name, profile_id
+                """,
+                (remote_thread_id,),
+            ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            out.append({
+                "id": item["profile_id"],
+                "name": item["name"],
+                "instructions": item["instructions"],
+                "model_hint": item.get("model_hint") or "",
+                "designated_host_member_id": item.get("designated_host_member_id") or "",
+            })
+        return out
+
+    def put_draft(self, *, draft_id: str, side_thread_id: str, group_thread_id: str, text: str) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO sync_drafts (
+                    id, side_thread_id, group_thread_id, text, status, created_at
+                ) VALUES (?, ?, ?, ?, 'pending', ?)
+                """,
+                (draft_id, side_thread_id, group_thread_id, text, time.time()),
+            )
+
+    def draft(self, draft_id: str) -> dict[str, Any] | None:
+        if "sync_drafts" not in self._tables():
+            return None
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM sync_drafts WHERE id = ?",
+                (draft_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def pending_drafts(self, side_thread_id: str) -> list[dict[str, Any]]:
+        if "sync_drafts" not in self._tables():
+            return []
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM sync_drafts
+                WHERE side_thread_id = ? AND status = 'pending'
+                ORDER BY created_at
+                """,
+                (side_thread_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_draft_status(self, draft_id: str, status: str) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE sync_drafts SET status = ? WHERE id = ?",
+                (status, draft_id),
+            )

@@ -24,6 +24,8 @@ The call itself stays up.
 
 On the browser path and the local path, each thing you say is a chat
 message on that thread, and the reply is written there and spoken.
+In a shared thread, only your own linked-agent replies and shared-agent
+replies that you invoked are spoken. Remote messages are not.
 
 On native voice, Grok Voice hears you and answers out loud. Only a
 task it hands to the selected model is written into the thread.

@@ -56,6 +56,14 @@ const listeners = new Set<() => void>();
 let instantSend: (() => void) | null = null;
 let pivotNow: (() => void) | null = null;
 let resumeTalk: (() => void) | null = null;
+let speakLive: ((text: string) => void) | null = null;
+
+/** Speak a line on the live call. No-op when voice chat is off. */
+export function speakIfLive(text: string): void {
+  const clean = text.trim();
+  if (!clean || !view.live || !speakLive) return;
+  speakLive(clean);
+}
 
 function publish(next: TalkView) {
   view = next;
@@ -295,6 +303,7 @@ export default function TalkButton({
       instantSend = null;
       pivotNow = null;
       resumeTalk = null;
+      speakLive = null;
       if (silence !== null) window.clearTimeout(silence);
       try { rec?.stop(); } catch { /* already stopped */ }
       try { socket?.close(); } catch { /* already closed */ }
@@ -399,6 +408,11 @@ export default function TalkButton({
         return;
       }
       speakBrowser(clean);
+    };
+    speakLive = (text: string) => {
+      if (closed) return;
+      if (local) speakLocal(text);
+      else speakBrowser(text);
     };
 
     const armBrowserSink = () => {

@@ -41,6 +41,14 @@ def register_routes(app: web.Application) -> None:
     app.router.add_post("/api/threads/{thread_id}/share/attachments", handle_upload)
     app.router.add_get("/api/threads/{thread_id}/share/attachments/{blob_id}", handle_download)
     app.router.add_get("/api/threads/{thread_id}/share/audit", handle_audit)
+    app.router.add_post("/api/thread-sync/directory", handle_directory)
+    app.router.add_post("/api/threads/{thread_id}/share/add", handle_add)
+    app.router.add_post("/api/threads/{thread_id}/share/presence", handle_presence)
+    app.router.add_post("/api/threads/{thread_id}/share/agents", handle_agents)
+    app.router.add_post("/api/threads/{thread_id}/share/side", handle_side)
+    app.router.add_post("/api/threads/{thread_id}/share/side/auto-post", handle_auto_post)
+    app.router.add_post("/api/threads/{thread_id}/share/draft", handle_draft)
+    app.router.add_post("/api/thread-sync/drafts/{draft_id}/post", handle_draft_post)
 
 
 def _slot(app: web.Application) -> dict:
@@ -71,6 +79,8 @@ async def _broadcast_new(request: web.Request, messages: list[dict]) -> None:
                 "text": message["summary"],
                 "sender_name": message.get("sender_name") or "",
                 "sender_kind": message.get("sender_kind") or "person",
+                "sender_id": message.get("sender_id") or "",
+                "invoked_by": message.get("invoked_by") or "",
                 "seq": message.get("seq"),
             }))
         except Exception:  # noqa: BLE001
@@ -154,6 +164,8 @@ async def handle_pull(request: web.Request) -> web.Response:
     except SyncError as exc:
         return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
     await _broadcast_new(request, messages)
+    from switchbay.sync.runtime import on_applied_messages
+    await on_applied_messages(request.app, messages)
     return web.json_response({"messages": messages, **client.share_view(thread_id)})
 
 
@@ -229,6 +241,101 @@ async def handle_audit(request: web.Request) -> web.Response:
     return web.json_response({"audit": view.get("audit") or []})
 
 
+async def handle_directory(request: web.Request) -> web.Response:
+    body = await _body(request)
+    client = _client(request)
+    query = str(body.get("q") or "")
+    try:
+        await client.register_directory()
+        people = await client.directory(query)
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    return web.json_response({"people": people})
+
+
+async def handle_add(request: web.Request) -> web.Response:
+    body = await _body(request)
+    client = _client(request)
+    try:
+        view = await client.add_colleague(
+            request.match_info["thread_id"],
+            str(body.get("member_id") or ""),
+            str(body.get("role") or "editor"),
+        )
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    return web.json_response(view)
+
+
+async def handle_presence(request: web.Request) -> web.Response:
+    client = _client(request)
+    try:
+        rows = await client.presence_view(request.match_info["thread_id"])
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    return web.json_response({"presence": rows})
+
+
+async def handle_agents(request: web.Request) -> web.Response:
+    body = await _body(request)
+    client = _client(request)
+    try:
+        profile = await client.publish_profile(request.match_info["thread_id"], body)
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    return web.json_response(profile)
+
+
+async def handle_side(request: web.Request) -> web.Response:
+    client = _client(request)
+    try:
+        view = await asyncio.to_thread(client.open_side_thread, request.match_info["thread_id"])
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    if view.get("side_thread_id"):
+        request.app["thread_id"] = view["side_thread_id"]
+    return web.json_response(view)
+
+
+async def handle_auto_post(request: web.Request) -> web.Response:
+    body = await _body(request)
+    client = _client(request)
+    thread_id = request.match_info["thread_id"]
+    link = client.store.link_by_side(thread_id) or client.store.link_by_group(thread_id)
+    if link is None:
+        return web.json_response({"error": "not_linked", "message": "this thread is not a linked side-thread"}, status=400)
+    try:
+        view = await asyncio.to_thread(
+            client.set_side_auto_post, str(link["side_thread_id"]), bool(body.get("enabled")),
+        )
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    return web.json_response(view)
+
+
+async def handle_draft(request: web.Request) -> web.Response:
+    body = await _body(request)
+    client = _client(request)
+    thread_id = request.match_info["thread_id"]
+    link = client.store.link_by_side(thread_id)
+    if link is None:
+        return web.json_response({"error": "not_linked", "message": "open the personal agent side-thread first"}, status=400)
+    try:
+        draft = await asyncio.to_thread(client.draft_for_group, thread_id, str(body.get("text") or ""))
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    return web.json_response(draft)
+
+
+async def handle_draft_post(request: web.Request) -> web.Response:
+    client = _client(request)
+    try:
+        result = await client.post_draft(request.match_info["draft_id"])
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    return web.json_response(result)
+
+
 async def _body(request: web.Request) -> dict:
     if not request.can_read_body:
         return {}
@@ -271,9 +378,25 @@ async def _pump(app: web.Application) -> None:
             if client is None or client.workspace != workspace:
                 client = ThreadSync(workspace)
                 slot["client"] = client
+            try:
+                opened = await client.accept_memberships()
+                for local_id in opened:
+                    await _daemon_ns._broadcast(app, protocol.custom({
+                        "type": "shared_thread_opened",
+                        "thread_id": local_id,
+                    }))
+            except Exception:  # noqa: BLE001
+                log.exception("membership catch-up failed")
             if client.store.shared_count() == 0:
                 continue
             messages = await client.flush_all()
+            from switchbay.sync.runtime import on_applied_messages
+            await on_applied_messages(app, messages)
+            for row in client.store.list_threads():
+                try:
+                    await client.heartbeat(row["local_thread_id"], state="online")
+                except Exception:  # noqa: BLE001
+                    pass
             for message in messages:
                 await _daemon_ns._broadcast(app, protocol.custom({
                     "type": "shared_message",
@@ -282,6 +405,8 @@ async def _pump(app: web.Application) -> None:
                     "text": message["summary"],
                     "sender_name": message.get("sender_name") or "",
                     "sender_kind": message.get("sender_kind") or "person",
+                    "sender_id": message.get("sender_id") or "",
+                    "invoked_by": message.get("invoked_by") or "",
                     "seq": message.get("seq"),
                 }))
         except asyncio.CancelledError:

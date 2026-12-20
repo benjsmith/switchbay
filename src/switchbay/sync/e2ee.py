@@ -329,6 +329,67 @@ class E2EESyncTransport(SyncTransport):
         data = await self._request("GET", f"/v1/threads/{thread_id}/audit?since={int(since)}")
         return list(data.get("audit") or [])
 
+    async def register_directory(
+        self, *, display_name: str, handle: str, sign_pub: str, kx_pub: str,
+    ) -> dict[str, Any]:
+        return await self._request("POST", "/v1/directory", _json({
+            "display_name": display_name,
+            "handle": handle,
+            "sign_pub": sign_pub,
+            "kx_pub": kx_pub,
+        }))
+
+    async def directory(self, query: str = "") -> list[dict[str, Any]]:
+        from urllib.parse import quote
+        path = "/v1/directory"
+        if query:
+            path = f"/v1/directory?q={quote(query)}"
+        data = await self._request("GET", path)
+        return list(data.get("people") or [])
+
+    async def add_member(
+        self,
+        thread_id: str,
+        *,
+        member_id: str,
+        role: str,
+        wrap: str,
+        epoch: int,
+        sign_pub: str,
+        kx_pub: str,
+        display_name: str,
+    ) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            f"/v1/threads/{thread_id}/members",
+            _json({
+                "member_id": member_id,
+                "role": role,
+                "wrap": wrap,
+                "epoch": epoch,
+                "sign_pub": sign_pub,
+                "kx_pub": kx_pub,
+                "display_name": display_name,
+            }),
+        )
+
+    async def memberships(self) -> list[dict[str, Any]]:
+        data = await self._request("GET", "/v1/memberships")
+        return list(data.get("threads") or [])
+
+    async def presence(
+        self, thread_id: str, *, state: str, agent_name: str = "",
+    ) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            f"/v1/threads/{thread_id}/presence",
+            _json({"state": state, "agent_name": agent_name}),
+        )
+
+    async def list_presence(self, thread_id: str) -> list[dict[str, Any]]:
+        data = await self._request("GET", f"/v1/threads/{thread_id}/presence")
+        return list(data.get("presence") or [])
+
 
 def _json(body: dict) -> bytes:
     return json.dumps(body, separators=(",", ":")).encode("utf-8")
