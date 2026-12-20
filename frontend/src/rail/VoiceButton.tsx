@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { startPcmCapture, type CaptureHandle } from "./audioCapture";
 
 /**
  * Voice-mode input (dictation) for chat composers — the standard
- * LLM-chat mic affordance. Uses the browser's SpeechRecognition
- * (webkitSpeechRecognition in Chrome/Safari); renders nothing when
- * the API is unavailable. Final transcript segments stream to
- * `onText` as they arrive so the user watches the composer fill;
- * click toggles listening. Shared by the main-mode rail composer and
- * (later) Zen mode's chat box.
+ * LLM-chat mic affordance. When local STT is on disk, audio streams
+ * through /ws/voice and interim text fills the composer. Otherwise
+ * the browser SpeechRecognition path is used. Dictation never sends.
  */
 
 type SpeechRecognitionLike = {
@@ -33,20 +31,55 @@ function recognitionCtor(): (new () => SpeechRecognitionLike) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+async function localSttReady(): Promise<boolean> {
+  try {
+    const r = await fetch("/api/voice/models");
+    if (!r.ok) return false;
+    const body = await r.json() as { stt_ready?: boolean };
+    return Boolean(body.stt_ready);
+  } catch {
+    return false;
+  }
+}
+
+function dictateSocketUrl(): string {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${location.host}/ws/voice?dictate=1`;
+}
+
 export default function VoiceButton({ onText }: { onText: (text: string) => void }) {
   const [listening, setListening] = useState(false);
   const recRef = useRef<SpeechRecognitionLike | null>(null);
-  // Latest onText without re-binding the recognition callbacks.
+  const captureRef = useRef<CaptureHandle | null>(null);
+  const socketRef = useRef<WebSocket | null>(null);
+  const startingRef = useRef(false);
   const onTextRef = useRef(onText);
   useEffect(() => { onTextRef.current = onText; }, [onText]);
-  // Stop dictation when the composer unmounts (thread switch to pty).
-  useEffect(() => () => { try { recRef.current?.stop(); } catch { /* gone */ } }, []);
-  // A voice call uses the microphone. Dictation stops for the call
-  // and is unchanged once the call hangs up.
+
+  const stopLocal = () => {
+    try { captureRef.current?.stop(); } catch { /* gone */ }
+    captureRef.current = null;
+    const socket = socketRef.current;
+    socketRef.current = null;
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      try { socket.send(JSON.stringify({ type: "flush" })); } catch { /* gone */ }
+      window.setTimeout(() => {
+        try { socket.close(); } catch { /* gone */ }
+      }, 250);
+      return;
+    }
+    try { socket?.close(); } catch { /* gone */ }
+  };
+
+  useEffect(() => () => {
+    try { recRef.current?.stop(); } catch { /* gone */ }
+    stopLocal();
+  }, []);
   useEffect(() => {
     const onTalk = (ev: Event) => {
       if (!(ev as CustomEvent<{ active?: boolean }>).detail?.active) return;
       try { recRef.current?.stop(); } catch { /* already stopped */ }
+      stopLocal();
       setListening(false);
     };
     window.addEventListener("sy:voice-talk", onTalk);
@@ -54,13 +87,9 @@ export default function VoiceButton({ onText }: { onText: (text: string) => void
   }, []);
 
   const Ctor = recognitionCtor();
-  if (!Ctor) return null;
 
-  const toggle = () => {
-    if (listening) {
-      try { recRef.current?.stop(); } catch { /* already stopped */ }
-      return;
-    }
+  const startBrowser = () => {
+    if (!Ctor) return;
     const rec = new Ctor();
     rec.lang = navigator.language || "en-US";
     rec.continuous = true;
@@ -85,6 +114,70 @@ export default function VoiceButton({ onText }: { onText: (text: string) => void
       setListening(true);
     } catch { /* mic permission denied / already running */ }
   };
+
+  const startLocal = async () => {
+    const socket = new WebSocket(dictateSocketUrl());
+    socket.binaryType = "arraybuffer";
+    socketRef.current = socket;
+    const opened = await new Promise<boolean>((resolve) => {
+      const timer = window.setTimeout(() => resolve(false), 8000);
+      socket.onmessage = (ev) => {
+        if (typeof ev.data !== "string") return;
+        let msg: { type?: string; text?: string } = {};
+        try { msg = JSON.parse(ev.data); } catch { return; }
+        if (msg.type === "voice.ready") {
+          window.clearTimeout(timer);
+          resolve(true);
+          return;
+        }
+        if (msg.type === "voice.status") {
+          window.clearTimeout(timer);
+          resolve(false);
+          return;
+        }
+        if ((msg.type === "voice.partial" || msg.type === "voice.final") && msg.text) {
+          if (msg.type === "voice.final") onTextRef.current(msg.text);
+        }
+      };
+      socket.onerror = () => { window.clearTimeout(timer); resolve(false); };
+    });
+    if (!opened || socket.readyState !== WebSocket.OPEN) {
+      stopLocal();
+      startBrowser();
+      return;
+    }
+    try {
+      const started = await startPcmCapture({
+        targetRate: 16000,
+        onFrame: (pcm) => {
+          if (socket.readyState === WebSocket.OPEN) socket.send(pcm);
+        },
+      });
+      captureRef.current = started.handle;
+      setListening(true);
+    } catch {
+      stopLocal();
+    }
+  };
+
+  const toggle = () => {
+    if (startingRef.current) return;
+    if (listening) {
+      try { recRef.current?.stop(); } catch { /* already stopped */ }
+      stopLocal();
+      setListening(false);
+      return;
+    }
+    startingRef.current = true;
+    void localSttReady().then((ready) => {
+      if (ready) return startLocal();
+      startBrowser();
+    }).finally(() => { startingRef.current = false; });
+  };
+
+  if (!Ctor) {
+    // Local dictation still works when the browser has no SpeechRecognition.
+  }
 
   return (
     <button

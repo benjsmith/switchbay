@@ -3,7 +3,7 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
-## 2026-12-18 — v0.37.0
+## 2026-12-20 — v0.38.0
 
 **Migration:** none. Sharing stays off until you set a sync server
 URL, or until an admin file sets one. Existing threads stay on this
@@ -40,6 +40,33 @@ Works with curiosity-engine v1.11.1
   self-hosted server (Teams and Slack names are reserved), and lock
   the server URL. Optional OIDC on the sync server checks a bearer
   token before a device key is accepted.
+
+## 2026-12-20 — v0.37.0
+
+**Migration:** none. Voice chat stays off until you start it. Local
+voice needs `make sync-voice` and the speech models on disk. Dictation
+uses those models when they are present.
+
+Works with curiosity-engine v1.11.1
+(45feaa082e8bf177ab8dd1b85102a50a4394bfef), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Local on-device voice.** When the voice extra and the speech
+  models are on disk, voice chat listens with Whisper and speaks with
+  Kokoro on this machine. Auto still prefers native Grok Voice when
+  that path is available, then local, then the browser. The
+  microphone stays in the browser. Settings → Local voice picks the
+  engine and the speech model, and can download the pinned files.
+- **Turn taking.** A finished line is sent after a short pause. A
+  line that ends mid-clause waits longer. Tap the listening line, or
+  press Space, to send at once. Talking over a reply pauses it.
+  Stop cues drop the rest; other speech queues and then resumes,
+  with Pivot now and Resume on the status line.
+- **Dictation on the local listener.** The microphone streams through
+  the same on-device speech model when those files are present, and
+  still only types into the box.
 
 ## 2026-12-18 — v0.36.0
 

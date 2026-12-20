@@ -114,6 +114,7 @@ Provider ids: `github_copilot`, `llamacpp`, `mlx`, `ollama`,
 | `interactive_terminal` | **on** | Rail shell (POSIX PTY / Windows ConPTY). Same default as VS Code. |
 | `agent_run_command` | **on** | Copilot/HTTP agents may run workspace commands (approval + hard-deny still apply). |
 | `hf_model_download` | off (admin may set **true**) | Hugging Face / Ollama pulls from Settings. On-disk models still work when off. |
+| `local_voice_download` | off (admin may set **true**) | First-use download of Whisper, Silero VAD, and Kokoro voice models. Pre-seeded files under the state `models/voice` folder still work when off. |
 | `comms_streams` | off | IMAP / Gmail / Outlook / Slack / Teams as **discovery** sources. Metadata-only until an explicit per-workspace thread/channel approve. Teams and Slack **bodies stay blocked**. Connecting an account is not thread approval. See [Comms classification](#comms-classification-and-tenant-labels). |
 | `github_share` | off | `gh` publish of a workspace |
 | `media_generation` | off | External image/video APIs |
