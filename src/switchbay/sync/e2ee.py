@@ -23,6 +23,15 @@ from .transport import EventHandler, SyncTransport
 log = logging.getLogger("switchbay.sync.e2ee")
 
 
+def _signed_path(path: str) -> str:
+    """Match the sync server, which verifies the decoded query string."""
+    from urllib.parse import unquote
+    if "?" not in path:
+        return path
+    base, query = path.split("?", 1)
+    return f"{base}?{unquote(query)}"
+
+
 class E2EESyncTransport(SyncTransport):
     backend = "e2ee"
 
@@ -68,7 +77,9 @@ class E2EESyncTransport(SyncTransport):
             await self._session.close()
 
     def _headers(self, method: str, path: str, body: bytes) -> dict[str, str]:
-        headers = sign_request(self.identity, method, path, body)
+        # The server verifies the decoded query string. Sign that form
+        # so a member id containing ":" still matches.
+        headers = sign_request(self.identity, method, _signed_path(path), body)
         if self.authorization:
             headers["Authorization"] = self.authorization
         return headers

@@ -336,7 +336,7 @@ class ThreadSync:
         row = self.store.thread_by_local(local_thread_id)
         if row is None:
             return None
-        if row["role"] not in ("owner", "editor"):
+        if row["role"] not in ("owner", "editor") and payload_kind != "local_thread_meta":
             return None
         remote_id = row["remote_thread_id"]
         epoch = int(row["key_epoch"])
@@ -440,6 +440,27 @@ class ThreadSync:
         except SyncOffline:
             pass
         return client_id
+
+    def record_local_post(
+        self,
+        local_thread_id: str,
+        text: str,
+        *,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        """Show a line this install posted. The sync echo is skipped."""
+        from switchbay import conversations
+        payload = {"skip_sync": True}
+        if extra:
+            payload.update(extra)
+        conversations.append_event(
+            self.workspace,
+            local_thread_id,
+            "user",
+            text,
+            source="rail",
+            payload=payload,
+        )
 
     async def share_trace(self, local_thread_id: str, text: str) -> str | None:
         """Post a tool trace the editor explicitly chose to share."""
@@ -654,6 +675,11 @@ class ThreadSync:
                     text,
                     kind="user",
                     as_agent=False,
+                    extra={"merged_from": source["remote_thread_id"]},
+                )
+                self.record_local_post(
+                    target_thread_id,
+                    text,
                     extra={"merged_from": source["remote_thread_id"]},
                 )
                 copied += 1
@@ -877,8 +903,11 @@ class ThreadSync:
         if link is None:
             raise SyncError("this thread is not a linked side-thread")
         vis = visibility if visibility in ("private", "visible") else "private"
+        previous = str(link.get("visibility") or "private")
         self.store.set_visibility(side_thread_id, vis)
         group_id = str(link["group_thread_id"])
+        if vis == "private" and previous != "visible":
+            return self._link_payload(self.store.link_by_side(side_thread_id) or link)
         title = str(link.get("title") or "")
         from switchbay import conversations
         try:
@@ -890,15 +919,16 @@ class ThreadSync:
             title = str(events_title or title or "Local thread")
         except Exception:  # noqa: BLE001
             title = title or "Local thread"
+        published = title if vis == "visible" else ""
         self.enqueue_text(
             group_id,
-            title,
+            published,
             kind="user",
             as_agent=False,
             payload_kind="local_thread_meta",
             extra={"local_thread": {
                 "local_id": side_thread_id,
-                "title": title,
+                "title": published,
                 "visibility": vis,
             }},
         )
@@ -936,7 +966,9 @@ class ThreadSync:
         if draft is None or draft["status"] != "pending":
             raise SyncError("draft is not waiting")
         group_id = str(draft["group_thread_id"])
-        await self.post_text(group_id, str(draft["text"]), kind="user", as_agent=False)
+        text = str(draft["text"])
+        await self.post_text(group_id, text, kind="user", as_agent=False)
+        self.record_local_post(group_id, text)
         self.store.set_draft_status(draft_id, "posted")
         return {"ok": True, "draft_id": draft_id, "group_thread_id": group_id}
 
@@ -969,7 +1001,7 @@ class ThreadSync:
         row = self._require_role(local_thread_id, "owner")
         if role not in ("owner", "editor", "viewer"):
             raise SyncError("unknown role")
-        people = await self.directory("")
+        people = await self.directory(member_id)
         target = next((p for p in people if p.get("member_id") == member_id), None)
         if target is None or not target.get("kx_pub"):
             raise SyncError("that colleague is not in the directory")
@@ -1203,6 +1235,30 @@ class ThreadSync:
                 "seq": event.get("seq"),
                 "client_id": client_id,
                 "payload_kind": "local_thread_meta",
+            }
+        if payload_kind == "agent_invoke":
+            self.store.insert_log(
+                remote_thread_id=row["remote_thread_id"],
+                seq=int(event["seq"]) if event.get("seq") else None,
+                client_id=client_id,
+                key_epoch=epoch,
+                sender_id=sender_id,
+                sender_kind=sender_kind,
+                plaintext=text,
+                status="received",
+            )
+            return {
+                "local_thread_id": row["local_thread_id"],
+                "text": text,
+                "summary": "",
+                "kind": "system",
+                "sender_id": sender_id,
+                "sender_kind": sender_kind,
+                "sender_name": name,
+                "seq": event.get("seq"),
+                "client_id": client_id,
+                "payload_kind": "agent_invoke",
+                "profile_id": str(payload.get("profile_id") or ""),
             }
         if payload_kind == "agent_profile":
             profile = payload.get("profile") if isinstance(payload.get("profile"), dict) else {}

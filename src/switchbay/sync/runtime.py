@@ -14,6 +14,7 @@ from typing import Any
 from aiohttp import web
 
 from switchbay.sync.client import ThreadSync
+from switchbay.sync.errors import SyncError
 from switchbay.sync.group import (
     force_act_off,
     is_group_thread,
@@ -23,6 +24,14 @@ from switchbay.sync.group import (
 )
 
 log = logging.getLogger("switchbay.sync.runtime")
+
+# Local threads whose shared agent is running. The sync pump reads this
+# so a heartbeat cannot replace "agent running" with a plain online ping.
+_RUNNING_AGENTS: dict[str, str] = {}
+
+
+def running_agent_name(thread_id: str) -> str:
+    return _RUNNING_AGENTS.get(thread_id, "")
 
 
 def _client(app: web.Application, workspace: Path) -> ThreadSync:
@@ -91,11 +100,17 @@ async def intercept_chat(
         await client.flush(tid)
         await client.route_mentions(tid, text)
         for merge in client.store.merges_from(tid):
+            target_id = str(merge["target_thread_id"])
             await client.post_text(
-                str(merge["target_thread_id"]),
+                target_id,
                 text,
                 kind="user",
                 as_agent=False,
+                extra={"merged_from": tid, "history_mode": merge["history_mode"]},
+            )
+            client.record_local_post(
+                target_id,
+                text,
                 extra={"merged_from": tid, "history_mode": merge["history_mode"]},
             )
     except Exception:  # noqa: BLE001
@@ -129,6 +144,8 @@ async def confirm_shared_agent(
     row = client.store.thread_by_local(thread_id)
     if row is None:
         return
+    if row["role"] not in ("owner", "editor"):
+        raise SyncError("only an editor can invoke a shared agent", code="forbidden", status=403)
     profiles = client.store.profiles(row["remote_thread_id"])
     profile = next((item for item in profiles if item.get("id") == profile_id), None)
     if profile is None:
@@ -147,6 +164,14 @@ async def confirm_shared_agent(
             for item in presence
         )
         if online:
+            await client.post_text(
+                thread_id,
+                text,
+                kind="user",
+                as_agent=False,
+                payload_kind="agent_invoke",
+                extra={"profile_id": profile.get("id") or ""},
+            )
             return
     await run_shared_agent(app, None, thread_id, text, profile, invoked_by=me)
 
@@ -165,6 +190,7 @@ async def run_shared_agent(
     force_act_off(workspace, thread_id)
     client = _client(app, workspace)
     name = str(profile.get("name") or "agent")
+    _RUNNING_AGENTS[thread_id] = name
     try:
         await client.heartbeat(thread_id, state="agent_running", agent_name=name)
     except Exception:  # noqa: BLE001
@@ -181,6 +207,7 @@ async def run_shared_agent(
             record_user=record_user,
         )
     finally:
+        _RUNNING_AGENTS.pop(thread_id, None)
         try:
             await client.heartbeat(thread_id, state="active", agent_name="")
         except Exception:  # noqa: BLE001
@@ -227,7 +254,9 @@ async def on_applied_messages(app: web.Application, messages: list[dict[str, Any
     except Exception:  # noqa: BLE001
         return
     for message in messages:
-        if message.get("payload_kind") == "agent_profile":
+        if message.get("payload_kind") != "agent_invoke":
+            continue
+        if message.get("sender_kind") == "agent":
             continue
         text = str(message.get("text") or "")
         thread_id = str(message.get("local_thread_id") or "")
@@ -237,7 +266,10 @@ async def on_applied_messages(app: web.Application, messages: list[dict[str, Any
         if row is None:
             continue
         profiles = client.store.profiles(row["remote_thread_id"])
-        profile = match_profile(profiles, text)
+        profile_id = str(message.get("profile_id") or "")
+        profile = next((item for item in profiles if item.get("id") == profile_id), None)
+        if profile is None:
+            profile = match_profile(profiles, text)
         if profile is None:
             continue
         host = str(profile.get("designated_host_member_id") or "")

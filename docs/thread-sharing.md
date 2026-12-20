@@ -47,9 +47,10 @@ thread. A workspace-wide or session-wide remembered approval does
 not apply. Incoming group lines never start a local Act run.
 
 A local thread starts private. Teammates do not see it in the group
-thread picker. The member can mark it visible; teammates then see
-its title in the indented tree, greyed out and not selectable. Its
-messages and traces still stay on that machine.
+thread picker, and its title is not written to the group log. The
+member can mark it visible; teammates then see its title in the
+indented tree, greyed out and not selectable. Its messages and traces
+still stay on that machine.
 
 The personal agent can draft a short update for the group. Posting
 that draft takes one tap. Auto-post of concise updates is off until
@@ -66,8 +67,9 @@ instructions, an optional model hint, and an optional designated
 host. Every member sees the same profiles.
 
 An editor invokes a shared agent with an `@` mention, for example
-`@Reviewer`, then confirms. The agent runs on the invoking member's
-machine, or on the designated host when that host is online. The
+`@Reviewer`, then confirms. An unconfirmed mention does not start the
+agent. The agent runs on the invoking member's machine, or on the
+designated host when that host is online. The
 invoker pays the token cost and uses their own model. The confirm
 control says that invoking runs on your model and uses your token
 quota. Act stays off. The reply is posted with the agent name.

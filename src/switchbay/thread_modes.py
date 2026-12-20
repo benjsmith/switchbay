@@ -166,13 +166,16 @@ def put(
 ) -> dict[str, bool]:
     """Store this thread's three switches. Setting them updates ``last``."""
     stored = {key: bool(triple.get(key)) for key in _KEYS}
+    shared = False
     try:
-        from switchbay.sync.group import is_group_thread
-        if is_group_thread(workspace, thread_id):
-            stored = {key: False for key in _KEYS}
-            update_last = False
+        from switchbay.sync.localstore import LocalStore
+        shared = LocalStore(workspace).thread_by_local(thread_id) is not None
     except Exception:  # noqa: BLE001
         log.exception("shared-thread switch lock failed")
+        shared = True
+    if shared:
+        stored = {key: False for key in _KEYS}
+        update_last = False
     with _lock_for(workspace):
         store = _load(workspace)
         threads = dict(store.get("threads") or {})

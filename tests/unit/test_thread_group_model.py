@@ -174,6 +174,11 @@ async def test_linked_side_thread_blocks_workspace_session_grants_and_stays_priv
         assert draft["status"] == "pending"
         posted = await ada.post_draft(draft["id"])
         assert posted["ok"] is True
+        group_events = conversations.list_events(ada.workspace, local, limit=20)
+        assert any(
+            "Short update for the group." in str(row.get("summary") or "")
+            for row in group_events
+        )
         ada.set_side_auto_post(side, True)
         assert ada.store.link_by_side(side)["auto_post"] == 1
     finally:
@@ -391,3 +396,163 @@ async def test_multiple_owners_and_ownership_transfer(home):
         await ada.aclose()
         await bea.aclose()
         await runner.cleanup()
+
+
+async def test_private_local_title_stays_off_the_group_log(home):
+    url, runner = await _serve(home)
+    ada, bea = _pair(home)
+    try:
+        local = conversations.new_thread(ada.workspace, "room")
+        await ada.share_thread(local, server_url=url)
+        invite = await ada.create_invite(local, "editor")
+        joined = await bea.join_invite(invite["invite"])
+        bea_local = joined["thread"]["local_thread_id"]
+        await ada.pull(local)
+        await bea.pull(bea_local)
+        side = ada.open_side_thread(local, "Secret plan")
+        remote = ada.store.thread_by_local(local)["remote_thread_id"]
+        before = len(ada.store.outbox(remote))
+        await ada.set_side_visibility(side["side_thread_id"], "private")
+        assert len(ada.store.outbox(remote)) == before
+
+        await ada.set_side_visibility(side["side_thread_id"], "visible")
+        await bea.pull(bea_local)
+        assert any(peer["title"] == "Secret plan" for peer in bea.store.peer_locals(bea_local))
+
+        await ada.set_side_visibility(side["side_thread_id"], "private")
+        await bea.pull(bea_local)
+        assert bea.store.peer_locals(bea_local) == []
+        remote_bea = bea.store.thread_by_local(bea_local)["remote_thread_id"]
+        with bea.store._conn() as conn:
+            texts = [
+                str(row["plaintext"] or "")
+                for row in conn.execute(
+                    "SELECT plaintext FROM sync_log WHERE remote_thread_id = ? ORDER BY created_at",
+                    (remote_bea,),
+                )
+            ]
+        assert "Secret plan" in texts
+        assert texts[-1] == ""
+    finally:
+        await ada.aclose()
+        await bea.aclose()
+        await runner.cleanup()
+
+
+async def test_viewer_cannot_invoke_and_host_waits_for_confirm(home, monkeypatch):
+    from switchbay.sync import runtime
+
+    url, runner = await _serve(home)
+    ada, bea = _pair(home)
+    cara_ws = home / "cara"
+    cara_ws.mkdir()
+    cara = ThreadSync(cara_ws, identity=Identity.generate("Cara"))
+    try:
+        local = conversations.new_thread(ada.workspace, "room")
+        await ada.share_thread(local, server_url=url)
+        profile = await ada.publish_profile(local, {
+            "name": "Reviewer",
+            "instructions": "Check the claim.",
+            "designated_host_member_id": bea.identity.member_id,
+        })
+        invite = await ada.create_invite(local, "editor")
+        joined = await bea.join_invite(invite["invite"])
+        bea_local = joined["thread"]["local_thread_id"]
+        viewer = await ada.create_invite(local, "viewer")
+        cara_joined = await cara.join_invite(viewer["invite"])
+        cara_local = cara_joined["thread"]["local_thread_id"]
+        await ada.pull(local)
+        await bea.pull(bea_local)
+        await cara.pull(cara_local)
+        remote = bea.store.thread_by_local(bea_local)["remote_thread_id"]
+        assert any(
+            item.get("designated_host_member_id") == bea.identity.member_id
+            for item in bea.store.profiles(remote)
+        )
+
+        cara_app = {"workspace": cara.workspace, "thread_sync_slot": {"client": cara}}
+        with pytest.raises(SyncError) as denied:
+            await runtime.confirm_shared_agent(
+                cara_app, cara_local, "@Reviewer please check", profile["id"],
+            )
+        assert denied.value.status == 403
+
+        ran: list[str] = []
+
+        async def fake_run(app, ws, thread_id, text, profile, *, invoked_by, record_user=False):
+            ran.append(text)
+
+        monkeypatch.setattr(runtime, "run_shared_agent", fake_run)
+        bea_app = {"workspace": bea.workspace, "thread_sync_slot": {"client": bea}}
+        await runtime.on_applied_messages(bea_app, [{
+            "payload_kind": "user",
+            "text": "@Reviewer please check",
+            "local_thread_id": bea_local,
+            "sender_id": ada.identity.member_id,
+            "sender_kind": "person",
+        }])
+        await runtime.on_applied_messages(bea_app, [{
+            "payload_kind": "local_thread_meta",
+            "text": "@Reviewer",
+            "local_thread_id": bea_local,
+            "sender_id": ada.identity.member_id,
+            "sender_kind": "person",
+        }])
+        await runtime.on_applied_messages(bea_app, [{
+            "payload_kind": "agent_invoke",
+            "text": "@Reviewer please check",
+            "profile_id": profile["id"],
+            "local_thread_id": bea_local,
+            "sender_id": bea.identity.member_id,
+            "sender_kind": "agent",
+        }])
+        assert ran == []
+        await runtime.on_applied_messages(bea_app, [{
+            "payload_kind": "agent_invoke",
+            "text": "@Reviewer please check",
+            "profile_id": profile["id"],
+            "local_thread_id": bea_local,
+            "sender_id": ada.identity.member_id,
+            "sender_kind": "person",
+        }])
+        assert ran == ["@Reviewer please check"]
+    finally:
+        await ada.aclose()
+        await bea.aclose()
+        await cara.aclose()
+        await runner.cleanup()
+
+
+async def test_add_colleague_looks_up_the_member_id(home, monkeypatch):
+    url, runner = await _serve(home)
+    ada, bea = _pair(home)
+    try:
+        ada.configure(server_url=url)
+        bea.configure(server_url=url)
+        local = conversations.new_thread(ada.workspace, "room")
+        await ada.share_thread(local, server_url=url)
+        await bea.register_directory()
+        seen: list[str] = []
+        original = ada.directory
+
+        async def wrapped(query: str = ""):
+            seen.append(query)
+            return await original(query)
+
+        monkeypatch.setattr(ada, "directory", wrapped)
+        await ada.add_colleague(local, bea.identity.member_id, "editor")
+        assert seen == [bea.identity.member_id]
+    finally:
+        await ada.aclose()
+        await bea.aclose()
+        await runner.cleanup()
+
+
+def test_agent_running_presence_survives_the_pump_choice():
+    from switchbay.sync import runtime
+    runtime._RUNNING_AGENTS["thread-1"] = "Reviewer"
+    try:
+        assert runtime.running_agent_name("thread-1") == "Reviewer"
+        assert runtime.running_agent_name("other") == ""
+    finally:
+        runtime._RUNNING_AGENTS.pop("thread-1", None)
