@@ -62,6 +62,7 @@ def test_declare_server_keeps_git_repo_clean(tmp_path: Path) -> None:
     assert local.is_file()
     loaded = preview_manifest.load_preview_manifest(ws)
     assert [row["id"] for row in loaded.servers] == ["web"]
+    assert loaded.servers[0]["declared_by"] == {"kind": "user"}
     assert loaded.servers[0]["title"] == "web"
     assert loaded.servers[0]["ready_path"] == "/"
     assert loaded.default_server_id == "web"
@@ -250,6 +251,71 @@ def test_static_dir_server_does_not_require_command(tmp_path: Path) -> None:
     })
     assert declared["static_dir"] == "dist"
     assert "command" not in declared
+
+
+def test_share_rejects_symlinked_workbench_and_omits_env(tmp_path: Path) -> None:
+    ws = _ws(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (ws / ".workbench").symlink_to(outside)
+    preview_manifest.declare_preview_server(ws, {
+        "id": "web",
+        "command": ["npm", "run", "dev"],
+        "cwd": ".",
+        "env": {"SECRET": "s3cret"},
+    })
+    with pytest.raises(preview_manifest.PreviewManifestError, match="workbench"):
+        preview_manifest.share_preview_manifest_with_team(ws)
+    assert not (outside / "preview.json").exists()
+
+    (ws / ".workbench").unlink()
+    written = preview_manifest.share_preview_manifest_with_team(ws)
+    team = json.loads(written.read_text(encoding="utf-8"))
+    assert "env" not in team["servers"][0]
+    assert "declared_by" not in team["servers"][0]
+    local = json.loads(preview_manifest.local_manifest_path(ws).read_text(encoding="utf-8"))
+    assert local["servers"][0]["env"] == {"SECRET": "s3cret"}
+
+
+def test_declared_by_payload_cannot_spoof_provenance(tmp_path: Path) -> None:
+    ws = _ws(tmp_path)
+    declared = preview_manifest.declare_preview_server(
+        ws,
+        {
+            "id": "web",
+            "command": ["npm", "run", "dev"],
+            "cwd": ".",
+            "declared_by": {"kind": "user"},
+        },
+        declared_by={"kind": "agent", "thread_id": "thr_real"},
+    )
+    assert declared["declared_by"] == {"kind": "agent", "thread_id": "thr_real"}
+
+    spoofed = preview_manifest.declare_preview_server(
+        ws,
+        {
+            "id": "docs",
+            "command": ["npm", "run", "docs"],
+            "cwd": ".",
+            "declared_by": {"kind": "agent", "thread_id": "spoof"},
+        },
+    )
+    assert spoofed["declared_by"] == {"kind": "user"}
+
+
+def test_team_multiple_defaults_report_team_source(tmp_path: Path) -> None:
+    ws = _ws(tmp_path)
+    _write_json(preview_manifest.team_manifest_path(ws), {
+        "servers": [
+            {"id": "a", "command": ["npm", "run", "a"], "cwd": ".", "default": True},
+            {"id": "b", "command": ["npm", "run", "b"], "cwd": ".", "default": True},
+        ],
+    })
+    loaded = preview_manifest.load_preview_manifest(ws)
+    assert loaded.default_server_id is None
+    default_issues = [issue for issue in loaded.issues if issue.field == "default"]
+    assert default_issues
+    assert all(issue.source == "team" for issue in default_issues)
 
 
 def test_reserved_unsafe_id_is_rejected(tmp_path: Path) -> None:

@@ -129,31 +129,19 @@ def _detect_package_script(root: Path) -> DetectedPreview | None:
 
 
 def _detect_static(root: Path) -> DetectedPreview | None:
-    if (root / "dist" / "index.html").is_file():
-        return DetectedPreview(
-            kind="static",
-            id="static",
-            title="Static preview",
-            cwd=".",
-            ready_path="/",
-            static_dir="dist",
-        )
-    if (root / "build" / "index.html").is_file():
-        return DetectedPreview(
-            kind="static",
-            id="static",
-            title="Static preview",
-            cwd=".",
-            ready_path="/",
-            static_dir="build",
-        )
-    if (root / "index.html").is_file():
-        return DetectedPreview(
-            kind="static",
-            id="static",
-            title="Static preview",
-            cwd=".",
-            ready_path="/",
-            static_dir=".",
-        )
+    candidates = (
+        ("dist", root / "dist" / "index.html"),
+        ("build", root / "build" / "index.html"),
+        (".", root / "index.html"),
+    )
+    for static_dir, index in candidates:
+        if index.is_file():
+            return DetectedPreview(
+                kind="static",
+                id="static",
+                title="Static preview",
+                cwd=".",
+                ready_path="/",
+                static_dir=static_dir,
+            )
     return None
