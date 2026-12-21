@@ -103,6 +103,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from .. import ce_toolscope, workspaces
+from ..preview_session_env import with_preview_session_env
 from . import base, cli_record
 
 log = logging.getLogger("switchbay.llm.grok_build")
@@ -913,7 +914,6 @@ async def _chat_stream(
         env["CSWY_ALLOWED_TOOLS"] = ",".join(req.allowed_tools)
     from .. import cebridge
     env = cebridge.inject_skill_env(env)
-    from ..preview_cli import with_preview_session_env
     env = with_preview_session_env(env, workspace)
 
     log.info("spawning grok in cwd=%s", workspace)

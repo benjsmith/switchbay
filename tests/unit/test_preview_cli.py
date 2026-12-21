@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import pytest
+
 from switchbay.__main__ import main
-from switchbay.llmgateway import claude_code, grok_build, muse_code, openai_codex
-from switchbay.preview_cli import (
-    preview_session_env,
-    preview_url_for,
-    with_preview_session_env,
-)
+from switchbay import daemon
+from switchbay.httpapi import terminal as terminal_http
+from switchbay.kernel.harness import NodeRequest
+from switchbay.kernel import harness_pi
+from switchbay.preview_cli import preview_url_for
 from switchbay.preview_proxy import companion_preview_url, default_preview_url
+from switchbay.preview_session_env import preview_session_env, with_preview_session_env
 from switchbay.terminals import session_env
+
+from .test_subscription_launchers import KIND, LAUNCHERS, _drain, _req, cli  # noqa: F401
 
 
 def _workspace(tmp_path: Path) -> Path:
@@ -89,6 +94,15 @@ def test_preview_url_respects_preview_port_and_env_workspace(
     assert preview_url_for(ws, None) == default_preview_url(ws, port=9001)
 
 
+def test_preview_cli_reports_invalid_preview_port(tmp_path: Path, capsys, monkeypatch):
+    ws = _workspace(tmp_path)
+    monkeypatch.setenv("SWITCHBAY_PREVIEW_PORT", "not-a-port")
+    rc = main(["preview", "url", "--workspace", str(ws)])
+    assert rc != 0
+    err = capsys.readouterr().err
+    assert "SWITCHBAY_PREVIEW_PORT" in err
+
+
 def test_preview_start_stop_restart_open_against_mock_daemon(
     tmp_path: Path, monkeypatch, capsys
 ):
@@ -117,7 +131,8 @@ def test_preview_start_stop_restart_open_against_mock_daemon(
         assert [item[0] for item in seen] == ["start", "stop", "restart", "open"]
         for _action, body in seen:
             assert Path(body["workspace"]) == ws.resolve()
-            assert body["server"] == "telemetry"
+            assert body["server_id"] == "telemetry"
+            assert "server" not in body
         out = capsys.readouterr().out
         assert '"ok": true' in out or '"ok":true' in out.replace(" ", "")
     finally:
@@ -176,6 +191,18 @@ def test_terminal_session_env_exports_preview_vars(tmp_path: Path, monkeypatch):
     assert "PYTHONPATH" not in env
 
 
+def test_session_env_falls_back_when_preview_port_is_invalid(
+    tmp_path: Path, monkeypatch
+):
+    ws = _workspace(tmp_path)
+    monkeypatch.setenv("SWITCHBAY_PREVIEW_PORT", "bogus")
+    env = session_env(cwd=ws, workspace=ws)
+    rail = with_preview_session_env({"PATH": "/usr/bin"}, ws)
+    assert env["SWITCHBAY_PREVIEW_URL"] == default_preview_url(ws, port=8769)
+    assert rail["SWITCHBAY_PREVIEW_URL"] == default_preview_url(ws, port=8769)
+    assert env["SWITCHBAY_WORKSPACE"] == str(ws.resolve())
+
+
 def test_rail_cli_env_helper_exports_preview_vars(tmp_path: Path):
     ws = _workspace(tmp_path)
     env = with_preview_session_env({"PATH": "/usr/bin"}, ws)
@@ -184,13 +211,87 @@ def test_rail_cli_env_helper_exports_preview_vars(tmp_path: Path):
     assert env["PATH"] == "/usr/bin"
 
 
-def test_rail_cli_modules_apply_preview_session_env():
-    for module in (claude_code, grok_build, openai_codex, muse_code):
-        source = Path(module.__file__).read_text(encoding="utf-8")
-        assert "with_preview_session_env" in source
-    from switchbay.kernel import harness_pi
-    pi_src = Path(harness_pi.__file__).read_text(encoding="utf-8")
-    assert "with_preview_session_env" in pi_src
-    from switchbay.httpapi import terminal as terminal_http
-    term_src = Path(terminal_http.__file__).read_text(encoding="utf-8")
-    assert "workspace=workspace" in term_src
+def test_pi_spawn_env_exports_preview_vars(tmp_path: Path, monkeypatch):
+    ws = _workspace(tmp_path)
+    monkeypatch.delenv("SWITCHBAY_PREVIEW_PORT", raising=False)
+    req = NodeRequest(
+        package_id="curator",
+        system="",
+        user="task",
+        tools=[],
+        provider_id="xai",
+        model=None,
+        workspace=ws,
+    )
+    env = harness_pi.spawn_env(req)
+    assert env["SWITCHBAY_WORKSPACE"] == str(ws.resolve())
+    assert env["SWITCHBAY_PREVIEW_URL"] == default_preview_url(ws)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", LAUNCHERS)
+async def test_rail_cli_spawn_exports_preview_vars(cli, monkeypatch, provider):
+    ws, _calls = cli
+    monkeypatch.setenv("FAKE_KIND", KIND[provider])
+    monkeypatch.delenv("SWITCHBAY_PREVIEW_PORT", raising=False)
+    captured: dict[str, str] = {}
+    current = asyncio.create_subprocess_exec
+
+    async def capture_exec(*args, **kwargs):
+        env = kwargs.get("env") or {}
+        captured["SWITCHBAY_WORKSPACE"] = env.get("SWITCHBAY_WORKSPACE", "")
+        captured["SWITCHBAY_PREVIEW_URL"] = env.get("SWITCHBAY_PREVIEW_URL", "")
+        return await current(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", capture_exec)
+    await _drain(provider, _req(ws))
+    assert captured["SWITCHBAY_WORKSPACE"] == str(ws.resolve())
+    assert captured["SWITCHBAY_PREVIEW_URL"] == default_preview_url(ws)
+
+
+@pytest.mark.asyncio
+async def test_http_terminal_spawn_passes_workspace_into_session_env(
+    tmp_path: Path, monkeypatch
+):
+    ws = _workspace(tmp_path)
+    captured: dict[str, object] = {}
+
+    class _Session:
+        id = "term1"
+        argv = ["bash"]
+        name = "bash"
+
+    def fake_spawn(**kwargs):
+        captured.update(kwargs)
+        env = session_env(
+            cwd=kwargs["cwd"],
+            extra_env=kwargs.get("extra_env"),
+            workspace=kwargs.get("workspace"),
+        )
+        captured["env"] = env
+        return _Session()
+
+    async def _noop(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(terminal_http.terminals, "spawn", fake_spawn)
+    monkeypatch.setattr(terminal_http.terminals, "pty_available", lambda: True)
+    monkeypatch.setattr(terminal_http.terminals, "start_reader", lambda _session: None)
+    monkeypatch.setattr(terminal_http, "_attach_term_callbacks", _noop)
+    # Patch daemon names. _daemon_ns resolves them at call time; setting
+    # attributes on that proxy would pin the looked-up functions.
+    monkeypatch.setattr(daemon, "_broadcast", _noop)
+    monkeypatch.setattr(daemon, "_append_event", lambda *_a, **_k: None)
+    monkeypatch.setattr(daemon, "_remember_run_workspace", lambda *_a, **_k: None)
+    monkeypatch.setattr(daemon, "_remember_run_thread", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        terminal_http.admin_policy, "feature_enabled", lambda _name: True
+    )
+
+    app = {"workspace": ws}
+    await terminal_http._spawn_pty_for_thread(app, "thread-1")
+    assert captured["workspace"] == ws
+    env = captured["env"]
+    assert isinstance(env, dict)
+    assert env["SWITCHBAY_WORKSPACE"] == str(ws.resolve())
+    assert env["SWITCHBAY_PREVIEW_URL"] == default_preview_url(ws)

@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from .. import workspaces
+from ..preview_session_env import with_preview_session_env
 from . import base, cli_record
 
 log = logging.getLogger("switchbay.llm.muse_code")
@@ -376,7 +377,6 @@ async def _chat_stream(
         env.pop(_k, None)
     from .. import cebridge
     env = cebridge.inject_skill_env(env)
-    from ..preview_cli import with_preview_session_env
     env = with_preview_session_env(env, workspace)
     # If the user stored a Meta Model API key in Settings, let the CLI
     # use it when META_API_KEY isn't already in the environment.

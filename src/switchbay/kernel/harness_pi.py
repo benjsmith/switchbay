@@ -21,6 +21,7 @@ from typing import Any
 
 from .harness import CLI_HARNESSES, NodeRequest, NodeResult
 from ..ce_protocol import CURATE_PI_PLAN
+from ..preview_session_env import with_preview_session_env
 from .packages import CURATOR_ID, get_package, package_tool_names
 
 PACK_ROOT = Path(__file__).resolve().parent / "pi_packages"
@@ -184,7 +185,6 @@ def spawn_env(req: NodeRequest) -> dict[str, str]:
         env["SWITCHBAY_LLAMACPP_MODEL"] = model
         if ctx:
             env["SWITCHBAY_LLAMACPP_CTX"] = str(ctx)
-    from ..preview_cli import with_preview_session_env
     return with_preview_session_env(env, req.workspace)
 
 

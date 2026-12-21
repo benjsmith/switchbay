@@ -73,6 +73,34 @@ def test_inject_is_idempotent():
     assert '"telemetry"' in once
 
 
+def test_inject_matches_real_head_tag_not_header_or_comment():
+    marker = preview_errors.BRIDGE_MARKER
+    header_only = "<html><body><header>nav</header></body></html>"
+    injected_header = preview_errors.inject_error_bridge(header_only)
+    assert marker in injected_header
+    assert injected_header.index(marker) < injected_header.index("<body>")
+    assert "<header>nav</header>" in injected_header
+
+    commented = "<!-- <head> --><html><head lang='en'><title>x</title></head></html>"
+    injected_comment = preview_errors.inject_error_bridge(commented)
+    comment_end = injected_comment.index("-->")
+    assert marker not in injected_comment[:comment_end]
+    assert injected_comment.index("<head lang='en'>") < injected_comment.index(marker)
+
+    upper = "<HTML><HEAD><TITLE>x</TITLE></HEAD></HTML>"
+    injected_upper = preview_errors.inject_error_bridge(upper)
+    assert injected_upper.index("<HEAD>") < injected_upper.index(marker)
+
+    no_head = "<html><body>plain</body></html>"
+    injected_plain = preview_errors.inject_error_bridge(no_head)
+    assert injected_plain.index("<html>") < injected_plain.index(marker)
+
+    bare = "<body>no html tag</body>"
+    injected_bare = preview_errors.inject_error_bridge(bare)
+    assert injected_bare.startswith("<script ")
+    assert marker in injected_bare
+
+
 def test_ingest_size_cap_and_field_validation(tmp_path: Path):
     ws = _workspace(tmp_path)
     preview_errors.set_error_bridge_enabled(ws, True)
@@ -186,6 +214,59 @@ async def test_ingest_handler_rejects_oversize_and_disabled(tmp_path: Path):
         assert listed["errors"][0]["kind"] == "unhandled_rejection"
 
 
+async def _chunked_bytes(payload: bytes, size: int = 1024):
+    for index in range(0, len(payload), size):
+        yield payload[index : index + size]
+
+
+@pytest.mark.asyncio
+async def test_ingest_reads_chunked_bodies_to_eof(tmp_path: Path):
+    ws = _workspace(tmp_path)
+    preview_errors.set_error_bridge_enabled(ws, True)
+    app = web.Application()
+
+    async def ingest(request: web.Request) -> web.StreamResponse:
+        return await preview_errors.handle_preview_error_ingest(request, ws)
+
+    app.router.add_post("/_sb/_errors", ingest)
+    from aiohttp.test_utils import TestClient, TestServer
+
+    ok_payload = json.dumps({
+        "kind": "js_error",
+        "message": "m" * (12 * 1024),
+        "stack": "s" * 200,
+    }).encode("utf-8")
+    assert len(ok_payload) >= 12 * 1024
+    assert len(ok_payload) < preview_errors.MAX_INGEST_BYTES
+
+    over_payload = json.dumps({
+        "kind": "js_error",
+        "message": "x" * (30 * 1024),
+    }).encode("utf-8")
+    assert len(over_payload) > 30 * 1024
+
+    async with TestClient(TestServer(app)) as client:
+        ok = await client.post(
+            "/_sb/_errors",
+            data=_chunked_bytes(ok_payload),
+            headers={"Content-Type": "application/json"},
+        )
+        assert ok.status == 204
+        _assert_mandatory_headers(ok)
+        listed = preview_errors.list_preview_errors(ws)
+        assert listed["count"] == 1
+
+        over = await client.post(
+            "/_sb/_errors",
+            data=_chunked_bytes(over_payload),
+            headers={"Content-Type": "application/json"},
+        )
+        assert over.status == 413
+        _assert_mandatory_headers(over)
+        listed_after = preview_errors.list_preview_errors(ws)
+        assert listed_after["count"] == 1
+
+
 async def _start_html_upstream(html: str) -> tuple[web.AppRunner, int]:
     app = web.Application()
 
@@ -206,7 +287,6 @@ async def _start_html_upstream(html: str) -> tuple[web.AppRunner, int]:
 async def test_preview_proxy_injects_script_and_ingests_errors(tmp_path: Path):
     ws = _workspace(tmp_path)
     label = preview_label_for_workspace(ws)
-    preview_errors.bind_preview_workspace(ws)
     html = (ws / "index.html").read_text(encoding="utf-8")
     runner, up_port = await _start_html_upstream(html)
     resolver = DictPreviewResolver()
@@ -215,7 +295,13 @@ async def test_preview_proxy_injects_script_and_ingests_errors(tmp_path: Path):
         "default",
         PreviewTarget(upstream_url=f"http://127.0.0.1:{up_port}", state="running"),
     )
-    proxy = PreviewProxy(resolver, PreviewProxyConfig(port=0))
+    proxy = PreviewProxy(
+        resolver,
+        PreviewProxyConfig(
+            port=0,
+            workspace_lookup=lambda lab: ws if lab == label else None,
+        ),
+    )
     port = await proxy.start()
     host = f"{label}.localhost:{port}"
     try:

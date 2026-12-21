@@ -13,6 +13,7 @@ files are never rewritten. The preview origin accepts POST ``/_sb/_errors``.
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -22,7 +23,7 @@ from typing import Any, Literal
 from aiohttp import web
 
 from . import atomicio, preview_lock, statedir
-from .preview_labels import DEFAULT_DAEMON_PORT, DEFAULT_SERVER_ID, preview_label_for_workspace
+from .preview_labels import DEFAULT_DAEMON_PORT, DEFAULT_SERVER_ID
 from .preview_security import stamp_security_headers
 
 ErrorKind = Literal["js_error", "unhandled_rejection", "webgl_error", "resource_404"]
@@ -39,8 +40,8 @@ INGEST_PATH = "/_sb/_errors"
 BRIDGE_MARKER = "data-sb-preview-errors"
 _MAX_TEXT = 4000
 _MAX_STACK = 8000
-
-_LABEL_WORKSPACES: dict[str, Path] = {}
+_HEAD_TAG_RE = re.compile(r"<head(?=[\s>/])", re.IGNORECASE)
+_HTML_TAG_RE = re.compile(r"<html(?=[\s>/])", re.IGNORECASE)
 
 HtmlTransform = Callable[[str], str]
 
@@ -53,19 +54,6 @@ def error_bridge_config_path(workspace: Path) -> Path:
 def errors_store_path(workspace: Path) -> Path:
     """Ring-buffered error store for one workspace."""
     return statedir.workspace_state_dir(workspace) / "preview" / "errors.json"
-
-
-def bind_preview_workspace(workspace: Path) -> str:
-    """Remember ``label → workspace`` for preview-origin ingest."""
-    resolved = _resolve(workspace)
-    label = preview_label_for_workspace(resolved)
-    _LABEL_WORKSPACES[label] = resolved
-    return label
-
-
-def workspace_for_preview_label(label: str) -> Path | None:
-    """Return a workspace previously bound to *label*, if any."""
-    return _LABEL_WORKSPACES.get(label)
 
 
 def is_error_bridge_enabled(workspace: Path) -> bool:
@@ -108,17 +96,12 @@ def inject_error_bridge(html: str, *, server_id: str = DEFAULT_SERVER_ID) -> str
     if BRIDGE_MARKER in html:
         return html
     script = _bridge_script_tag(server_id)
-    lowered = html.lower()
-    head = lowered.find("<head")
-    if head >= 0:
-        close = html.find(">", head)
-        if close >= 0:
-            return html[: close + 1] + script + html[close + 1 :]
-    html_tag = lowered.find("<html")
-    if html_tag >= 0:
-        close = html.find(">", html_tag)
-        if close >= 0:
-            return html[: close + 1] + script + html[close + 1 :]
+    inserted = _insert_after_open_tag(html, _HEAD_TAG_RE, script)
+    if inserted is not None:
+        return inserted
+    inserted = _insert_after_open_tag(html, _HTML_TAG_RE, script)
+    if inserted is not None:
+        return inserted
     return script + html
 
 
@@ -209,10 +192,10 @@ async def handle_preview_error_ingest(
     if too_big:
         return _ingest_response(413, "Payload Too Large", daemon_port=daemon_port)
     try:
-        raw = await request.content.read(MAX_INGEST_BYTES + 1)
+        raw = await _read_ingest_body(request)
     except (ConnectionResetError, OSError):
         return _ingest_response(400, "Bad Request", daemon_port=daemon_port)
-    if len(raw) > MAX_INGEST_BYTES:
+    if raw is None:
         return _ingest_response(413, "Payload Too Large", daemon_port=daemon_port)
     payload = _parse_payload(raw)
     if payload is None:
@@ -239,12 +222,61 @@ def lookup_ingest_workspace(
     label: str,
     lookup: Callable[[str], Path | None] | None = None,
 ) -> Path | None:
-    """Resolve a preview host label to a workspace path."""
-    if lookup is not None:
-        found = lookup(label)
-        if found is not None:
-            return _resolve(found)
-    return workspace_for_preview_label(label)
+    """Resolve a preview host label via the injected lookup only."""
+    if lookup is None:
+        return None
+    found = lookup(label)
+    if found is None:
+        return None
+    return _resolve(found)
+
+
+async def _read_ingest_body(request: web.Request) -> bytes | None:
+    """Read the request body to EOF. ``None`` means the cap was exceeded."""
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.content.iter_chunked(4096):
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > MAX_INGEST_BYTES:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _insert_after_open_tag(
+    html: str,
+    pattern: re.Pattern[str],
+    script: str,
+) -> str | None:
+    match = _find_tag_outside_comments(html, pattern)
+    if match is None:
+        return None
+    close = html.find(">", match.start())
+    if close < 0:
+        return None
+    return html[: close + 1] + script + html[close + 1 :]
+
+
+def _find_tag_outside_comments(
+    html: str,
+    pattern: re.Pattern[str],
+) -> re.Match[str] | None:
+    pos = 0
+    while pos < len(html):
+        comment = html.find("<!--", pos)
+        match = pattern.search(html, pos)
+        if match is None:
+            return None
+        if comment >= 0 and comment < match.start():
+            end = html.find("-->", comment + 4)
+            if end < 0:
+                return None
+            pos = end + 3
+            continue
+        return match
+    return None
 
 
 def _bridge_script_tag(server_id: str) -> str:

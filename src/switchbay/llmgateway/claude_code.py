@@ -65,6 +65,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from .. import workspaces
+from ..preview_session_env import with_preview_session_env
 from . import base, claude_code_settings, cli_record
 
 log = logging.getLogger("switchbay.llm.claude_code")
@@ -377,7 +378,6 @@ async def _chat_stream(
         env["CSWY_TURN_ID"] = turn
     from .. import cebridge
     env = cebridge.inject_skill_env(env)
-    from ..preview_cli import with_preview_session_env
     env = with_preview_session_env(env, workspace)
 
     log.info("spawning claude in cwd=%s settings=%s", workspace, settings_file)

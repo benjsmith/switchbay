@@ -39,6 +39,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from .preview_session_env import preview_session_env
+
 log = logging.getLogger("switchbay.terminals")
 
 
@@ -78,7 +80,6 @@ def session_env(
     # uv projects — same env-leak gotcha that bit cebridge.py.
     for key in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "PYTHONPATH"):
         env.pop(key, None)
-    from .preview_cli import preview_session_env
     env.update(preview_session_env(workspace or cwd))
     if extra_env:
         env.update(extra_env)

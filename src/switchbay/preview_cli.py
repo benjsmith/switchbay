@@ -1,12 +1,9 @@
-"""``switchbay preview`` CLI and session environment for Live Preview.
-
-Built-in terminals and rail CLI sessions export:
-
-    SWITCHBAY_WORKSPACE=<resolved workspace>
-    SWITCHBAY_PREVIEW_URL=http://<label>.localhost:<preview_port>/
+"""``switchbay preview`` CLI for Live Preview.
 
 Start / stop / restart / open talk to the local daemon so approval,
-supervision, and audit stay on the daemon path.
+supervision, and audit stay on the daemon path. Session env helpers
+live in ``preview_session_env`` so terminals and rail CLIs do not
+import this module.
 """
 
 from __future__ import annotations
@@ -23,51 +20,16 @@ from urllib.parse import urljoin
 
 from .preview_labels import (
     DEFAULT_DAEMON_PORT,
-    DEFAULT_PREVIEW_PORT,
     DEFAULT_SERVER_ID,
     PreviewProxyError,
     companion_preview_url,
     default_preview_url,
     resolve_workspace,
 )
+from .preview_session_env import preview_listen_port
 
 PREVIEW_ACTIONS = ("url", "start", "stop", "restart", "open")
 _DAEMON_TIMEOUT_S = 15.0
-
-
-def preview_listen_port() -> int:
-    """Preview listener port: ``SWITCHBAY_PREVIEW_PORT`` or 8769."""
-    raw = (os.environ.get("SWITCHBAY_PREVIEW_PORT") or "").strip()
-    if not raw:
-        return DEFAULT_PREVIEW_PORT
-    try:
-        port = int(raw)
-    except ValueError as exc:
-        raise PreviewProxyError(f"invalid SWITCHBAY_PREVIEW_PORT: {raw!r}") from exc
-    if port < 1 or port > 65535:
-        raise PreviewProxyError(f"invalid SWITCHBAY_PREVIEW_PORT: {raw!r}")
-    return port
-
-
-def preview_session_env(workspace: Path) -> dict[str, str]:
-    """Non-secret env vars for terminals and rail CLI sessions."""
-    resolved = resolve_workspace(workspace)
-    return {
-        "SWITCHBAY_WORKSPACE": str(resolved),
-        "SWITCHBAY_PREVIEW_URL": default_preview_url(
-            resolved, port=preview_listen_port()
-        ),
-    }
-
-
-def with_preview_session_env(
-    env: dict[str, str],
-    workspace: Path,
-) -> dict[str, str]:
-    """Return *env* plus the preview session variables."""
-    out = dict(env)
-    out.update(preview_session_env(workspace))
-    return out
 
 
 def daemon_base_url() -> str:
@@ -97,7 +59,7 @@ def resolve_cli_workspace(explicit: Path | None) -> Path:
 
 def preview_url_for(workspace: Path, server_id: str | None) -> str:
     """Public preview URL for the default server or a companion id."""
-    port = preview_listen_port()
+    port = preview_listen_port(strict=True)
     if server_id and server_id != DEFAULT_SERVER_ID:
         return companion_preview_url(workspace, server_id, port=port)
     return default_preview_url(workspace, port=port)
@@ -146,7 +108,7 @@ def _action_help(action: str) -> str:
 def _daemon_action(action: str, workspace: Path, server_id: str | None) -> int:
     payload: dict[str, Any] = {"workspace": str(workspace)}
     if server_id:
-        payload["server"] = server_id
+        payload["server_id"] = server_id
     url = urljoin(daemon_base_url() + "/", f"api/preview/{action}")
     status, body = _post_json(url, payload)
     if status < 0:
