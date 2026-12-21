@@ -14,6 +14,12 @@ type Props = {
   hasFocusedThread: boolean;
   /** term.* WS adapter for terminal-kind tabs (popped-out PTYs). */
   termWs: TerminalWsApi | null;
+  poppedIds?: string[];
+  blockedNotice?: string | null;
+  onPopOut?: (tabId: string) => void;
+  onReturnTab?: (tabId: string) => void;
+  onFocusPopout?: (tabId: string) => void;
+  onDismissNotice?: () => void;
 };
 
 /** Centre column: core/pack/user tabs. Agents is a core tab. */
@@ -21,6 +27,7 @@ export default function CenterColumn(props: Props) {
   const {
     tabs, activeId, onSelect, graphData, graphError,
     onToggleTabScope, hasFocusedThread, termWs,
+    poppedIds, blockedNotice, onPopOut, onReturnTab, onFocusPopout, onDismissNotice,
   } = props;
   return (
     <div className="sy-center-col">
@@ -34,6 +41,12 @@ export default function CenterColumn(props: Props) {
           onToggleScope={onToggleTabScope}
           hasFocusedThread={hasFocusedThread}
           termWs={termWs}
+          poppedIds={poppedIds}
+          blockedNotice={blockedNotice}
+          onPopOut={onPopOut}
+          onReturnTab={onReturnTab}
+          onFocusPopout={onFocusPopout}
+          onDismissNotice={onDismissNotice}
         />
       </div>
     </div>
