@@ -13,6 +13,7 @@ type Props = {
   tab: TabSpec | null;
   workspace: string;
   workspaceMismatch: boolean;
+  modeSettled: boolean;
   graphData: GraphData | null;
   graphError: string | null;
   termWs: TerminalWsApi | null;
@@ -37,7 +38,7 @@ function renderTab(
 
 /** Dedicated same-origin window for one centre tab. */
 export default function PopoutTabWindow({
-  binding, tab, workspace, workspaceMismatch, graphData, graphError, termWs, onReturn,
+  binding, tab, workspace, workspaceMismatch, modeSettled, graphData, graphError, termWs, onReturn,
 }: Props) {
   usePopoutWindow(binding);
   const [, setTick] = useState(0);
@@ -47,6 +48,15 @@ export default function PopoutTabWindow({
     const title = tab?.title || binding.tabId;
     document.title = `${title} · Switch Bay`;
   }, [tab, binding.tabId]);
+
+  const tabRemoved = modeSettled && !tab && !workspaceMismatch;
+
+  useEffect(() => {
+    if (!tabRemoved) return;
+    persistPopoutGeometry(binding);
+    onReturn();
+    window.close();
+  }, [tabRemoved, binding, onReturn]);
 
   const returnToMain = () => {
     persistPopoutGeometry(binding);
@@ -74,6 +84,13 @@ export default function PopoutTabWindow({
           This window is bound to <code>{binding.workspace}</code>, but the
           daemon is currently on <code>{workspace || "another workspace"}</code>.
           Switch back in the main window, or return this tab.
+        </div>
+      ) : tabRemoved ? (
+        <div className="sy-popout-notice" role="status">
+          <p>This tab was removed from the workspace.</p>
+          <button type="button" className="sy-popout-return" onClick={returnToMain}>
+            Close
+          </button>
         </div>
       ) : !tab ? (
         <div className="sy-popout-notice" role="status">

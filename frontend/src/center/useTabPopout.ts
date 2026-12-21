@@ -2,20 +2,26 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CHANNEL_NAME,
   TabPopoutController,
+  geometryEquals,
+  parsePopoutMessage,
   parsePopoutSearch,
-  readScreenBounds,
   readWindowGeometry,
   saveGeometry,
+  screensFromDetails,
   workspaceKey,
   type PopoutBinding,
   type PopoutMessage,
+  type ScreenBounds,
   type WindowGeometry,
 } from "./tabPopout";
 
 const PING_WAIT_MS = 1200;
 const CLOSED_POLL_MS = 400;
+const CLOSED_GRACE_MS = 800;
 const GEOMETRY_DEBOUNCE_MS = 250;
 const GEOMETRY_POLL_MS = 500;
+
+let screensCache: ScreenBounds[] | null = null;
 
 function browserStorage(): Storage {
   return window.localStorage;
@@ -33,6 +39,32 @@ function post(channel: BroadcastChannel | null, msg: PopoutMessage): void {
   try { channel?.postMessage(msg); } catch { /* channel closed */ }
 }
 
+async function refreshConnectedScreens(): Promise<void> {
+  const view = window as Window & {
+    getScreenDetails?: () => Promise<{
+      screens?: Array<{
+        availLeft?: number;
+        availTop?: number;
+        left?: number;
+        top?: number;
+        availWidth?: number;
+        availHeight?: number;
+        width?: number;
+        height?: number;
+      }>;
+    }>;
+  };
+  if (typeof view.getScreenDetails !== "function") {
+    screensCache = null;
+    return;
+  }
+  try {
+    screensCache = screensFromDetails(await view.getScreenDetails());
+  } catch {
+    screensCache = null;
+  }
+}
+
 export function currentPopoutBinding(): PopoutBinding | null {
   if (typeof window === "undefined") return null;
   return parsePopoutSearch(window.location.search);
@@ -44,14 +76,13 @@ export function useMainTabPopout(workspace: string) {
   const [poppedIds, setPoppedIds] = useState<string[]>([]);
   const [blockedNotice, setBlockedNotice] = useState<string | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
-  const aliveRef = useRef<Set<string>>(new Set());
   const controller = useMemo(
     () => new TabPopoutController(
       typeof window === "undefined"
         ? { getItem: () => null, setItem: () => undefined }
         : browserStorage(),
       openBrowserWindow,
-      () => readScreenBounds(window),
+      () => screensCache,
       typeof window === "undefined" ? "http://127.0.0.1:8765" : window.location.origin,
     ),
     [],
@@ -62,65 +93,78 @@ export function useMainTabPopout(workspace: string) {
     setBlockedNotice(controller.blockedNotice);
   }, [controller]);
 
-  useEffect(() => {
-    const key = workspaceKey(workspace);
-    if (!key) {
-      setPoppedIds([]);
-      return;
+  const ensureChannel = useCallback(() => {
+    if (channelRef.current) return channelRef.current;
+    try {
+      channelRef.current = new BroadcastChannel(CHANNEL_NAME);
+    } catch {
+      channelRef.current = null;
     }
-    controller.restoreSessions(key);
-    sync();
-    aliveRef.current = new Set();
-    const channel = channelRef.current;
-    post(channel, { type: "ping", workspace: key });
-    const timer = window.setTimeout(() => {
-      controller.reconcile(key, aliveRef.current);
-      sync();
-    }, PING_WAIT_MS);
-    return () => window.clearTimeout(timer);
-  }, [workspace, controller, sync]);
+    return channelRef.current;
+  }, []);
 
   useEffect(() => {
-    let channel: BroadcastChannel | null = null;
-    try {
-      channel = new BroadcastChannel(CHANNEL_NAME);
-    } catch {
-      channel = null;
-    }
-    channelRef.current = channel;
-    const onMessage = (ev: MessageEvent<PopoutMessage>) => {
-      const msg = ev.data;
-      if (!msg || typeof msg !== "object" || !("type" in msg)) return;
+    void refreshConnectedScreens();
+    const channel = ensureChannel();
+    const onMessage = (ev: MessageEvent<unknown>) => {
+      const msg = parsePopoutMessage(ev.data);
+      if (!msg) return;
       const ws = workspaceKey(workspaceRef.current);
-      if (msg.type === "alive" && workspaceKey(msg.workspace) === ws) {
-        aliveRef.current.add(msg.tabId);
-        controller.markPopped(ws, msg.tabId);
+      if (workspaceKey(msg.workspace) !== ws) return;
+      if (msg.type === "alive") {
+        controller.noteAlive(ws, msg.tabId);
         sync();
         return;
       }
-      if (msg.type === "closed" && workspaceKey(msg.workspace) === ws) {
-        if (msg.tabId) controller.returnTab(ws, msg.tabId);
-        sync();
+      if (msg.type === "closed") {
+        controller.noteClosedHint(ws, msg.tabId);
+        post(channel, { type: "ping", workspace: ws });
+        window.setTimeout(() => {
+          controller.confirmClosed(ws, msg.tabId);
+          sync();
+        }, CLOSED_GRACE_MS);
         return;
       }
-      if (msg.type === "geometry" && workspaceKey(msg.workspace) === ws) {
+      if (msg.type === "geometry") {
         controller.rememberGeometry(ws, msg.tabId, msg.geometry);
       }
     };
     channel?.addEventListener("message", onMessage);
+
+    const key = workspaceKey(workspace);
+    let pingTimer: number | null = null;
+    if (key) {
+      const ping = controller.beginReload(key);
+      sync();
+      if (ping) post(channel, ping);
+      pingTimer = window.setTimeout(() => {
+        controller.finishReload(key);
+        sync();
+      }, PING_WAIT_MS);
+    } else {
+      setPoppedIds([]);
+    }
+
     const poll = window.setInterval(() => {
       const ws = workspaceKey(workspaceRef.current);
       if (!ws) return;
       const returned = controller.handleClosed(ws);
       if (returned.length > 0) sync();
     }, CLOSED_POLL_MS);
+
     return () => {
+      if (pingTimer != null) window.clearTimeout(pingTimer);
       window.clearInterval(poll);
       channel?.removeEventListener("message", onMessage);
-      channel?.close();
+    };
+  }, [workspace, controller, sync, ensureChannel]);
+
+  useEffect(() => {
+    return () => {
+      channelRef.current?.close();
       channelRef.current = null;
     };
-  }, [controller, sync]);
+  }, []);
 
   const popOut = useCallback((tabId: string) => {
     const result = controller.popOut(workspaceRef.current, tabId);
@@ -130,17 +174,27 @@ export function useMainTabPopout(workspace: string) {
 
   const returnTab = useCallback((tabId: string) => {
     const ws = workspaceKey(workspaceRef.current);
-    post(channelRef.current, { type: "return", workspace: ws, tabId });
+    post(ensureChannel(), { type: "return", workspace: ws, tabId });
     controller.returnTab(ws, tabId);
     sync();
-  }, [controller, sync]);
+  }, [controller, sync, ensureChannel]);
 
   const focusTab = useCallback((tabId: string) => {
     const ws = workspaceKey(workspaceRef.current);
     if (controller.focus(ws, tabId)) return true;
-    post(channelRef.current, { type: "focus", workspace: ws, tabId });
-    return true;
-  }, [controller]);
+    post(ensureChannel(), { type: "focus", workspace: ws, tabId });
+    return false;
+  }, [controller, ensureChannel]);
+
+  const dropMissingTabs = useCallback((existingTabIds: string[]) => {
+    const ws = workspaceKey(workspaceRef.current);
+    if (!ws) return;
+    const removed = controller.dropMissingTabs(ws, existingTabIds);
+    for (const tabId of removed) {
+      post(ensureChannel(), { type: "return", workspace: ws, tabId });
+    }
+    if (removed.length > 0) sync();
+  }, [controller, sync, ensureChannel]);
 
   const dismissNotice = useCallback(() => {
     controller.blockedNotice = null;
@@ -158,14 +212,16 @@ export function useMainTabPopout(workspace: string) {
     popOut,
     returnTab,
     focusTab,
+    dropMissingTabs,
     dismissNotice,
     isPopped,
-  }), [poppedIds, blockedNotice, popOut, returnTab, focusTab, dismissNotice, isPopped]);
+  }), [poppedIds, blockedNotice, popOut, returnTab, focusTab, dropMissingTabs, dismissNotice, isPopped]);
 }
 
 export function usePopoutWindow(binding: PopoutBinding | null) {
   useEffect(() => {
     if (!binding) return;
+    void refreshConnectedScreens();
     let channel: BroadcastChannel | null = null;
     try {
       channel = new BroadcastChannel(CHANNEL_NAME);
@@ -178,15 +234,18 @@ export function usePopoutWindow(binding: PopoutBinding | null) {
     announce();
 
     let debounce: number | null = null;
+    let lastSaved: WindowGeometry | null = null;
     const persist = () => {
       const geo = readWindowGeometry(window);
+      if (lastSaved && geometryEquals(lastSaved, geo)) return;
       const saved = saveGeometry(
         window.localStorage,
         binding.workspace,
         binding.tabId,
         geo,
-        readScreenBounds(window),
+        screensCache,
       );
+      lastSaved = saved;
       post(channel, {
         type: "geometry",
         workspace: binding.workspace,
@@ -199,15 +258,16 @@ export function usePopoutWindow(binding: PopoutBinding | null) {
       debounce = window.setTimeout(persist, GEOMETRY_DEBOUNCE_MS);
     };
 
-    const onMessage = (ev: MessageEvent<PopoutMessage>) => {
-      const msg = ev.data;
-      if (!msg || typeof msg !== "object") return;
+    const onMessage = (ev: MessageEvent<unknown>) => {
+      const msg = parsePopoutMessage(ev.data);
+      if (!msg) return;
       if (workspaceKey(msg.workspace) !== workspaceKey(binding.workspace)) return;
       if (msg.type === "ping") {
         announce();
         return;
       }
-      if ("tabId" in msg && msg.tabId !== binding.tabId) return;
+      if (msg.type === "geometry") return;
+      if (msg.tabId !== binding.tabId) return;
       if (msg.type === "focus") {
         window.focus();
         return;
@@ -226,14 +286,12 @@ export function usePopoutWindow(binding: PopoutBinding | null) {
       post(channel, { type: "closed", workspace: binding.workspace, tabId: binding.tabId });
     };
     window.addEventListener("pagehide", onLeave);
-    window.addEventListener("beforeunload", onLeave);
 
     return () => {
       if (debounce != null) window.clearTimeout(debounce);
       window.clearInterval(poll);
       window.removeEventListener("resize", schedulePersist);
       window.removeEventListener("pagehide", onLeave);
-      window.removeEventListener("beforeunload", onLeave);
       channel?.removeEventListener("message", onMessage);
       channel?.close();
     };
@@ -246,6 +304,6 @@ export function persistPopoutGeometry(binding: PopoutBinding, geo?: WindowGeomet
     binding.workspace,
     binding.tabId,
     geo ?? readWindowGeometry(window),
-    readScreenBounds(window),
+    screensCache ?? null,
   );
 }

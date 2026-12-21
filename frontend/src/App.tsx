@@ -13,7 +13,7 @@ import { TabsProvider } from "./center/TabsContext";
 import { registerBuiltinTabs } from "./center/builtinTabs";
 import { loadPackTabs } from "./center/packTabs";
 import PopoutTabWindow from "./center/PopoutTabWindow";
-import { CHANNEL_NAME, neighborTabId } from "./center/tabPopout";
+import { neighborTabId } from "./center/tabPopout";
 import { currentPopoutBinding, useMainTabPopout } from "./center/useTabPopout";
 
 // Register built-in tab kinds with the tab registry once at module
@@ -159,6 +159,7 @@ export default function App() {
   const popoutBindRef = useRef(popoutBind);
   popoutBindRef.current = popoutBind;
   const [popoutMismatch, setPopoutMismatch] = useState(false);
+  const [modeSettled, setModeSettled] = useState(false);
   const popoutMismatchRef = useRef(false);
   popoutMismatchRef.current = popoutMismatch;
   // Seed from localStorage so the dropdown paints the active
@@ -535,6 +536,11 @@ export default function App() {
     }
   }, [tabPopout, activeTab, visibleTabs]);
 
+  useEffect(() => {
+    if (popoutBind || !modeSettled) return;
+    tabPopout.dropMissingTabs(mode.tabs.map((t) => t.id));
+  }, [mode.tabs, modeSettled, popoutBind, tabPopout]);
+
   const onSelectCenterTab = useCallback((tabId: string) => {
     if (tabPopout.isPopped(tabId)) {
       tabPopout.focusTab(tabId);
@@ -842,6 +848,7 @@ export default function App() {
           // /api/mode shape may differ from Mode — check before setting.
           if (b.tabs && Array.isArray(b.tabs)) {
             setMode(b as Mode);
+            setModeSettled(true);
             const boundTab = popoutBindRef.current?.tabId;
             setActiveTab((cur) => boundTab ?? cur ?? b.tabs[0]?.id ?? null);
           }
@@ -935,6 +942,7 @@ export default function App() {
           }
         }
         setMode(msg.mode);
+        setModeSettled(true);
         void refreshEmbedSettings();
         setWorkspacesState(msg.workspaces);
         setActiveTab((cur) => popoutBindRef.current?.tabId ?? cur ?? msg.mode.tabs[0]?.id ?? null);
@@ -3003,19 +3011,12 @@ export default function App() {
             tab={mode.tabs.find((t) => t.id === popoutBind.tabId) ?? null}
             workspace={workspace}
             workspaceMismatch={popoutMismatch}
+            modeSettled={modeSettled}
             graphData={graphData}
             graphError={graphError}
             termWs={termWsApi}
             onReturn={() => {
-              try {
-                const channel = new BroadcastChannel(CHANNEL_NAME);
-                channel.postMessage({
-                  type: "closed",
-                  workspace: popoutBind.workspace,
-                  tabId: popoutBind.tabId,
-                });
-                channel.close();
-              } catch { /* main window reconciles via window.closed */ }
+              /* pagehide posts closed; the main window confirms before docking */
             }}
           />
         ) : uiMode === "zen" ? (
