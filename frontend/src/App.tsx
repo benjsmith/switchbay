@@ -41,6 +41,7 @@ import { SelectionProvider } from "./selection/SelectionContext";
 import "./palette.css";    // theme vars + wiki-type palette + shared markdown view
 import { refreshEmbedSettings, useCeGraph } from "./widgets/embed/useProxiedSkillEmbeds";
 import { dropWikiHealthEntries, shouldFetchWikiHealthPending, wikiIsOff } from "./lib/wikiMode";
+import { defaultLandingTabId } from "./lib/overview";
 import { resetCeEmbedSession } from "./widgets/embed/ceEmbedSession";
 import type { GraphData } from "./lib/graphTypes";
 import Walkthrough, { maybeAutoStartWalkthrough } from "./walkthrough/Walkthrough";
@@ -851,7 +852,7 @@ export default function App() {
           if (b.tabs && Array.isArray(b.tabs)) {
             setMode(b as Mode);
             const boundTab = popoutBindRef.current?.tabId;
-            setActiveTab((cur) => boundTab ?? cur ?? b.tabs[0]?.id ?? null);
+            setActiveTab((cur) => boundTab ?? cur ?? defaultLandingTabId(b as Mode) ?? null);
           }
         })
         .catch(() => { /* WS hello will fill it */ }),
@@ -946,7 +947,7 @@ export default function App() {
         setModeWorkspace(msg.workspace);
         void refreshEmbedSettings();
         setWorkspacesState(msg.workspaces);
-        setActiveTab((cur) => popoutBindRef.current?.tabId ?? cur ?? msg.mode.tabs[0]?.id ?? null);
+        setActiveTab((cur) => popoutBindRef.current?.tabId ?? cur ?? defaultLandingTabId(msg.mode) ?? null);
         setSelectionLocal(msg.selection);   // restore persisted selection
         const text = `connected · ${msg.workspace} · mode: ${msg.mode.name} · ${msg.mode.tabs.length} tabs`;
         if (switched) {

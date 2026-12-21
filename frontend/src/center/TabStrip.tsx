@@ -90,11 +90,9 @@ export default function TabStrip({
     };
     window.addEventListener("mousedown", close);
     window.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", close, true);
     return () => {
       window.removeEventListener("mousedown", close);
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("scroll", close, true);
     };
   }, [menu]);
   // Force a re-render when the registry changes — pack tabs may

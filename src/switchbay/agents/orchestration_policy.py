@@ -831,12 +831,12 @@ def _global_denied_models() -> list[str]:
 
 def _save_global_denied_models(keys: list[str]) -> list[str]:
     from .. import app_settings
-    data = app_settings.load()
-    if keys:
-        data["orchestration_denied_models"] = keys
-    else:
-        data.pop("orchestration_denied_models", None)
-    app_settings.save(data)
+    def mutate(data: dict) -> None:
+        if keys:
+            data["orchestration_denied_models"] = keys
+        else:
+            data.pop("orchestration_denied_models", None)
+    app_settings.update(mutate)
     return keys
 
 
@@ -1940,9 +1940,9 @@ def get_preference() -> float:
 def set_preference(value: float) -> float:
     from .. import app_settings
     v = clamp_preference(value)
-    data = app_settings.load()
-    data["orchestration_preference"] = v
-    app_settings.save(data)
+    def mutate(data: dict) -> None:
+        data["orchestration_preference"] = v
+    app_settings.update(mutate)
     return v
 
 
