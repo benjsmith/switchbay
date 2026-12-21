@@ -772,3 +772,95 @@ async def test_multiple_upstream_csp_headers_are_preserved():
         await resp.release()
     finally:
         await _close_reg(stack)
+
+
+async def _ws_upgrade(session, port: int, path: str, host: str):
+    return await session.get(
+        f"http://127.0.0.1:{port}{path}",
+        headers={
+            "Host": host,
+            "Upgrade": "websocket",
+            "Connection": "Upgrade",
+            "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+            "Sec-WebSocket-Version": "13",
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_websocket_upgrade_to_refused_upstream_returns_placeholder():
+    def setup(app: web.Application) -> None:
+        async def ok(_request: web.Request) -> web.Response:
+            return web.Response(text="ok")
+
+        app.router.add_get("/ws", ok)
+
+    default_stack = await _proxy_with_upstream(setup)
+    await default_stack["up_server"].close()
+    try:
+        resp = await _ws_upgrade(
+            default_stack["session"],
+            default_stack["port"],
+            "/ws",
+            default_stack["host"],
+        )
+        assert resp.status == 503
+        body = await resp.text()
+        assert "failed" in body
+        assert "default preview server" in body
+        _assert_mandatory_headers(resp)
+        await resp.release()
+    finally:
+        await default_stack["session"].close()
+        await default_stack["proxy"].stop()
+
+    companion_stack = await _proxy_with_upstream(setup, server_id="telemetry")
+    await companion_stack["up_server"].close()
+    try:
+        resp = await _ws_upgrade(
+            companion_stack["session"],
+            companion_stack["port"],
+            "/_sb/telemetry/ws",
+            companion_stack["host"],
+        )
+        assert resp.status == 503
+        body = await resp.text()
+        assert "failed" in body
+        assert "companion preview server telemetry" in body
+        _assert_mandatory_headers(resp)
+        await resp.release()
+    finally:
+        await companion_stack["session"].close()
+        await companion_stack["proxy"].stop()
+
+
+@pytest.mark.asyncio
+async def test_html_transform_malformed_deflate_returns_placeholder():
+    async def bad_deflate(_request: web.Request) -> web.Response:
+        return web.Response(
+            body=b"not-deflate",
+            headers={
+                "Content-Type": "text/html",
+                "Content-Encoding": "deflate",
+            },
+        )
+
+    def setup(app: web.Application) -> None:
+        app.router.add_get("/page", bad_deflate)
+
+    stack = await _proxy_with_upstream(
+        setup,
+        target_kwargs={"html_transform": lambda html: html},
+    )
+    try:
+        resp = await stack["session"].get(
+            f"http://127.0.0.1:{stack['port']}/page",
+            headers={"Host": stack["host"]},
+        )
+        assert resp.status == 503
+        body = await resp.text()
+        assert "failed" in body
+        _assert_mandatory_headers(resp)
+        await resp.release()
+    finally:
+        await _close_reg(stack)

@@ -254,7 +254,13 @@ async def proxy_http(
                     await stream.write(chunk)
             await stream.write_eof()
             return stream
-    except (OSError, asyncio.TimeoutError, aiohttp.ClientError, PreviewProxyError) as exc:
+    except (
+        OSError,
+        asyncio.TimeoutError,
+        aiohttp.ClientError,
+        PreviewProxyError,
+        zlib.error,
+    ) as exc:
         log.warning("preview upstream failed %s: %s", url, exc)
         if stream is not None and stream.prepared:
             if request.transport is not None:
@@ -360,7 +366,7 @@ async def proxy_websocket(
             compress=0,
             timeout=ClientWSTimeout(ws_close=5),
         )
-    except (OSError, asyncio.TimeoutError, aiohttp.ClientError, web.WebSocketError) as exc:
+    except (OSError, asyncio.TimeoutError, aiohttp.ClientError, aiohttp.WebSocketError) as exc:
         log.warning("preview websocket upstream failed %s: %s", url, exc)
         return placeholder_response("failed", route.server_id)
 
@@ -377,7 +383,7 @@ async def proxy_websocket(
     try:
         await ws_client.prepare(request)
         await relay_ws_pair(ws_client, ws_upstream)
-    except (OSError, asyncio.TimeoutError, aiohttp.ClientError, web.WebSocketError) as exc:
+    except (OSError, asyncio.TimeoutError, aiohttp.ClientError, aiohttp.WebSocketError) as exc:
         log.warning("preview websocket relay failed %s: %s", url, exc)
         if not ws_client.closed and ws_client.prepared:
             await ws_client.close(code=1011, message=b"upstream unavailable")
