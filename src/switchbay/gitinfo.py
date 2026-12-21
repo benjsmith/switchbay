@@ -17,11 +17,22 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
+def _looks_like_git_dir(path: Path) -> bool:
+    """True when ``path`` has HEAD and either objects/ or a commondir pointer."""
+    if not path.is_dir():
+        return False
+    if not (path / "HEAD").is_file():
+        return False
+    if (path / "objects").is_dir():
+        return True
+    return (path / "commondir").is_file()
+
+
 def git_dir(workspace: Path) -> Path | None:
     """Return the git directory for this folder, or None if it is not a repo."""
     marker = Path(workspace) / ".git"
     if marker.is_dir():
-        return marker
+        return marker if _looks_like_git_dir(marker) else None
     if not marker.is_file():
         return None
     text = _read_text(marker)
@@ -33,12 +44,14 @@ def git_dir(workspace: Path) -> Path | None:
             continue
         target = Path(raw.split(":", 1)[1].strip())
         if not target.is_absolute():
-            target = (Path(workspace) / target)
+            target = Path(workspace) / target
         try:
             resolved = target.resolve()
         except OSError:
             return None
-        return resolved if resolved.is_dir() else None
+        # Worktree gitdirs live outside the work tree. Accept them only
+        # when they look like a real git directory, not an arbitrary path.
+        return resolved if _looks_like_git_dir(resolved) else None
     return None
 
 
@@ -56,6 +69,8 @@ def _head_file(gitdir: Path) -> Path | None:
     try:
         resolved = common.resolve()
     except OSError:
+        return None
+    if not _looks_like_git_dir(resolved) and not (resolved / "HEAD").is_file():
         return None
     head = resolved / "HEAD"
     return head if head.is_file() else None

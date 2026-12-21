@@ -504,9 +504,9 @@ def set_global_ladder(ladder) -> dict[str, dict[str, str]]:
     from . import app_settings
 
     sanitised = sanitize_ladder(ladder)
-    data = app_settings.load()
-    data["model_ladder"] = sanitised
-    app_settings.save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["model_ladder"] = sanitised
+    app_settings.update(mutate)
     return sanitised
 
 

@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import stat
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from switchbay import app_settings, daemon, external_editor, gitinfo, workspaces
+from switchbay import (
+    app_settings,
+    conversations,
+    daemon,
+    external_editor,
+    gitinfo,
+    workspaces,
+)
 from switchbay.httpapi.workspace_files import _compose_mode
 
 
@@ -339,14 +348,20 @@ async def test_open_editor_unconfigured_unregistered_injection_and_launch(
             assert launched[0][1] == str(ws.resolve())
             assert all(";" not in part for part in launched[0])
 
-            monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
-            (tmp_path / "empty-bin").mkdir(exist_ok=True)
+            def fake_which(name: str):
+                if name == "xdg-open":
+                    return "/usr/bin/xdg-open"
+                return None
+
+            monkeypatch.setattr(external_editor.shutil, "which", fake_which)
+            launched.clear()
             gone = await client.post("/api/workspaces/open-editor", json={})
-            # cursor preset falls back to a URL when the binary is missing
-            assert gone.status in (200, 404)
-            if gone.status == 200:
-                gone_body = await gone.json()
-                assert gone_body["method"] == "url"
+            assert gone.status == 200
+            gone_body = await gone.json()
+            assert gone_body["method"] == "url"
+            assert launched, "URL fallback must spawn the opener"
+            assert launched[0][0] == "/usr/bin/xdg-open"
+            assert launched[0][1].startswith("cursor://file/")
 
 
 @pytest.mark.asyncio
@@ -371,3 +386,246 @@ async def test_open_editor_missing_custom_binary_is_404(
             assert resp.status == 404
             body = await resp.json()
             assert "not found" in body["error"]
+
+
+def test_settings_update_refuses_corrupt_file(home: Path) -> None:
+    path = app_settings._path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json", encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+    with pytest.raises(app_settings.SettingsFileUnreadable):
+        app_settings.set_editor_external({"preset": "cursor"})
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_concurrent_settings_setters_keep_both_updates(home: Path) -> None:
+    errors: list[BaseException] = []
+
+    def write_editor() -> None:
+        try:
+            app_settings.set_editor_external({"preset": "zed"})
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    def write_wiki() -> None:
+        try:
+            app_settings.set_wiki_health_checks(False)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=write_editor),
+        threading.Thread(target=write_wiki),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    data = json.loads(app_settings._path().read_text(encoding="utf-8"))
+    assert data["editor"]["external"]["preset"] == "zed"
+    assert data["wiki_health_checks"] is False
+
+
+def test_invalid_saved_editor_is_surfaced(home: Path) -> None:
+    path = app_settings._path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "editor": {"external": {"preset": "emacs"}},
+    }), encoding="utf-8")
+    cfg, error = app_settings.read_editor_external()
+    assert cfg["preset"] is None
+    assert error is not None and "invalid" in error
+    with pytest.raises(external_editor.EditorError):
+        app_settings.get_editor_external()
+
+
+def test_url_scheme_allowlist_rejects_non_ide_schemes() -> None:
+    for scheme in ("file", "smb", "ssh", "http", "https", "ms-settings"):
+        with pytest.raises(external_editor.EditorError):
+            external_editor.normalize_config({
+                "preset": "custom",
+                "url": f"{scheme}://file/{{path}}",
+            })
+    ok = external_editor.normalize_config({
+        "preset": "custom",
+        "url": "vscode://file/{path}",
+    })
+    assert ok["url"] == "vscode://file/{path}"
+
+
+def test_bare_binary_does_not_use_cwd_file(tmp_path: Path, monkeypatch) -> None:
+    cwd_bin = tmp_path / "cursor"
+    cwd_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(external_editor.shutil, "which", lambda _name: None)
+    with pytest.raises(external_editor.EditorError) as caught:
+        external_editor.resolve_launch(
+            {"preset": "custom", "command": "cursor {path}", "url": None},
+            tmp_path,
+        )
+    assert caught.value.status == 404
+
+
+def test_gitdir_pointer_requires_real_git_dir(tmp_path: Path) -> None:
+    ws = tmp_path / "wt"
+    ws.mkdir()
+    decoy = tmp_path / "not-git"
+    decoy.mkdir()
+    (ws / ".git").write_text(f"gitdir: {decoy}\n", encoding="utf-8")
+    assert gitinfo.git_dir(ws) is None
+    assert gitinfo.current_branch(ws) is None
+
+
+@pytest.mark.asyncio
+async def test_corrupt_settings_post_leaves_file_untouched(home: Path) -> None:
+    ws = home / "corrupt-settings"
+    ws.mkdir()
+    path = app_settings._path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{broken", encoding="utf-8")
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            resp = await client.post(
+                "/api/settings",
+                json={"editor": {"external": {"preset": "cursor"}}},
+            )
+            assert resp.status == 409
+    assert path.read_text(encoding="utf-8") == "{broken"
+
+
+@pytest.mark.asyncio
+async def test_settings_get_and_open_editor_surface_invalid_saved_editor(
+    home: Path,
+) -> None:
+    ws = home / "bad-editor"
+    ws.mkdir()
+    workspaces.register(ws)
+    path = app_settings._path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "editor": {"external": {"preset": "emacs"}},
+    }), encoding="utf-8")
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            got = await (await client.get("/api/settings")).json()
+            assert "invalid" in got["editor"]["error"]
+            opened = await client.post("/api/workspaces/open-editor", json={})
+            assert opened.status == 409
+            body = await opened.json()
+            assert "invalid" in body["error"]
+
+
+@pytest.mark.asyncio
+async def test_open_editor_rejects_non_string_path(home: Path) -> None:
+    ws = home / "path-type"
+    ws.mkdir()
+    workspaces.register(ws)
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            resp = await client.post(
+                "/api/workspaces/open-editor", json={"path": 1},
+            )
+            assert resp.status == 400
+            body = await resp.json()
+            assert "string" in body["error"]
+
+
+@pytest.mark.asyncio
+async def test_settings_post_validates_editor_before_other_writes(home: Path) -> None:
+    ws = home / "editor-first"
+    ws.mkdir()
+    app_settings.set_wiki_health_checks(True)
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            resp = await client.post("/api/settings", json={
+                "wiki_health_checks": False,
+                "editor": {"external": True},
+            })
+            assert resp.status == 400
+    assert app_settings.get_wiki_health_checks() is True
+
+
+@pytest.mark.asyncio
+async def test_wiki_enable_reports_viewer_start_failure(
+    home: Path, monkeypatch,
+) -> None:
+    ws = home / "viewer-fail"
+    ws.mkdir()
+    workspaces.register(ws)
+
+    async def fake_setup(path: Path):
+        wiki = Path(path) / "wiki"
+        wiki.mkdir(parents=True, exist_ok=True)
+        (wiki / "index.md").write_text("# Wiki\n", encoding="utf-8")
+        return True, "ok"
+
+    def fake_start(_workspace: Path):
+        return {"ok": False, "error": "viewer boom"}
+
+    monkeypatch.setattr(
+        "switchbay.httpapi.workspaces_open.cebridge.setup", fake_setup,
+    )
+    monkeypatch.setattr(
+        "switchbay.httpapi.workspaces_open.ce_viewer_supervisor.start",
+        fake_start,
+    )
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            resp = await client.post(
+                "/api/workspaces/wiki", json={"enabled": True},
+            )
+            assert resp.status == 200
+            body = await resp.json()
+            assert body["ok"] is True
+            assert body["viewer_started"] is False
+            assert body["viewer_error"] == "viewer boom"
+
+
+@pytest.mark.asyncio
+async def test_overview_with_synced_conversations_db_leaves_git_clean(
+    home: Path,
+) -> None:
+    ws = home / "git-db"
+    ws.mkdir()
+    (ws / "README.md").write_text("git\n", encoding="utf-8")
+    (ws / ".gitignore").write_text(".workbench/\n", encoding="utf-8")
+    _git(ws, "init", "-b", "db-branch")
+    _git(ws, "add", "README.md", ".gitignore")
+    _git(ws, "commit", "-m", "init")
+    workspaces.register(ws)
+    app_settings.set_rail_history_local(False)
+    conversations.new_thread(ws, "Hello thread")
+    files_before = _workspace_files(ws)
+    status_before = _git(ws, "status", "--porcelain").stdout
+
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    app["runs"] = {
+        "r1": {
+            "run_id": "r1",
+            "thread_id": "missing-title",
+            "status": "running",
+            "workspace": str(ws),
+        },
+    }
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            resp = await client.get("/api/workspaces/overview")
+            assert resp.status == 200
+            body = await resp.json()
+            assert body["git_branch"] == "db-branch"
+            assert body["active_runs"][0]["thread_id"] == "missing-title"
+
+    assert _git(ws, "status", "--porcelain").stdout == status_before == ""
+    assert _workspace_files(ws) == files_before

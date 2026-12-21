@@ -5,7 +5,7 @@ import {
   editorExternalConfigured,
   overviewWikiLabel,
   PREVIEW_EMPTY_HINT,
-  previewStartHint,
+  startPreviewAction,
 } from "../../lib/overview";
 import { refreshEmbedSettings } from "../embed/useProxiedSkillEmbeds";
 
@@ -37,18 +37,26 @@ export default function OverviewTab() {
   const [editorBusy, setEditorBusy] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [editorConfigured, setEditorConfigured] = useState<boolean | null>(null);
+  const [editorSavedError, setEditorSavedError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
+  const loadedRef = useRef(false);
 
   const reload = useCallback(async () => {
     try {
       const r = await fetch("/api/workspaces/overview");
       const b = await r.json().catch(() => ({}));
       if (!r.ok) {
-        setError(String((b as { error?: string }).error || r.status));
+        const message = String((b as { error?: string }).error || r.status);
+        if (loadedRef.current) setStale(true);
+        setError(message);
         return;
       }
       setBody(b as OverviewBody);
       setError(null);
+      setStale(false);
+      loadedRef.current = true;
     } catch (e) {
+      if (loadedRef.current) setStale(true);
       setError(String(e));
     }
   }, []);
@@ -57,8 +65,9 @@ export default function OverviewTab() {
     try {
       const r = await fetch("/api/settings");
       if (!r.ok) return;
-      const b = await r.json() as { editor?: { external?: unknown } };
+      const b = await r.json() as { editor?: { external?: unknown; error?: string } };
       setEditorConfigured(editorExternalConfigured(b.editor?.external));
+      setEditorSavedError(typeof b.editor?.error === "string" ? b.editor.error : null);
     } catch {
       setEditorConfigured(null);
     }
@@ -67,8 +76,18 @@ export default function OverviewTab() {
   useEffect(() => {
     void reload();
     void reloadEditor();
-    const timer = window.setInterval(() => { void reload(); }, 4000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      void reload();
+    }, 4000);
+    const onVis = () => {
+      if (!document.hidden) void reload();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [reload, reloadEditor]);
 
   const enableWiki = async () => {
@@ -85,6 +104,12 @@ export default function OverviewTab() {
         setWikiError(String((b as { error?: string }).error || r.status));
         return;
       }
+      if ((b as { viewer_started?: boolean }).viewer_started === false) {
+        setWikiError(String(
+          (b as { viewer_error?: string }).viewer_error
+            || "Wiki enabled, but the viewer failed to start",
+        ));
+      }
       await refreshEmbedSettings();
       window.dispatchEvent(new CustomEvent("sy:wiki-mode"));
       await reload();
@@ -100,13 +125,11 @@ export default function OverviewTab() {
   };
 
   const startPreview = () => {
-    const hint = previewStartHint(body?.preview_servers);
-    if (hint) {
-      setPreviewHint(null);
+    const action = startPreviewAction(body?.preview_servers);
+    setPreviewHint(action.hint);
+    if (action.scrollToPreview) {
       document.getElementById("sy-overview-preview")?.scrollIntoView({ block: "nearest" });
-      return;
     }
-    setPreviewHint("Preview servers are listed below.");
   };
 
   const editorMessage = (raw: string) => {
@@ -212,12 +235,17 @@ export default function OverviewTab() {
           {editorBusy ? "Opening editor…" : "Open Editor"}
         </button>
       </div>
+      {stale && <p className="sy-overview-hint">Overview is stale; the last refresh failed.</p>}
+      {error && body && <p className="sy-overview-error">{error}</p>}
       {wikiError && <p className="sy-overview-error">{wikiError}</p>}
       {previewHint && (
         <p className="sy-overview-hint">{previewHint}</p>
       )}
       {editorError && <p className="sy-overview-error">{editorError}</p>}
-      {editorConfigured === false && !editorError && (
+      {editorSavedError && !editorError && (
+        <p className="sy-overview-error">{editorSavedError}</p>
+      )}
+      {editorConfigured === false && !editorError && !editorSavedError && (
         <p className="sy-overview-hint">
           Choose an external editor in Settings → Workspace before Open Editor can launch it.
         </p>

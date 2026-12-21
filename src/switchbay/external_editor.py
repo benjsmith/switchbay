@@ -9,6 +9,7 @@ is missing or the binary cannot be found.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import shlex
@@ -17,6 +18,8 @@ import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse
+
+log = logging.getLogger("switchbay.external_editor")
 
 PRESETS = ("cursor", "vscode", "zed", "windsurf", "custom")
 
@@ -32,11 +35,33 @@ _PRESET_URL = {
     "vscode": "vscode://file/{path}",
 }
 
-_SAFE_BIN = re.compile(r"^[A-Za-z0-9._+-]+$")
-_UNSAFE_TEMPLATE = re.compile(r"[\n\r\x00;|&$`<>]")
-_BLOCKED_URL_SCHEMES = frozenset({
-    "javascript", "data", "vbscript", "about", "blob",
+ALLOWED_URL_SCHEMES = frozenset({
+    "cursor",
+    "vscode",
+    "vscode-insiders",
+    "vscodium",
+    "zed",
+    "windsurf",
+    "sublime",
+    "subl",
+    "idea",
+    "pycharm",
+    "webstorm",
+    "goland",
+    "clion",
+    "rider",
+    "rubymine",
+    "phpstorm",
+    "fleet",
+    "nova",
+    "bbedit",
+    "txmt",
 })
+
+_SAFE_BIN = re.compile(r"^[A-Za-z0-9._+-]+$")
+_UNSAFE_TEMPLATE = re.compile(r"[\n\r\x00;|&$`<>^%!()]")
+
+_REAP_TASKS: set[asyncio.Task[Any]] = set()
 
 
 class EditorError(Exception):
@@ -117,6 +142,13 @@ def is_configured(cfg: dict[str, Any] | None) -> bool:
     return isinstance(preset, str) and preset in PRESETS
 
 
+def _is_absolute_binary(binary: str) -> bool:
+    path = Path(binary)
+    if path.is_absolute():
+        return True
+    return os.name == "nt" and len(binary) >= 3 and binary[1] == ":"
+
+
 def _parse_command_template(template: str) -> list[str]:
     if not template or _UNSAFE_TEMPLATE.search(template):
         raise EditorError("editor command template is not a safe argv string", 400)
@@ -127,7 +159,7 @@ def _parse_command_template(template: str) -> list[str]:
     if not parts:
         raise EditorError("editor command template is empty", 400)
     binary = parts[0]
-    if binary.startswith("/") or (os.name == "nt" and len(binary) >= 3 and binary[1] == ":"):
+    if _is_absolute_binary(binary):
         path = Path(binary)
         if ".." in path.parts:
             raise EditorError("editor command path must not contain '..'", 400)
@@ -146,10 +178,10 @@ def _validate_url_template(template: str) -> None:
         raise EditorError("editor URL template must include {path}", 400)
     parsed = urlparse(template.replace("{path}", "workspace"))
     scheme = (parsed.scheme or "").lower()
-    if not scheme or scheme in _BLOCKED_URL_SCHEMES:
-        raise EditorError("editor URL template has a blocked or missing scheme", 400)
-    if not re.fullmatch(r"[a-z][a-z0-9+.-]*", scheme):
-        raise EditorError("editor URL template has an invalid scheme", 400)
+    if scheme not in ALLOWED_URL_SCHEMES:
+        raise EditorError(
+            "editor URL template scheme must be an allowed IDE scheme", 400,
+        )
 
 
 def _fill_argv(parts: list[str], workspace: Path) -> list[str]:
@@ -172,6 +204,14 @@ def _fill_url(template: str, workspace: Path) -> str:
     return template.replace("{path}", encoded)
 
 
+def _resolve_binary(binary: str) -> str | None:
+    """Resolve a command name or absolute path. Never consult cwd for a bare name."""
+    if _is_absolute_binary(binary):
+        path = Path(binary)
+        return str(path) if path.is_file() else None
+    return shutil.which(binary)
+
+
 def resolve_launch(cfg: dict[str, Any], workspace: Path) -> tuple[str, list[str] | str]:
     """Return ``("argv", [...])`` or ``("url", url)`` for this config."""
     if not is_configured(cfg):
@@ -183,7 +223,7 @@ def resolve_launch(cfg: dict[str, Any], workspace: Path) -> tuple[str, list[str]
         if isinstance(command, str) and command.strip():
             argv = _fill_argv(_parse_command_template(command.strip()), workspace)
             binary = argv[0]
-            resolved = binary if Path(binary).is_file() else shutil.which(binary)
+            resolved = _resolve_binary(binary)
             if not resolved:
                 raise EditorError(f"editor binary not found: {binary}", 404)
             argv[0] = resolved
@@ -206,17 +246,52 @@ def resolve_launch(cfg: dict[str, Any], workspace: Path) -> tuple[str, list[str]
 def _url_opener_argv(url: str) -> list[str]:
     if sys.platform == "darwin":
         return ["open", url]
-    if sys.platform == "win32":
-        return ["cmd", "/c", "start", "", url]
     opener = shutil.which("xdg-open")
     if not opener:
         raise EditorError("no URL opener found (xdg-open)", 404)
     return [opener, url]
 
 
+def _track_reap(task: asyncio.Task[Any]) -> None:
+    _REAP_TASKS.add(task)
+
+    def _done(done: asyncio.Task[Any]) -> None:
+        _REAP_TASKS.discard(done)
+        if done.cancelled():
+            log.warning("editor reap task was cancelled")
+            return
+        exc = done.exception()
+        if exc is not None:
+            log.error("editor reap failed: %s", exc, exc_info=exc)
+
+    task.add_done_callback(_done)
+
+
+async def _reap_proc(proc: asyncio.subprocess.Process) -> None:
+    code = await proc.wait()
+    if code not in (0, None):
+        log.warning("external editor exited with status %s", code)
+
+
 async def launch(cfg: dict[str, Any], workspace: Path) -> dict[str, Any]:
     """Launch the configured editor without blocking the event loop."""
     kind, payload = resolve_launch(cfg, workspace)
+    if kind == "url" and sys.platform == "win32":
+        url = str(payload)
+        startfile = getattr(os, "startfile", None)
+        if startfile is None:
+            raise EditorError("os.startfile is unavailable", 400)
+        try:
+            await asyncio.to_thread(startfile, url)
+        except OSError as exc:
+            raise EditorError(f"could not launch editor: {exc}", 400) from exc
+        return {
+            "ok": True,
+            "preset": cfg.get("preset"),
+            "method": kind,
+            "pid": None,
+        }
+
     if kind == "argv":
         argv = list(payload)  # type: ignore[arg-type]
     else:
@@ -234,13 +309,7 @@ async def launch(cfg: dict[str, Any], workspace: Path) -> dict[str, Any]:
     except OSError as exc:
         raise EditorError(f"could not launch editor: {exc}", 400) from exc
 
-    async def _reap() -> None:
-        try:
-            await proc.wait()
-        except Exception:  # noqa: BLE001
-            return
-
-    asyncio.create_task(_reap())
+    _track_reap(asyncio.create_task(_reap_proc(proc)))
     return {
         "ok": True,
         "preset": cfg.get("preset"),

@@ -40,41 +40,30 @@ async def handle_workspaces_get(request: web.Request) -> web.Response:
 
 def _registered_workspace(raw: str | None, *, default: Path) -> Path | web.Response:
     """Resolve a workspace path that must already be registered."""
-    text = str(raw or "").strip()
-    path = Path(text).expanduser() if text else Path(default)
-    try:
-        resolved = path.resolve()
-    except OSError:
-        return web.json_response({"error": "invalid workspace path"}, status=400)
-    if not resolved.is_dir():
-        return web.json_response({"error": "workspace not found"}, status=404)
-    registered = set()
-    for entry in workspaces.load().get("paths") or []:
-        try:
-            registered.add(str(Path(entry).expanduser().resolve()))
-        except OSError:
-            registered.add(str(entry))
-    # The focused workspace is always treated as registered: the daemon
-    # is serving it even if the registry file is briefly empty.
-    try:
-        focused = str(Path(default).expanduser().resolve())
-    except OSError:
-        focused = str(default)
-    registered.add(focused)
-    if str(resolved) not in registered:
-        return web.json_response({"error": "workspace is not registered"}, status=404)
-    if not workspaces.is_within_home(resolved):
+    result = workspace_overview.registered_workspace(
+        raw, default=default, workspaces_mod=workspaces,
+    )
+    if isinstance(result, tuple):
+        body, status = result
+        return web.json_response(body, status=status)
+    return result
+
+
+def _optional_workspace_string(value: Any, *, field: str) -> str | None | web.Response:
+    if value is None:
+        return None
+    if not isinstance(value, str):
         return web.json_response(
-            {"error": f"workspaces must live inside {workspaces.home_label()}"},
-            status=400,
+            {"error": f"{field} must be a string"}, status=400,
         )
-    return resolved
+    return value
 
 
 async def handle_workspace_overview(request: web.Request) -> web.Response:
     """Read-only overview of the focused (or named) workspace."""
     default: Path = request.app["workspace"]
-    target = _registered_workspace(request.query.get("workspace"), default=default)
+    raw = request.query.get("workspace")
+    target = _registered_workspace(raw, default=default)
     if isinstance(target, web.Response):
         return target
     from switchbay.httpapi.threads import _refresh_pty_statuses
@@ -99,13 +88,25 @@ async def handle_workspace_open_editor(request: web.Request) -> web.Response:
     if not isinstance(body, dict):
         return web.json_response({"error": "invalid json"}, status=400)
     default: Path = request.app["workspace"]
-    raw_path = body.get("path") or body.get("workspace") or request.query.get("workspace")
-    target = _registered_workspace(
-        str(raw_path) if raw_path is not None else None, default=default,
-    )
+    raw_path: str | None = None
+    if "path" in body:
+        parsed = _optional_workspace_string(body.get("path"), field="path")
+        if isinstance(parsed, web.Response):
+            return parsed
+        raw_path = parsed
+    elif "workspace" in body:
+        parsed = _optional_workspace_string(body.get("workspace"), field="workspace")
+        if isinstance(parsed, web.Response):
+            return parsed
+        raw_path = parsed
+    elif "workspace" in request.query:
+        raw_path = request.query.get("workspace")
+    target = _registered_workspace(raw_path, default=default)
     if isinstance(target, web.Response):
         return target
-    cfg = app_settings.get_editor_external()
+    cfg, saved_error = app_settings.read_editor_external()
+    if saved_error:
+        return web.json_response({"error": saved_error}, status=409)
     try:
         result = await external_editor.launch(cfg, target)
     except external_editor.EditorError as exc:
@@ -230,19 +231,38 @@ async def handle_workspace_wiki_set(request: web.Request) -> web.Response:
             return web.json_response(
                 {"error": f"could not write mode.json: {exc}"}, status=500,
             )
+        viewer_started = None
+        viewer_error = None
         if enabled:
             try:
-                await asyncio.to_thread(ce_viewer_supervisor.start, workspace)
-            except Exception:  # noqa: BLE001
+                started = await asyncio.to_thread(
+                    ce_viewer_supervisor.start, workspace,
+                )
+            except OSError as exc:
                 log.exception("CE viewer start after wiki enable failed")
+                viewer_started = False
+                viewer_error = str(exc)
+            else:
+                if isinstance(started, dict) and started.get("ok") is False:
+                    viewer_started = False
+                    viewer_error = str(
+                        started.get("error") or "CE viewer failed to start"
+                    )
+                else:
+                    viewer_started = True
     await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
     await _daemon_ns._broadcast(request.app, protocol.files_changed())
-    return web.json_response({
+    payload = {
         "ok": True,
         "workspace_kind": mode.get("workspace_kind"),
         "wiki": mode.get("wiki"),
         "mode": await asyncio.to_thread(_daemon_ns._compose_mode, workspace),
-    })
+    }
+    if enabled:
+        payload["viewer_started"] = bool(viewer_started)
+        if viewer_error:
+            payload["viewer_error"] = viewer_error
+    return web.json_response(payload)
 
 async def handle_workspaces_switch(request: web.Request) -> web.Response:
     try:

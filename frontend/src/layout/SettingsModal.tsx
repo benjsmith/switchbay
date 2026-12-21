@@ -4796,12 +4796,18 @@ function ExternalEditorPanel({ open }: { open: boolean }) {
       const r = await fetch("/api/settings");
       if (!r.ok) return;
       const b = await r.json() as {
-        editor?: { external?: { preset?: string | null; command?: string | null; url?: string | null } };
+        editor?: {
+          external?: { preset?: string | null; command?: string | null; url?: string | null };
+          error?: string;
+        };
       };
       const ext = b.editor?.external;
       setPreset(typeof ext?.preset === "string" ? ext.preset : "");
       setCommand(typeof ext?.command === "string" ? ext.command : "");
       setUrl(typeof ext?.url === "string" ? ext.url : "");
+      if (typeof b.editor?.error === "string" && b.editor.error) {
+        setMsg(b.editor.error);
+      }
     } catch { /* older daemon — panel stays empty */ }
   }, []);
 

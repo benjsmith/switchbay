@@ -47,6 +47,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+from collections.abc import Callable
 from typing import Any
 
 from . import workspaces
@@ -55,11 +56,20 @@ from . import atomicio
 _SETTINGS_LOCK = threading.RLock()
 
 
+class SettingsFileUnreadable(Exception):
+    """Raised when settings.json exists but cannot be parsed as an object."""
+
+    def __init__(self, path):
+        self.path = path
+        super().__init__(f"settings.json unreadable: {self.path}")
+
+
 def _path():
     return workspaces.config_dir() / "settings.json"
 
 
 def load() -> dict[str, Any]:
+    """Best-effort read for getters. Writes must use ``update()``."""
     p = _path()
     if not p.is_file():
         return {}
@@ -70,15 +80,46 @@ def load() -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def load_strict() -> dict[str, Any]:
+    """Load settings.json for a write.
+
+    A missing file is ``{}``. Unreadable or non-object JSON raises
+    ``SettingsFileUnreadable`` and must not be overwritten.
+    """
+    p = _path()
+    if not p.is_file():
+        return {}
+    try:
+        raw = p.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SettingsFileUnreadable(p) from exc
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise SettingsFileUnreadable(p) from exc
+    if not isinstance(data, dict):
+        raise SettingsFileUnreadable(p)
+    return data
+
+
 def save(data: dict[str, Any]) -> None:
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
     atomicio.write_json_atomic(p, data)
 
 
-def settings_lock() -> threading.RLock:
-    """Process-wide lock for settings.json read-modify-write."""
-    return _SETTINGS_LOCK
+def update(mutator: Callable[[dict[str, Any]], Any]) -> Any:
+    """Locked read-modify-write of settings.json.
+
+    Refuses to overwrite a corrupt file. The mutator receives the
+    current dict and may edit it in place. Its return value is passed
+    back to the caller.
+    """
+    with _SETTINGS_LOCK:
+        data = load_strict()
+        result = mutator(data)
+        save(data)
+        return result
 
 
 def get_rail_history_local() -> bool:
@@ -94,9 +135,9 @@ def get_rail_history_local() -> bool:
 
 
 def set_rail_history_local(value: bool) -> None:
-    data = load()
-    data["rail_history_local"] = bool(value)
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["rail_history_local"] = bool(value)
+    update(mutate)
 
 
 # `embedding_backend` — which backend powers Tier-3 semantic recall:
@@ -118,9 +159,9 @@ def set_embedding_backend(value: str) -> None:
     v = str(value or "auto").strip().lower()
     if v not in _EMBED_BACKENDS:
         raise ValueError(f"embedding_backend must be one of {_EMBED_BACKENDS}")
-    data = load()
-    data["embedding_backend"] = v
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["embedding_backend"] = v
+    update(mutate)
 
 
 # `workspaces_home` — the fixed home directory where NEW workspaces
@@ -150,9 +191,9 @@ def workspaces_home_path():
 
 
 def set_workspaces_home(value: str) -> None:
-    data = load()
-    data["workspaces_home"] = str(value).strip() or _WORKSPACES_HOME_DEFAULT
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["workspaces_home"] = str(value).strip() or _WORKSPACES_HOME_DEFAULT
+    update(mutate)
 
 
 # Live seats per desk (chief counted). Floor 4, default 8. Admin may
@@ -176,9 +217,9 @@ def set_desk_max_live_workers(value: int) -> int:
     except (TypeError, ValueError) as e:
         raise ValueError("desk_max_live_workers must be an integer") from e
     n = max(_DESK_LIVE_MIN, n)
-    data = load()
-    data["desk_max_live_workers"] = n
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["desk_max_live_workers"] = n
+    update(mutate)
     return n
 
 
@@ -197,9 +238,9 @@ def get_proxied_skill_embeds() -> bool:
 
 
 def set_proxied_skill_embeds(value: bool) -> None:
-    data = load()
-    data["proxied_skill_embeds"] = bool(value)
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["proxied_skill_embeds"] = bool(value)
+    update(mutate)
 
 
 # Wiki health checks (see wiki_health_watch):
@@ -218,9 +259,9 @@ def get_wiki_health_checks() -> bool:
 
 
 def set_wiki_health_checks(value: bool) -> None:
-    data = load()
-    data["wiki_health_checks"] = bool(value)
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["wiki_health_checks"] = bool(value)
+    update(mutate)
 
 
 def get_wiki_health_model_check() -> bool:
@@ -228,9 +269,9 @@ def get_wiki_health_model_check() -> bool:
 
 
 def set_wiki_health_model_check(value: bool) -> None:
-    data = load()
-    data["wiki_health_model_check"] = bool(value)
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["wiki_health_model_check"] = bool(value)
+    update(mutate)
 
 
 def get_wiki_health_auto_fix() -> bool:
@@ -238,9 +279,9 @@ def get_wiki_health_auto_fix() -> bool:
 
 
 def set_wiki_health_auto_fix(value: bool) -> None:
-    data = load()
-    data["wiki_health_auto_fix"] = bool(value)
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["wiki_health_auto_fix"] = bool(value)
+    update(mutate)
 
 
 def get_wiki_health_model_check_allow_api() -> bool:
@@ -282,9 +323,9 @@ def set_voice_engine(value: str) -> str:
     engine = str(value or "").strip().lower()
     if engine not in _VOICE_ENGINES:
         raise ValueError("voice_engine must be auto, local, browser, or native")
-    data = load()
-    data["voice_engine"] = engine
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["voice_engine"] = engine
+    update(mutate)
     return engine
 
 
@@ -297,9 +338,9 @@ def set_voice_stt_model(value: str) -> str:
     model = str(value or "").strip()
     if model not in _VOICE_STT_MODELS:
         raise ValueError("unknown voice STT model")
-    data = load()
-    data["voice_stt_model"] = model
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["voice_stt_model"] = model
+    update(mutate)
     return model
 
 
@@ -307,9 +348,9 @@ def set_voice_silence_complete_ms(value: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError("voice_silence_complete_ms must be a whole number")
     n = min(5000, max(400, value))
-    data = load()
-    data["voice_silence_complete_ms"] = n
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["voice_silence_complete_ms"] = n
+    update(mutate)
     return n
 
 
@@ -317,9 +358,9 @@ def set_voice_silence_incomplete_ms(value: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError("voice_silence_incomplete_ms must be a whole number")
     n = min(8000, max(800, value))
-    data = load()
-    data["voice_silence_incomplete_ms"] = n
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["voice_silence_incomplete_ms"] = n
+    update(mutate)
     return n
 
 
@@ -342,18 +383,19 @@ def get_voice_silence_incomplete_ms() -> int:
 
 
 def set_curate_usage_cap(value: int | None) -> int | None:
-    data = load()
     if value is None:
-        data.pop("curate_usage_cap", None)
-        save(data)
+        def clear(data: dict[str, Any]) -> None:
+            data.pop("curate_usage_cap", None)
+        update(clear)
         return None
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError("curate_usage_cap must be a whole number or null")
     n = value
     if n < 0:
         raise ValueError("curate_usage_cap cannot be negative")
-    data["curate_usage_cap"] = n
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["curate_usage_cap"] = n
+    update(mutate)
     return n
 
 
@@ -362,9 +404,9 @@ def get_sync_server_url() -> str:
 
 
 def set_sync_server_url(url: str) -> None:
-    data = load()
-    data["sync_server_url"] = str(url or "").strip()
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["sync_server_url"] = str(url or "").strip()
+    update(mutate)
 
 
 def get_sync_backend() -> str:
@@ -373,36 +415,55 @@ def get_sync_backend() -> str:
 
 
 def set_sync_backend(name: str) -> None:
-    data = load()
-    data["sync_backend"] = str(name or "e2ee").strip() or "e2ee"
-    save(data)
+    def mutate(data: dict[str, Any]) -> None:
+        data["sync_backend"] = str(name or "e2ee").strip() or "e2ee"
+    update(mutate)
+
+
+def read_editor_external() -> tuple[dict[str, Any], str | None]:
+    """Return ``(config, error)``. Invalid saved values keep the error."""
+    from . import external_editor
+
+    try:
+        raw = load_strict().get("editor")
+    except SettingsFileUnreadable as exc:
+        return external_editor.empty_config(), str(exc)
+    if raw is None:
+        return external_editor.empty_config(), None
+    if not isinstance(raw, dict):
+        return external_editor.empty_config(), "saved editor setting is invalid"
+    try:
+        return external_editor.normalize_config(raw.get("external")), None
+    except external_editor.EditorError as exc:
+        return external_editor.empty_config(), (
+            f"saved editor.external is invalid: {exc.message}"
+        )
 
 
 def get_editor_external() -> dict[str, Any]:
-    """Return the per-user external IDE setting, or an empty config."""
+    """Return the per-user external IDE setting.
+
+    Raises ``external_editor.EditorError`` when the saved value is invalid.
+    """
     from . import external_editor
 
-    with _SETTINGS_LOCK:
-        raw = load().get("editor")
-    if not isinstance(raw, dict):
-        return external_editor.empty_config()
-    try:
-        return external_editor.normalize_config(raw.get("external"))
-    except external_editor.EditorError:
-        return external_editor.empty_config()
+    cfg, error = read_editor_external()
+    if error:
+        raise external_editor.EditorError(error, 409)
+    return cfg
 
 
 def set_editor_external(value: Any) -> dict[str, Any]:
     """Persist ``editor.external`` under the settings lock.
 
     Invalid payloads raise ``external_editor.EditorError``. ``None``
-    clears the setting.
+    clears the setting. A corrupt settings.json is left untouched.
     """
     from . import external_editor
 
     cfg = external_editor.normalize_config(value)
-    with _SETTINGS_LOCK:
-        data = load()
+
+    def mutate(data: dict[str, Any]) -> dict[str, Any]:
         editor = data.get("editor")
         editor_obj = dict(editor) if isinstance(editor, dict) else {}
         if cfg.get("preset") is None:
@@ -418,6 +479,7 @@ def set_editor_external(value: Any) -> dict[str, Any]:
                 "url": cfg.get("url"),
             }
             data["editor"] = editor_obj
-        save(data)
-    return cfg
+        return cfg
+
+    return update(mutate)
 

@@ -143,6 +143,9 @@ from .httpapi.settings import (
     handle_orchestration_policy_get,
     handle_orchestration_models_get,
     handle_orchestration_models_post,
+    _editor_settings_payload,
+    _validate_editor_post,
+    _handle_settings_post_validated,
 )
 
 from .httpapi.schedules import (
@@ -197,6 +200,7 @@ from .httpapi.workspaces_open import (
     handle_db_introspect,
     handle_db_query,
     _registered_workspace,
+    _optional_workspace_string,
 )
 
 from .httpapi.sheets import (

@@ -36,6 +36,15 @@ export function previewStartHint(previewServers: unknown): string | null {
   return PREVIEW_EMPTY_HINT;
 }
 
+/** Deterministic Start Preview stub until a preview manifest lands. */
+export function startPreviewAction(previewServers: unknown): {
+  hint: string;
+  scrollToPreview: true;
+} {
+  const hint = previewStartHint(previewServers) ?? PREVIEW_EMPTY_HINT;
+  return { hint, scrollToPreview: true };
+}
+
 export function editorExternalConfigured(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   const preset = (value as { preset?: unknown }).preset;

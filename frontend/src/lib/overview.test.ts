@@ -5,6 +5,7 @@ import {
   editorExternalConfigured,
   overviewWikiLabel,
   previewStartHint,
+  startPreviewAction,
   PREVIEW_EMPTY_HINT,
 } from "./overview.ts";
 
@@ -64,6 +65,17 @@ test("empty preview servers produce the Start Preview hint", () => {
   assert.equal(previewStartHint([]), PREVIEW_EMPTY_HINT);
   assert.equal(previewStartHint(undefined), PREVIEW_EMPTY_HINT);
   assert.equal(previewStartHint([{ name: "web" }]), null);
+});
+
+test("Start Preview shows the empty-state hint and asks to scroll", () => {
+  assert.deepEqual(startPreviewAction([]), {
+    hint: PREVIEW_EMPTY_HINT,
+    scrollToPreview: true,
+  });
+  assert.deepEqual(startPreviewAction(undefined), {
+    hint: PREVIEW_EMPTY_HINT,
+    scrollToPreview: true,
+  });
 });
 
 test("editor.external is configured only for a known preset string", () => {
