@@ -311,6 +311,12 @@ async def _dispatch_chat(
     }
     usage_in = 0
     usage_out = 0
+
+    def _raise_if_run_stopped() -> None:
+        rec = (app.get("runs") or {}).get(run_id) or {}
+        if rec.get("user_cancel") or run_children.is_cancelled(run_id):
+            raise asyncio.CancelledError
+
     # Stop can cancel after registration and before the provider loop.
     try:
         if desk_id is None and command:
@@ -609,6 +615,7 @@ async def _dispatch_chat(
 
         try:
             for turn in range(turns_cap):
+                _raise_if_run_stopped()
                 req = llmgateway.ChatRequest(
                     messages=messages,
                     model=model,
@@ -1065,6 +1072,7 @@ async def _dispatch_chat(
                                 output = await asyncio.to_thread(
                                     tools.execute, tname, workspace, tinput,
                                 )
+                        _raise_if_run_stopped()
                         await run_progress.note_tool_result(
                             app, run_id, tname, tinput, output,
                         )
@@ -1325,6 +1333,10 @@ async def _dispatch_chat(
             await run_children.kill_run_async(run_id)
             rec = (app.get("runs") or {}).get(run_id) or {}
             stopped = bool(rec.get("user_cancel"))
+            tracker = run_progress.get(app, run_id)
+            already_terminal = (
+                tracker is not None and tracker.state in run_progress.TERMINAL
+            )
             await run_progress.finish(app, run_id, "stopped" if stopped else "failed")
             if stopped:
                 await _daemon_ns._append_event_wait(
@@ -1337,7 +1349,10 @@ async def _dispatch_chat(
                     "Run stopped", kind="chat",
                     workspace=str(workspace), run_id=run_id, thread_id=thread_id,
                 ))
-            await _daemon_ns._broadcast(app, protocol.run_error(run_id, "cancelled", "run cancelled", thread_id))
+            # A ProviderError/Exception handler may already have finished
+            # the tracker and broadcast run_error. Do not send a second one.
+            if not already_terminal:
+                await _daemon_ns._broadcast(app, protocol.run_error(run_id, "cancelled", "run cancelled", thread_id))
 
         cleanup = asyncio.create_task(_cancel_cleanup())
         try:

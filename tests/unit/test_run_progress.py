@@ -1136,3 +1136,120 @@ async def test_queued_steer_becomes_not_delivered_on_failed_run(tmp_path: Path, 
     ]
     assert leftover == []
 
+
+@pytest.mark.asyncio
+async def test_stop_during_startup_settles_steer_and_deregisters(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from switchbay import daemon
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    prov = _HangProvider()
+    _patch_provider(monkeypatch, prov)
+    entered = asyncio.Event()
+    hold = asyncio.Event()
+    real_publish = run_progress.RunProgress.publish
+
+    async def gated_publish(self, *, force: bool = False):
+        if self.run_id == "run-startup" and not entered.is_set():
+            entered.set()
+            await hold.wait()
+        return await real_publish(self, force=force)
+
+    monkeypatch.setattr(run_progress.RunProgress, "publish", gated_publish)
+    sent: list = []
+    real = daemon._broadcast
+
+    async def capture(app, msg):
+        sent.append(msg)
+        await real(app, msg)
+
+    monkeypatch.setattr(daemon, "_broadcast", capture)
+    app = daemon.build_app(ws)
+    tid = conversations.new_thread(ws)
+    task = asyncio.create_task(daemon._dispatch_chat(
+        app, None, "hang please", run_id="run-startup",
+        workspace_override=ws, provider_override="openai",
+        thread_id_override=tid,
+    ))
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    assert (app.get("runs") or {}).get("run-startup")
+    client = await _client(app)
+    try:
+        resp = await client.post(
+            f"/api/threads/{tid}/steer",
+            data=json.dumps({"text": "queued during startup"}),
+            headers={"Content-Type": "application/json"},
+        )
+        assert resp.status == 200
+        stop = await client.post(f"/api/threads/{tid}/stop")
+        assert stop.status == 200
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=5)
+    finally:
+        hold.set()
+        await client.close()
+    assert "run-startup" not in (app.get("runs") or {})
+    tracker = run_progress.get(app, "run-startup")
+    assert tracker is not None
+    assert tracker.state == "stopped"
+    statuses = [
+        s.get("status") for s in _inner(sent)
+        if isinstance(s, dict) and s.get("type") == "run_steer"
+    ]
+    assert "queued" in statuses
+    assert "not_delivered" in statuses
+    leftover = [
+        r for r in run_progress.thread_steer_list(app, tid)
+        if r.get("status") == "queued"
+    ]
+    assert leftover == []
+    assert run_children.is_cancelled("run-startup") is False
+
+
+@pytest.mark.asyncio
+async def test_stop_during_in_flight_tool_raises_cancelled(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from switchbay import daemon
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    marker = ws / "CHILD_MARKER"
+    prov = _SleepCommandProvider()
+    _patch_provider(monkeypatch, prov)
+    app = daemon.build_app(ws)
+    tid = conversations.new_thread(ws)
+    task = asyncio.create_task(daemon._dispatch_chat(
+        app, None, "run a long command", run_id="run-tool-stop",
+        workspace_override=ws, provider_override="openai",
+        thread_id_override=tid,
+    ))
+    for _ in range(80):
+        if marker.exists() and (app.get("runs") or {}).get("run-tool-stop"):
+            break
+        await asyncio.sleep(0.05)
+    assert marker.exists()
+    grand = int(marker.read_text())
+    client = await _client(app)
+    try:
+        resp = await client.post(f"/api/threads/{tid}/stop")
+        assert resp.status == 200
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=8)
+    finally:
+        await client.close()
+    assert "run-tool-stop" not in (app.get("runs") or {})
+    tracker = run_progress.get(app, "run-tool-stop")
+    assert tracker is not None
+    assert tracker.state == "stopped"
+    gone = False
+    for _ in range(40):
+        if _pid_gone(grand):
+            gone = True
+            break
+        await asyncio.sleep(0.05)
+    assert gone
+    assert run_children.is_cancelled("run-tool-stop") is False
+

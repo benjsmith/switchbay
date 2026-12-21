@@ -776,6 +776,8 @@ def _run_command(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
             run_children._kill_proc(proc)  # timeout path; already off the event loop
             stdout, stderr = proc.communicate()
             return {"ok": False, "error": "command timed out after 120s"}
+        if run_children.is_cancelled():
+            return {"ok": False, "error": "run stopped"}
         r_code = proc.returncode if proc.returncode is not None else 1
     except OSError as e:
         return {"ok": False, "error": str(e)}
