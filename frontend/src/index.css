@@ -10276,6 +10276,11 @@ body.sy-embed-hosting {
   padding: 0 6px;
 }
 .sy-run-strip-badge--delivered { color: var(--text); }
+.sy-run-strip-badge--missed { color: var(--danger, #c45); }
+.sy-run-strip-error {
+  margin-top: 4px;
+  color: var(--danger, #c45);
+}
 .sy-rail-steer-badge {
   margin-left: 8px;
   font-size: 10px;

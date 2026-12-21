@@ -758,6 +758,8 @@ def _run_command(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": "cwd must stay under the user home"}
         cwd = cand
     from . import run_children
+    if run_children.is_cancelled():
+        return {"ok": False, "error": "run stopped"}
     proc: subprocess.Popen[str] | None = None
     try:
         proc = subprocess.Popen(
@@ -771,7 +773,7 @@ def _run_command(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
         try:
             stdout, stderr = proc.communicate(timeout=120)
         except subprocess.TimeoutExpired:
-            run_children._kill_proc(proc)
+            run_children._kill_proc(proc)  # timeout path; already off the event loop
             stdout, stderr = proc.communicate()
             return {"ok": False, "error": "command timed out after 120s"}
         r_code = proc.returncode if proc.returncode is not None else 1

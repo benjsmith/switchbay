@@ -5,6 +5,7 @@ import {
   formatElapsed,
   isActiveState,
   steerBadge,
+  type ControlResult,
   type RunProgressSnap,
   type SteerMsg,
 } from "./runProgress";
@@ -14,21 +15,27 @@ type Props = {
   steers: SteerMsg[];
   filesOpen: boolean;
   onToggleFiles: () => void;
-  onStop: () => void;
-  onSteer: (text: string) => Promise<void> | void;
+  onStop: () => Promise<ControlResult | void> | ControlResult | void;
+  onSteer: (text: string) => Promise<ControlResult | void> | ControlResult | void;
+  onFollowUp?: (text: string) => void;
 };
 
 export default function RunProgressStrip({
-  snap, steers, filesOpen, onToggleFiles, onStop, onSteer,
+  snap, steers, filesOpen, onToggleFiles, onStop, onSteer, onFollowUp,
 }: Props) {
   const [now, setNow] = useState(() => Date.now());
   const [steerOpen, setSteerOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const live = isActiveState(snap?.state);
 
   useEffect(() => {
-    if (!live) return;
+    if (!live) {
+      setStopping(false);
+      return;
+    }
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [live, snap?.run_id]);
@@ -48,12 +55,35 @@ export default function RunProgressStrip({
     const text = draft.trim();
     if (!text || busy) return;
     setBusy(true);
+    setError(null);
     try {
-      await onSteer(text);
+      const result = await onSteer(text);
+      if (result && result.ok === false) {
+        setError(result.error);
+        return;
+      }
       setDraft("");
       setSteerOpen(false);
+    } catch (e) {
+      setError((e as Error).message || "Steer failed");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const clickStop = async () => {
+    if (stopping) return;
+    setStopping(true);
+    setError(null);
+    try {
+      const result = await onStop();
+      if (result && result.ok === false) {
+        setError(result.error);
+        setStopping(false);
+      }
+    } catch (e) {
+      setError((e as Error).message || "Stop failed");
+      setStopping(false);
     }
   };
 
@@ -85,10 +115,11 @@ export default function RunProgressStrip({
             <button
               type="button"
               className="sy-run-strip-btn sy-run-strip-btn--stop"
-              onClick={onStop}
+              onClick={() => void clickStop()}
+              disabled={stopping}
               title="Stop this run and its tool processes"
             >
-              Stop
+              {stopping ? "Stopping…" : "Stop"}
             </button>
             <button
               type="button"
@@ -101,6 +132,7 @@ export default function RunProgressStrip({
           </>
         )}
       </div>
+      {error && <div className="sy-run-strip-error" role="alert">{error}</div>}
       {filesOpen && snap.files_touched.length > 0 && (
         <ul className="sy-run-strip-filelist">
           {snap.files_touched.map((path) => (
@@ -143,10 +175,20 @@ export default function RunProgressStrip({
                 className={
                   "sy-run-strip-badge"
                   + (s.status === "delivered" ? " sy-run-strip-badge--delivered" : "")
+                  + (s.status === "not_delivered" ? " sy-run-strip-badge--missed" : "")
                 }
               >
                 {steerBadge(s.status)}
               </span>
+              {s.status === "not_delivered" && onFollowUp && (
+                <button
+                  type="button"
+                  className="sy-run-strip-btn"
+                  onClick={() => onFollowUp(s.text)}
+                >
+                  Send as follow-up
+                </button>
+              )}
             </li>
           ))}
         </ul>

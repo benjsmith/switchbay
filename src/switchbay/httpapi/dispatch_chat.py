@@ -590,25 +590,21 @@ async def _dispatch_chat(
     # `turns_cap` is only the last-resort safety backstop; callers may raise it
     # further but never below the backstop.
     turns_cap = max(max_turns or 0, _daemon_ns._AGENT_SAFETY_BACKSTOP)
-    async def _inject_steers() -> bool:
-        """Deliver queued Steer messages at a safe point between tools."""
-        delivered = await run_progress.take_and_deliver(app, run_id)
-        if not delivered:
-            return False
-        for item in delivered:
-            body = item.text
-            messages.append({"role": "user", "content": body})
+    def _steer_frame(text: str) -> str:
+        return f"User steering message: {text}"
+
+    async def _commit_steers(items: list) -> None:
+        for item in items:
             _daemon_ns._append_event(
-                app, workspace, thread_id, "run_steer", body,
+                app, workspace, thread_id, "run_steer", item.text,
                 source="user", actor="user",
                 payload={"id": item.id, "status": "delivered"},
                 ref_id=item.id, run_id=run_id,
             )
-        return True
+        await run_progress.mark_delivered_and_emit(app, items)
 
     try:
         for turn in range(turns_cap):
-            await _inject_steers()
             req = llmgateway.ChatRequest(
                 messages=messages,
                 model=model,
@@ -691,9 +687,6 @@ async def _dispatch_chat(
                             # user better signal that progress is being
                             # made on prose-heavy turns.
                             runs[run_id]["activity"] = current_text[-120:].lstrip()
-                            await run_progress.note_step(
-                                app, run_id, current_text[-120:].lstrip() or "Writing",
-                            )
                     elif isinstance(ev, llmgateway.ReasoningChunk):
                         # Private chain-of-thought — accumulate; flushed as a
                         # collapsible block at the segment boundary. Keep the
@@ -864,12 +857,16 @@ async def _dispatch_chat(
                 usage_out += output_tokens
 
             if stop_reason != "tool_use":
-                if await _inject_steers():
+                queued = run_progress.take_queued(app, run_id)
+                if queued:
                     said = [b for b in assistant_blocks if b.get("type") == "text"]
                     messages.append({
                         "role": "assistant",
                         "content": said or [{"type": "text", "text": current_text or "(working)"}],
                     })
+                    framed = "\n".join(_steer_frame(item.text) for item in queued)
+                    messages.append({"role": "user", "content": framed})
+                    await _commit_steers(queued)
                     continue
                 # Resolve any provider-internal tool_uses (e.g. claude-code
                 # running its own Bash/Read/ToolSearch). We never see a
@@ -1184,8 +1181,16 @@ async def _dispatch_chat(
                 if decision["decision"] == "stop":
                     await _say(progress_review.stop_status(runlog, workspace, decision))
                     break
-            messages.append({"role": "user", "content": tool_results})
-            await _inject_steers()
+            queued = run_progress.take_queued(app, run_id)
+            user_content: list[dict] | str = tool_results
+            if queued:
+                user_content = list(tool_results) + [
+                    {"type": "text", "text": _steer_frame(item.text)}
+                    for item in queued
+                ]
+            messages.append({"role": "user", "content": user_content})
+            if queued:
+                await _commit_steers(queued)
             if is_local_model and local_rung is not None:
                 messages = rail_default.clip_messages_to_budget(
                     system_prompt, tools_for_provider or [],
@@ -1291,24 +1296,32 @@ async def _dispatch_chat(
         return run_id
     except asyncio.CancelledError:
         # User-initiated cancel via the Agent Dashboard's kill button.
-        # Re-raise after broadcasting so the task actually terminates.
-        _end_this_turn()
-        run_children.kill_run(run_id)
-        rec = (app.get("runs") or {}).get(run_id) or {}
-        stopped = bool(rec.get("user_cancel"))
-        await run_progress.finish(app, run_id, "stopped" if stopped else "failed")
-        if stopped:
-            await _daemon_ns._append_event_wait(
-                app, workspace, thread_id, "notice", "Run stopped",
-                source="system", actor="user",
-                payload={"run_id": run_id, "stopped": True},
-                run_id=run_id,
-            )
-            await _daemon_ns._broadcast(app, protocol.notice(
-                "Run stopped", kind="chat",
-                workspace=str(workspace), run_id=run_id, thread_id=thread_id,
-            ))
-        await _daemon_ns._broadcast(app, protocol.run_error(run_id, "cancelled", "run cancelled", thread_id))
+        # Shield cleanup so a second Stop cannot interrupt the terminal
+        # snapshot, not-delivered steers, or the stopped marker.
+        async def _cancel_cleanup() -> None:
+            _end_this_turn()
+            await run_children.kill_run_async(run_id)
+            rec = (app.get("runs") or {}).get(run_id) or {}
+            stopped = bool(rec.get("user_cancel"))
+            await run_progress.finish(app, run_id, "stopped" if stopped else "failed")
+            if stopped:
+                await _daemon_ns._append_event_wait(
+                    app, workspace, thread_id, "notice", "Run stopped",
+                    source="system", actor="user",
+                    payload={"run_id": run_id, "stopped": True},
+                    run_id=run_id,
+                )
+                await _daemon_ns._broadcast(app, protocol.notice(
+                    "Run stopped", kind="chat",
+                    workspace=str(workspace), run_id=run_id, thread_id=thread_id,
+                ))
+            await _daemon_ns._broadcast(app, protocol.run_error(run_id, "cancelled", "run cancelled", thread_id))
+
+        cleanup = asyncio.create_task(_cancel_cleanup())
+        try:
+            await asyncio.shield(cleanup)
+        except asyncio.CancelledError:
+            await cleanup
         raise
     except llmgateway.ProviderError as e:
         _end_this_turn()

@@ -89,8 +89,9 @@ type Props = {
   runSteers?: SteerMsg[];
   filesOpen?: boolean;
   onToggleProgressFiles?: () => void;
-  onStopRun?: () => void;
-  onSteerRun?: (text: string) => Promise<void> | void;
+  onStopRun?: () => Promise<{ ok: true } | { ok: false; error: string }> | void;
+  onSteerRun?: (text: string) => Promise<{ ok: true } | { ok: false; error: string }> | void;
+  onFollowUpSteer?: (text: string) => void;
 };
 
 type Turn = {
@@ -118,7 +119,7 @@ export default function ZenChatBox({
   hasMoreHistory, loadingOlder, onLoadOlder,
   docked = false, onDock, onFloat,
   runProgress = null, runSteers = [], filesOpen = false,
-  onToggleProgressFiles, onStopRun, onSteerRun,
+  onToggleProgressFiles, onStopRun, onSteerRun, onFollowUpSteer,
 }: Props) {
   // On a phone-width window the open box would cover most of the
   // surface, so it starts as the pill. A reply or a keystroke reopens it.
@@ -516,6 +517,7 @@ export default function ZenChatBox({
           onToggleFiles={() => onToggleProgressFiles?.()}
           onStop={() => onStopRun?.()}
           onSteer={(text) => onSteerRun?.(text)}
+          onFollowUp={(text) => onFollowUpSteer?.(text)}
         />
       )}
       <div className="sy-zen-chat-halves">

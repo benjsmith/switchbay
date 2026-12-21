@@ -149,7 +149,7 @@ export type RailEntry =
       text: string;
       steer_id: string;
       run_id: string;
-      status: "queued" | "delivered";
+      status: "queued" | "delivered" | "not_delivered";
     }
   | {
       id: number;
@@ -229,8 +229,9 @@ type Props = {
   runSteers?: SteerMsg[];
   filesOpen?: boolean;
   onToggleProgressFiles?: () => void;
-  onStopRun?: () => void;
-  onSteerRun?: (text: string) => Promise<void> | void;
+  onStopRun?: () => Promise<{ ok: true } | { ok: false; error: string }> | void;
+  onSteerRun?: (text: string) => Promise<{ ok: true } | { ok: false; error: string }> | void;
+  onFollowUpSteer?: (text: string) => void;
 };
 
 type ThreadInfo = {
@@ -577,7 +578,7 @@ export default function Rail({
   termWs, poppedOutTab, onPopOutTerminal, onPopInTerminalTab, onJumpToTab,
   embedded = false, onFloat,
   runProgress = null, runSteers = [], filesOpen = false,
-  onToggleProgressFiles, onStopRun, onSteerRun,
+  onToggleProgressFiles, onStopRun, onSteerRun, onFollowUpSteer,
 }: Props) {
   const [input, setInput] = useComposerDraft();
   const orch = useOrchestrationControl();
@@ -963,6 +964,7 @@ export default function Rail({
           onToggleFiles={() => onToggleProgressFiles?.()}
           onStop={() => onStopRun?.()}
           onSteer={(text) => onSteerRun?.(text)}
+          onFollowUp={(text) => onFollowUpSteer?.(text)}
         />
       )}
       {focusedThreadKind === "interactive-pty" && focusedThread ? (

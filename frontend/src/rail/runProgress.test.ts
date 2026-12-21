@@ -6,9 +6,13 @@ import {
   filesTouchedCount,
   formatElapsed,
   isActiveState,
+  isNewerSnap,
+  mergeHydrateSnap,
+  parseControlError,
   parseProgress,
   parseSteer,
   reduceStrip,
+  shouldApplyToThread,
   steerBadge,
   stripVisible,
   type RunProgressSnap,
@@ -157,4 +161,83 @@ test("steer delivery moves Queued for next step to Delivered", () => {
   // A late queued echo must not rewind a delivered badge.
   state = reduceStrip(state, { type: "steer", steer: queued });
   assert.equal(state.steers[0]?.status, "delivered");
+});
+
+test("undelivered steers show Not delivered and stay terminal", () => {
+  assert.equal(steerBadge("not_delivered"), "Not delivered");
+  const parsed = parseSteer({
+    id: "steer-2",
+    thread_id: "th-1",
+    run_id: "run-1",
+    text: "too late",
+    status: "not_delivered",
+  });
+  assert.equal(parsed?.status, "not_delivered");
+  let state = reduceStrip(EMPTY_STRIP, {
+    type: "hydrate",
+    threadId: "th-1",
+    snap: snap({ state: "stopped" }),
+  });
+  state = reduceStrip(state, {
+    type: "steer",
+    steer: {
+      id: "steer-2", thread_id: "th-1", run_id: "run-1",
+      text: "too late", status: "queued",
+    },
+  });
+  state = reduceStrip(state, {
+    type: "steer",
+    steer: {
+      id: "steer-2", thread_id: "th-1", run_id: "run-1",
+      text: "too late", status: "not_delivered",
+    },
+  });
+  assert.equal(state.steers[0]?.status, "not_delivered");
+  state = reduceStrip(state, {
+    type: "steer",
+    steer: {
+      id: "steer-2", thread_id: "th-1", run_id: "run-1",
+      text: "too late", status: "queued",
+    },
+  });
+  assert.equal(state.steers[0]?.status, "not_delivered");
+});
+
+test("stale run_id snapshots cannot replace a newer live run", () => {
+  const live = snap({ run_id: "run-new", started_at: "2026-12-21T09:00:00Z" });
+  const stale = snap({
+    run_id: "run-old",
+    started_at: "2026-12-21T08:00:00Z",
+    state: "done",
+  });
+  assert.equal(isNewerSnap(live, stale), false);
+  let state = reduceStrip(EMPTY_STRIP, {
+    type: "hydrate", threadId: "th-1", snap: live,
+  });
+  state = reduceStrip(state, { type: "progress", snap: stale });
+  assert.equal(state.snap?.run_id, "run-new");
+  const newer = snap({ run_id: "run-newer", started_at: "2026-12-21T10:00:00Z" });
+  state = reduceStrip(state, { type: "progress", snap: newer });
+  assert.equal(state.snap?.run_id, "run-newer");
+});
+
+test("reconnect hydrate prefers a terminal snapshot over a stale Running strip", () => {
+  const live = snap({ state: "running" });
+  const done = snap({ state: "done", ended_at: "2026-12-21T08:14:04Z", elapsed_s: 120 });
+  const merged = mergeHydrateSnap(live, done);
+  assert.equal(merged?.state, "done");
+  const kept = mergeHydrateSnap(done, live);
+  assert.equal(kept?.state, "done");
+});
+
+test("Stop and Steer error helpers keep the daemon message", () => {
+  assert.equal(parseControlError(409, { error: "no steerable run on this thread" }, "Steer failed"),
+    "no steerable run on this thread");
+  assert.equal(parseControlError(500, {}, "Stop failed"), "Stop failed (500)");
+});
+
+test("steer results apply only to the originating focused thread", () => {
+  assert.equal(shouldApplyToThread("th-1", "th-1"), true);
+  assert.equal(shouldApplyToThread("th-2", "th-1"), false);
+  assert.equal(shouldApplyToThread(null, "th-1"), false);
 });

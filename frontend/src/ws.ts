@@ -333,7 +333,7 @@ export type RunSteerMsg = {
   thread_id: string;
   run_id: string;
   text: string;
-  status: "queued" | "delivered";
+  status: "queued" | "delivered" | "not_delivered";
   label?: string;
 };
 

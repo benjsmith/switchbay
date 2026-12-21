@@ -5,6 +5,9 @@ field changes, throttled to at most once per second. Terminal states
 (`stopped`, `done`, `failed`) always flush immediately so the final
 file and tool counts are exact. The latest snapshot is kept per
 thread so a browser reload mid-run still paints the strip.
+
+Steer queueing force-publishes the `steering` snapshot so the strip
+updates immediately; that one emit is allowed to skip the 1/s throttle.
 """
 from __future__ import annotations
 
@@ -22,6 +25,10 @@ TERMINAL = frozenset({"stopped", "done", "failed"})
 ACTIVE = frozenset({"running", "steering"})
 MIN_INTERVAL_S = 1.0
 FILES_CAP = 40
+MAX_STEER_CHARS = 500
+STEER_STATUSES = frozenset({"queued", "delivered", "not_delivered"})
+THREAD_CAP = 64
+PRUNE_GRACE_S = 30.0
 
 WRITE_TOOLS = frozenset({
     "Write", "Edit", "MultiEdit", "NotebookEdit",
@@ -279,6 +286,9 @@ class RunProgress:
                 await result
         except Exception:  # noqa: BLE001
             log.exception("run_progress emit failed")
+            # Keep the snapshot dirty so a lost terminal frame can retry.
+            self._dirty = True
+            self.last_payload = None
 
 
 def _store(app: Any) -> dict[str, RunProgress]:
@@ -351,8 +361,9 @@ def start(
     tracker.bind_emit(_emit)
     _store(app)[run_id] = tracker
     _steer_store(app).setdefault(run_id, [])
-    _thread_steers(app)[thread_id] = []
+    _thread_steers(app).setdefault(thread_id, [])
     _remember_thread(app, tracker)
+    _cap_thread_maps(app)
     return tracker
 
 
@@ -408,19 +419,81 @@ async def note_tool_result(
         await publish(app, run_id)
 
 
+def _cap_thread_maps(app: Any) -> None:
+    for store in (_thread_store(app), _thread_steers(app)):
+        overflow = len(store) - THREAD_CAP
+        if overflow > 0:
+            for key in list(store)[:overflow]:
+                store.pop(key, None)
+
+
+def _schedule_prune(app: Any, run_id: str) -> None:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        _store(app).pop(run_id, None)
+        _steer_store(app).pop(run_id, None)
+        return
+
+    async def _go() -> None:
+        try:
+            await asyncio.sleep(PRUNE_GRACE_S)
+        except asyncio.CancelledError:
+            return
+        tracker = get(app, run_id)
+        if tracker is not None and tracker.state in TERMINAL:
+            _store(app).pop(run_id, None)
+            _steer_store(app).pop(run_id, None)
+
+    loop.create_task(_go())
+
+
+async def settle_queued_steers(app: Any, run_id: str) -> list[SteerItem]:
+    """Flip still-queued steers to not_delivered and broadcast/persist."""
+    leftover = pending_steers(app, run_id)
+    if not leftover:
+        return []
+    tracker = get(app, run_id)
+    workspace = tracker.workspace if tracker is not None else None
+    thread_id = tracker.thread_id if tracker is not None else leftover[0].thread_id
+    settled: list[SteerItem] = []
+    for item in leftover:
+        item.status = "not_delivered"
+        rows = _thread_steers(app).get(item.thread_id) or []
+        for row in rows:
+            if row.get("id") == item.id:
+                row["status"] = "not_delivered"
+        await emit_steer(app, item)
+        if workspace is not None:
+            from switchbay.httpapi._ns import _daemon_ns
+            _daemon_ns._append_event(
+                app, workspace, thread_id, "run_steer", item.text,
+                source="user", actor="user",
+                payload={"id": item.id, "status": "not_delivered"},
+                ref_id=item.id, run_id=run_id,
+            )
+        settled.append(item)
+    live = _steer_store(app).get(run_id) or []
+    _steer_store(app)[run_id] = [s for s in live if s.status == "queued"]
+    return settled
+
+
 async def finish(app: Any, run_id: str, state: str) -> None:
     tracker = get(app, run_id)
     if tracker is None:
         return
+    await settle_queued_steers(app, run_id)
     if tracker.state in TERMINAL:
         await tracker.publish(force=True)
         _remember_thread(app, tracker)
         tracker.cancel_flush()
+        _schedule_prune(app, run_id)
         return
     tracker.set_state(state)
     await tracker.publish(force=True)
     _remember_thread(app, tracker)
     tracker.cancel_flush()
+    _schedule_prune(app, run_id)
 
 
 def active_run_for_thread(app: Any, thread_id: str) -> dict[str, Any] | None:
@@ -435,34 +508,78 @@ def active_run_for_thread(app: Any, thread_id: str) -> dict[str, Any] | None:
     return None
 
 
+def steerable_run_for_thread(
+    app: Any, thread_id: str, *, workspace: Any = None,
+) -> dict[str, Any] | None:
+    """Busy run on this thread that owns a live delivery loop/tracker."""
+    runs: dict[str, dict[str, Any]] = app.get("runs") or {}
+    busy = {
+        "running", "planning", "merging", "verifying", "expanding",
+        "synthesizing", "waiting_limits",
+    }
+    want_ws = None
+    if workspace is not None:
+        try:
+            want_ws = str(Path(workspace).resolve())
+        except OSError:
+            want_ws = str(workspace)
+    chosen: dict[str, Any] | None = None
+    for rec in runs.values():
+        if rec.get("thread_id") != thread_id or rec.get("status") not in busy:
+            continue
+        run_id = str(rec.get("run_id") or "")
+        if get(app, run_id) is None:
+            continue
+        if want_ws:
+            rec_ws = str(rec.get("workspace") or "")
+            try:
+                rec_ws = str(Path(rec_ws).resolve()) if rec_ws else ""
+            except OSError:
+                pass
+            if rec_ws and rec_ws != want_ws:
+                continue
+        chosen = rec
+        break
+    return chosen
+
+
 def normalize_steer_text(text: Any) -> str:
-    raw = str(text or "")
-    if "\n" in raw or "\r" in raw:
+    if not isinstance(text, str):
+        raise ValueError("text must be a string")
+    if "\n" in text or "\r" in text:
         raise ValueError("steer text must be a single line")
-    cleaned = raw.strip()
+    cleaned = text.strip()
     if not cleaned:
         raise ValueError("text required")
-    return cleaned[:500]
+    if len(cleaned) > MAX_STEER_CHARS:
+        raise ValueError(f"text must be at most {MAX_STEER_CHARS} characters")
+    return cleaned
 
 
 def queue_steer(app: Any, thread_id: str, text: str) -> SteerItem:
-    rec = active_run_for_thread(app, thread_id)
+    rec = steerable_run_for_thread(app, thread_id)
     if rec is None:
-        raise LookupError("no active run on this thread")
+        raise LookupError("no steerable run on this thread")
     run_id = str(rec.get("run_id") or "")
+    tracker = get(app, run_id)
+    if tracker is None:
+        raise LookupError("no steerable run on this thread")
     item = SteerItem(text=text, run_id=run_id, thread_id=thread_id)
     _steer_store(app).setdefault(run_id, []).append(item)
     rows = _thread_steers(app).setdefault(thread_id, [])
     rows.append(item.as_dict())
-    tracker = get(app, run_id)
-    if tracker is not None:
-        tracker.set_state("steering")
-        tracker.set_step(f"Steer queued: {text[:80]}")
+    tracker.set_state("steering")
+    tracker.set_step(f"Steer queued: {text[:80]}")
     return item
 
 
 def pending_steers(app: Any, run_id: str) -> list[SteerItem]:
     return [s for s in (_steer_store(app).get(run_id) or []) if s.status == "queued"]
+
+
+def take_queued(app: Any, run_id: str) -> list[SteerItem]:
+    """Return queued steers without marking them delivered."""
+    return list(pending_steers(app, run_id))
 
 
 def mark_delivered(app: Any, item: SteerItem) -> None:
@@ -471,6 +588,14 @@ def mark_delivered(app: Any, item: SteerItem) -> None:
     for row in rows:
         if row.get("id") == item.id:
             row["status"] = "delivered"
+
+
+def steer_label(status: str) -> str:
+    if status == "delivered":
+        return "Delivered"
+    if status == "not_delivered":
+        return "Not delivered"
+    return "Queued for next step"
 
 
 async def emit_steer(app: Any, item: SteerItem) -> None:
@@ -484,33 +609,40 @@ async def emit_steer(app: Any, item: SteerItem) -> None:
         "run_id": item.run_id,
         "text": item.text,
         "status": item.status,
-        "label": (
-            "Queued for next step" if item.status == "queued" else "Delivered"
-        ),
+        "label": steer_label(item.status),
     }))
 
 
+async def mark_delivered_and_emit(app: Any, items: list[SteerItem]) -> None:
+    """Call only after the steer text is on the conversation/messages."""
+    if not items:
+        tracker = get(app, items[0].run_id) if items else None
+        return
+    run_id = items[0].run_id
+    for item in items:
+        mark_delivered(app, item)
+        await emit_steer(app, item)
+    tracker = get(app, run_id)
+    if tracker is not None:
+        tracker.set_state("running")
+        tracker.set_step(f"Steered: {items[-1].text[:80]}")
+        await publish(app, run_id, force=True)
+    live = _steer_store(app).get(run_id) or []
+    _steer_store(app)[run_id] = [s for s in live if s.status == "queued"]
+
+
 async def take_and_deliver(app: Any, run_id: str) -> list[SteerItem]:
-    """Pop queued steers for this run and mark them delivered."""
-    queued = pending_steers(app, run_id)
+    """Compatibility wrapper: take queued items and mark delivered.
+
+    Callers that append to the model messages must use take_queued +
+    mark_delivered_and_emit so Delivered is not broadcast early.
+    """
+    queued = take_queued(app, run_id)
     if not queued:
         tracker = get(app, run_id)
         if tracker is not None and tracker.state == "steering":
             tracker.set_state("running")
             await publish(app, run_id)
         return []
-    delivered: list[SteerItem] = []
-    for item in queued:
-        mark_delivered(app, item)
-        delivered.append(item)
-        await emit_steer(app, item)
-    tracker = get(app, run_id)
-    if tracker is not None:
-        tracker.set_state("running")
-        last = delivered[-1].text
-        tracker.set_step(f"Steered: {last[:80]}")
-        await publish(app, run_id, force=True)
-    # Drop delivered items from the live queue; thread history keeps them.
-    live = _steer_store(app).get(run_id) or []
-    _steer_store(app)[run_id] = [s for s in live if s.status == "queued"]
-    return delivered
+    await mark_delivered_and_emit(app, queued)
+    return queued

@@ -24,7 +24,7 @@ export type RunProgressSnap = {
   elapsed_s?: number;
 };
 
-export type SteerDelivery = "queued" | "delivered";
+export type SteerDelivery = "queued" | "delivered" | "not_delivered";
 
 export type SteerMsg = {
   id: string;
@@ -99,13 +99,69 @@ export function parseSteer(raw: unknown): SteerMsg | null {
   const text = String(o.text ?? "");
   const thread_id = String(o.thread_id ?? "");
   const run_id = String(o.run_id ?? "");
-  const status = o.status === "delivered" ? "delivered" : o.status === "queued" ? "queued" : null;
+  const status = o.status === "delivered" || o.status === "not_delivered" || o.status === "queued"
+    ? o.status
+    : null;
   if (!id || !text || !thread_id || !run_id || !status) return null;
   return { id, thread_id, run_id, text, status };
 }
 
 export function steerBadge(status: SteerDelivery): string {
-  return status === "delivered" ? "Delivered" : "Queued for next step";
+  if (status === "delivered") return "Delivered";
+  if (status === "not_delivered") return "Not delivered";
+  return "Queued for next step";
+}
+
+export type ControlResult =
+  | { ok: true }
+  | { ok: false; error: string };
+
+export type SteerResult =
+  | { ok: true; id: string; run_id: string; thread_id: string; text: string }
+  | { ok: false; error: string };
+
+export function parseControlError(status: number, body: unknown, fallback: string): string {
+  if (body && typeof body === "object" && "error" in body) {
+    const err = (body as { error?: unknown }).error;
+    if (typeof err === "string" && err.trim()) return err;
+  }
+  return `${fallback} (${status})`;
+}
+
+export function shouldApplyToThread(
+  focusedThread: string | null,
+  originatingThread: string,
+): boolean {
+  return !!focusedThread && focusedThread === originatingThread;
+}
+
+export function isNewerSnap(current: RunProgressSnap | null, incoming: RunProgressSnap): boolean {
+  if (!current) return true;
+  if (current.run_id === incoming.run_id) return true;
+  const curStart = Date.parse(current.started_at);
+  const nextStart = Date.parse(incoming.started_at);
+  if (Number.isFinite(curStart) && Number.isFinite(nextStart) && nextStart < curStart) {
+    return false;
+  }
+  if (isActiveState(current.state) && !isActiveState(incoming.state) && current.run_id !== incoming.run_id) {
+    return false;
+  }
+  return true;
+}
+
+export function mergeHydrateSnap(
+  current: RunProgressSnap | null,
+  hydrated: RunProgressSnap | null,
+): RunProgressSnap | null {
+  if (!hydrated) return current;
+  if (!current) return hydrated;
+  if (current.run_id === hydrated.run_id) {
+    // Prefer a terminal hydrated snapshot over a stale live WS state.
+    if (!isActiveState(hydrated.state)) return hydrated;
+    if (!isActiveState(current.state) && isActiveState(hydrated.state)) return current;
+    return hydrated;
+  }
+  return isNewerSnap(current, hydrated) ? hydrated : current;
 }
 
 export function formatElapsed(ms: number): string {
@@ -144,12 +200,13 @@ function upsertSteer(list: SteerMsg[], next: SteerMsg): SteerMsg[] {
   const i = list.findIndex((s) => s.id === next.id);
   if (i < 0) return [...list, next];
   const copy = list.slice();
-  // Delivery only moves forward: queued → delivered.
+  // Delivery only moves forward: queued → delivered | not_delivered.
   const prev = copy[i]!;
+  const locked = prev.status === "delivered" || prev.status === "not_delivered";
   copy[i] = {
     ...prev,
     ...next,
-    status: prev.status === "delivered" ? "delivered" : next.status,
+    status: locked ? prev.status : next.status,
   };
   return copy;
 }
@@ -159,9 +216,13 @@ export function reduceStrip(state: StripState, action: StripAction): StripState 
     case "clear":
       return { ...EMPTY_STRIP };
     case "hydrate": {
-      const snap = action.snap && action.threadId && action.snap.thread_id === action.threadId
+      const incoming = action.snap && action.threadId && action.snap.thread_id === action.threadId
         ? action.snap
         : null;
+      const snap = mergeHydrateSnap(
+        state.threadId === action.threadId ? state.snap : null,
+        incoming,
+      );
       const steers = (action.steers ?? []).filter(
         (s) => !action.threadId || s.thread_id === action.threadId,
       );
@@ -174,6 +235,7 @@ export function reduceStrip(state: StripState, action: StripAction): StripState 
     }
     case "progress": {
       if (state.threadId && action.snap.thread_id !== state.threadId) return state;
+      if (!isNewerSnap(state.snap, action.snap)) return state;
       return {
         ...state,
         threadId: state.threadId ?? action.snap.thread_id,

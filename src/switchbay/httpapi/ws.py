@@ -85,6 +85,9 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                     await ws.send_json(protocol.notice("invalid json from client"))
                     continue
 
+                if not isinstance(data, dict):
+                    await ws.send_json(protocol.notice("json object required"))
+                    continue
                 mtype = data.get("type")
                 if mtype == "user_input":
                     await _daemon_ns.await_workspace_hydrate(request.app)
@@ -834,48 +837,72 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                             )
                         )
                 elif mtype == "run_stop":
-                    thread_id = str(
-                        data.get("thread_id") or request.app.get("thread_id") or ""
-                    ).strip()
-                    rec = None
-                    if thread_id:
-                        from switchbay import run_progress as _rp
-                        rec = _rp.active_run_for_thread(request.app, thread_id)
-                    if rec is None:
+                    from switchbay import conversations as _conversations
+                    from switchbay import run_progress as _rp
+                    thread_id = data.get("thread_id")
+                    if thread_id is None:
+                        thread_id = request.app.get("thread_id")
+                    if not isinstance(thread_id, str) or not thread_id.strip():
+                        await ws.send_json(protocol.notice(
+                            "thread_id required", kind="chat",
+                        ))
+                        continue
+                    thread_id = thread_id.strip()
+                    workspace = request.app.get("workspace")
+                    if workspace is None or not _conversations.thread_exists(workspace, thread_id):
+                        await ws.send_json(protocol.notice(
+                            "thread not in this workspace", kind="chat",
+                        ))
+                        continue
+                    rec = _rp.active_run_for_thread(request.app, thread_id)
+                    if rec is None or str(rec.get("thread_id") or "") != thread_id:
                         await ws.send_json(protocol.notice(
                             "no active run on this thread", kind="chat",
                         ))
                         continue
-                    run_id = str(rec.get("run_id") or "")
-                    rec["user_cancel"] = True
-                    from switchbay import run_children as _rc
-                    _rc.kill_run(run_id)
-                    task = rec.get("task")
-                    if task is not None:
-                        try:
-                            task.cancel()
-                        except Exception:  # noqa: BLE001
-                            pass
+                    rec_ws = rec.get("workspace")
+                    if rec_ws and workspace and str(rec_ws) != str(workspace):
+                        await ws.send_json(protocol.notice(
+                            "run is not in this workspace", kind="chat",
+                        ))
+                        continue
+                    await _daemon_ns.cancel_run(request.app, str(rec.get("run_id") or ""))
                 elif mtype == "run_steer":
+                    from switchbay import conversations as _conversations
                     from switchbay import run_progress as _rp
-                    thread_id = str(
-                        data.get("thread_id") or request.app.get("thread_id") or ""
-                    ).strip()
+                    thread_id = data.get("thread_id")
+                    if thread_id is None:
+                        thread_id = request.app.get("thread_id")
+                    if not isinstance(thread_id, str) or not thread_id.strip():
+                        await ws.send_json(protocol.notice(
+                            "thread_id required", kind="chat",
+                        ))
+                        continue
+                    thread_id = thread_id.strip()
+                    workspace = request.app.get("workspace")
+                    if workspace is None or not _conversations.thread_exists(workspace, thread_id):
+                        await ws.send_json(protocol.notice(
+                            "thread not in this workspace", kind="chat",
+                        ))
+                        continue
                     try:
                         text = _rp.normalize_steer_text(data.get("text"))
                     except ValueError as e:
                         await ws.send_json(protocol.notice(str(e), kind="chat"))
                         continue
-                    if not thread_id or _rp.active_run_for_thread(request.app, thread_id) is None:
+                    rec = _rp.steerable_run_for_thread(
+                        request.app, thread_id, workspace=workspace,
+                    )
+                    if rec is None:
                         await ws.send_json(protocol.notice(
-                            "no active run on this thread", kind="chat",
+                            "no steerable run on this thread", kind="chat",
                         ))
                         continue
                     try:
                         item = _rp.queue_steer(request.app, thread_id, text)
                     except LookupError:
                         await ws.send_json(protocol.notice(
-                            "no active run on this thread", kind="chat",
+                            "no steerable run on this thread", kind="chat",
                         ))
                         continue
                     await _rp.emit_steer(request.app, item)
