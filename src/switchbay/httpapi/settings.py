@@ -154,7 +154,10 @@ async def handle_settings_post(request: web.Request) -> web.Response:
                 {"error": "orchestration_denied_models_scope must be global or local"},
                 status=400,
             )
-        orchestration_policy.set_denied_models_scope(workspace, raw_scope)
+        try:
+            orchestration_policy.set_denied_models_scope(workspace, raw_scope)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
     if "orchestration_denied_models" in body:
         raw = body["orchestration_denied_models"]
         if raw is None:
@@ -382,7 +385,7 @@ async def handle_orchestration_models_post(request: web.Request) -> web.Response
     def _apply() -> dict:
         if "scope" in body:
             orchestration_policy.set_denied_models_scope(
-                workspace, str(body.get("scope") or ""),
+                workspace, str(body.get("scope") or "").strip().lower(),
             )
         if "denied" in body:
             raw = body.get("denied")

@@ -1,15 +1,23 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
-  DENIED_SCOPE_TOOLTIP,
+  allowlistSaveHint,
+  applyOptimisticDeselect,
+  applyOptimisticToggle,
+  controlsLocked,
   deniedModelsScope,
   deniedScopeHint,
+  isCurrentRequest,
+  nextAllowlistScope,
+  rollbackToggle,
+  scopeToggleView,
 } from "./orchAllowlistScope.ts";
 
-const here = dirname(fileURLToPath(import.meta.url));
+const rows = [
+  { key: "github_copilot/gpt-5.4", provider: "github_copilot", allowed: true },
+  { key: "github_copilot/gpt-4o", provider: "github_copilot", allowed: true },
+  { key: "mlx/qwen", provider: "mlx", allowed: true },
+];
 
 test("missing or unknown scope defaults to global", () => {
   assert.equal(deniedModelsScope(undefined), "global");
@@ -24,22 +32,55 @@ test("scope hints say whether the list is shared or workspace-only", () => {
   assert.match(deniedScopeHint("local"), /this workspace only/);
 });
 
-test("hover tooltip explains Global and Local", () => {
-  assert.match(DENIED_SCOPE_TOOLTIP, /Global:/);
-  assert.match(DENIED_SCOPE_TOOLTIP, /every workspace/);
-  assert.match(DENIED_SCOPE_TOOLTIP, /Local:/);
-  assert.match(DENIED_SCOPE_TOOLTIP, /this workspace/);
+test("toggle view reports pressed state and the Global / Local tooltip", () => {
+  const globalView = scopeToggleView("global");
+  assert.equal(globalView.globalPressed, true);
+  assert.equal(globalView.localPressed, false);
+  assert.match(globalView.tooltip, /Global:/);
+  assert.match(globalView.tooltip, /every workspace/);
+  assert.match(globalView.tooltip, /Local:/);
+  assert.match(globalView.tooltip, /this workspace/);
+
+  const localView = scopeToggleView("local");
+  assert.equal(localView.globalPressed, false);
+  assert.equal(localView.localPressed, true);
+  assert.equal(localView.tooltip, globalView.tooltip);
 });
 
-test("Settings allowlist box has a Global / Local toggle with the hover tooltip", () => {
-  const settings = readFileSync(join(here, "../../layout/SettingsModal.tsx"), "utf8");
-  const panel = readFileSync(join(here, "OrchModelAllowlist.tsx"), "utf8");
-  assert.match(settings, /AutoModelAllowlistPanel/);
-  assert.match(settings, /showScopeToggle/);
-  assert.match(panel, /aria-label="Allowlist scope"/);
-  assert.match(panel, />\s*Global\s*</);
-  assert.match(panel, />\s*Local\s*</);
-  assert.match(panel, /title=\{DENIED_SCOPE_TOOLTIP\}/);
-  assert.match(panel, /aria-pressed=\{scope === "global"\}/);
-  assert.match(panel, /aria-pressed=\{scope === "local"\}/);
+test("scope clicks switch only when idle and the other side is chosen", () => {
+  assert.equal(nextAllowlistScope("global", "local", false), "local");
+  assert.equal(nextAllowlistScope("local", "global", false), "global");
+  assert.equal(nextAllowlistScope("global", "global", false), null);
+  assert.equal(nextAllowlistScope("global", "local", true), null);
+});
+
+test("optimistic toggle and rollback restore the previous checkbox", () => {
+  const unchecked = applyOptimisticToggle(rows, "github_copilot/gpt-5.4", false);
+  assert.equal(unchecked.find((row) => row.key === "github_copilot/gpt-5.4")?.allowed, false);
+  assert.equal(unchecked.find((row) => row.key === "mlx/qwen")?.allowed, true);
+  const restored = rollbackToggle(unchecked, "github_copilot/gpt-5.4", true);
+  assert.equal(restored.find((row) => row.key === "github_copilot/gpt-5.4")?.allowed, true);
+});
+
+test("deselect all keeps the last allowed model when nothing else is on", () => {
+  const mixed = applyOptimisticDeselect(rows, "github_copilot");
+  assert.equal(mixed.filter((row) => row.provider === "github_copilot" && row.allowed).length, 0);
+  assert.equal(mixed.find((row) => row.key === "mlx/qwen")?.allowed, true);
+
+  const onlyCopilot = rows.map((row) => (
+    row.provider === "mlx" ? { ...row, allowed: false } : row
+  ));
+  const kept = applyOptimisticDeselect(onlyCopilot, "github_copilot");
+  assert.equal(kept.filter((row) => row.allowed).length, 1);
+  assert.equal(kept.find((row) => row.key === "github_copilot/gpt-5.4")?.allowed, true);
+});
+
+test("failed saves explain the miss, and stale loads are ignored", () => {
+  assert.equal(allowlistSaveHint(500), "Could not save the allowlist.");
+  assert.equal(allowlistSaveHint(null), "Could not save the allowlist.");
+  assert.match(allowlistSaveHint(404), /current daemon/);
+  assert.equal(isCurrentRequest(2, 2), true);
+  assert.equal(isCurrentRequest(1, 2), false);
+  assert.equal(controlsLocked(true), true);
+  assert.equal(controlsLocked(false), false);
 });

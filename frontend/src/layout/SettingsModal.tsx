@@ -4625,8 +4625,7 @@ function AutoModelAllowlistPanel({ open }: { open: boolean }) {
     <section className="sy-settings-packs">
       <h3 className="sy-settings-h3">Auto-mode models</h3>
       <p className="sy-settings-blurb">
-        Checked models are the ones Auto may hire. The list is global
-        unless this workspace keeps a local override.
+        Checked models are the ones Auto may hire.
       </p>
       <OrchModelAllowlist heading="Allowlist" showScopeToggle />
     </section>

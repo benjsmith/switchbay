@@ -19,10 +19,11 @@ import math
 import os
 import random
 import re
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .. import atomicio, statedir
 from . import orchestration_utility as util
@@ -30,6 +31,9 @@ from . import orchestration_utility as util
 log = logging.getLogger("switchbay.agents.orchestration_policy")
 
 POLICY_VERSION = 2
+
+DeniedModelsScope = Literal["global", "local"]
+_DENIED_MODELS_LOCK = threading.RLock()
 
 # Preference: 0.0 Economy ← 0.5 Balanced → 1.0 Maximum
 PREF_ECONOMY = 0.0
@@ -753,6 +757,17 @@ def _workspace_denied_path(workspace: Path) -> Path:
     return Path(workspace) / ".workbench" / "state" / "orchestration.json"
 
 
+def _load_workspace_orch(path: Path) -> dict[str, Any]:
+    """Existing workspace orchestration dict, or ``{}`` if missing/unreadable."""
+    if not path.is_file():
+        return {}
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
 def _read_workspace_denied(workspace: Path) -> list[str] | None:
     """None = this desk has no local override (inherit the global list).
 
@@ -765,9 +780,19 @@ def _read_workspace_denied(workspace: Path) -> list[str] | None:
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError) as exc:
+        log.warning(
+            "workspace orchestration.json unreadable at %s (%s); "
+            "using the global Auto-mode allowlist",
+            path, exc,
+        )
         return None
     if not isinstance(data, dict):
+        log.warning(
+            "workspace orchestration.json is not an object at %s; "
+            "using the global Auto-mode allowlist",
+            path,
+        )
         return None
     raw = data.get("denied_models")
     if not isinstance(raw, list):
@@ -778,14 +803,7 @@ def _read_workspace_denied(workspace: Path) -> list[str] | None:
 def _write_workspace_denied(workspace: Path, keys: list[str]) -> None:
     path = _workspace_denied_path(workspace)
     path.parent.mkdir(parents=True, exist_ok=True)
-    existing: dict[str, Any] = {}
-    if path.is_file():
-        try:
-            loaded = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                existing = loaded
-        except (OSError, json.JSONDecodeError):
-            existing = {}
+    existing = _load_workspace_orch(path)
     existing["denied_models"] = keys
     atomicio.write_json_atomic(path, existing)
 
@@ -795,13 +813,7 @@ def _clear_workspace_denied(workspace: Path) -> None:
     path = _workspace_denied_path(workspace)
     if not path.is_file():
         return
-    existing: dict[str, Any] = {}
-    try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(loaded, dict):
-            existing = loaded
-    except (OSError, json.JSONDecodeError):
-        existing = {}
+    existing = _load_workspace_orch(path)
     existing.pop("denied_models", None)
     if existing:
         atomicio.write_json_atomic(path, existing)
@@ -828,27 +840,31 @@ def _save_global_denied_models(keys: list[str]) -> list[str]:
     return keys
 
 
-def get_denied_models_scope(workspace: Path | None = None) -> str:
+def get_denied_models_scope(workspace: Path | None = None) -> DeniedModelsScope:
     """``local`` when this workspace has its own allowlist, else ``global``."""
     if workspace is not None and _read_workspace_denied(workspace) is not None:
         return "local"
     return "global"
 
 
-def set_denied_models_scope(workspace: Path, scope: str) -> str:
+def set_denied_models_scope(
+    workspace: Path, scope: DeniedModelsScope | str,
+) -> DeniedModelsScope:
     """Switch this workspace between the global list and a local override.
 
     Local copies the current effective list so the checkboxes do not
     jump. Global clears the override and restores inheritance. The
     global list itself is left unchanged.
     """
-    want = "local" if str(scope or "").strip().lower() == "local" else "global"
-    if want == "local":
-        if _read_workspace_denied(workspace) is None:
-            _write_workspace_denied(workspace, get_denied_models(workspace))
-        return "local"
-    _clear_workspace_denied(workspace)
-    return "global"
+    if scope not in ("global", "local"):
+        raise ValueError("scope must be global or local")
+    with _DENIED_MODELS_LOCK:
+        if scope == "local":
+            if _read_workspace_denied(workspace) is None:
+                _write_workspace_denied(workspace, get_denied_models(workspace))
+            return "local"
+        _clear_workspace_denied(workspace)
+        return "global"
 
 
 def get_denied_models(workspace: Path | None = None) -> list[str]:
@@ -869,22 +885,15 @@ def get_denied_models(workspace: Path | None = None) -> list[str]:
 def set_denied_models(
     keys: list[str] | tuple[str, ...] | None,
     workspace: Path | None = None,
-    *,
-    scope: str | None = None,
 ) -> list[str]:
     cleaned = _clean_model_keys(keys)
-    target = str(scope or "").strip().lower() or None
-    if target == "local":
+    with _DENIED_MODELS_LOCK:
         if workspace is None:
             return _save_global_denied_models(cleaned)
-        _write_workspace_denied(workspace, cleaned)
-        return cleaned
-    if target == "global" or workspace is None:
+        if _read_workspace_denied(workspace) is not None:
+            _write_workspace_denied(workspace, cleaned)
+            return cleaned
         return _save_global_denied_models(cleaned)
-    if _read_workspace_denied(workspace) is not None:
-        _write_workspace_denied(workspace, cleaned)
-        return cleaned
-    return _save_global_denied_models(cleaned)
 
 
 def model_allowed(
@@ -909,18 +918,19 @@ def set_model_allowed(
 ) -> list[str]:
     """Toggle one catalog key. Refuses to deny the last remaining model."""
     key = str(key or "").strip()
-    denied = set(get_denied_models(workspace))
-    if not key:
-        return sorted(denied)
-    if allowed:
-        denied.discard(key)
+    with _DENIED_MODELS_LOCK:
+        denied = set(get_denied_models(workspace))
+        if not key:
+            return sorted(denied)
+        if allowed:
+            denied.discard(key)
+            return set_denied_models(sorted(denied), workspace=workspace)
+        catalog = list_orchestrator_catalog(workspace=workspace)
+        currently = [row for row in catalog if row.get("allowed")]
+        if len(currently) <= 1 and currently and currently[0].get("key") == key:
+            return sorted(denied)
+        denied.add(key)
         return set_denied_models(sorted(denied), workspace=workspace)
-    catalog = list_orchestrator_catalog(workspace=workspace)
-    currently = [row for row in catalog if row.get("allowed")]
-    if len(currently) <= 1 and currently and currently[0].get("key") == key:
-        return sorted(denied)
-    denied.add(key)
-    return set_denied_models(sorted(denied), workspace=workspace)
 
 
 def deny_provider(provider_id: str, workspace: Path | None = None) -> list[str]:
@@ -930,24 +940,25 @@ def deny_provider(provider_id: str, workspace: Path | None = None) -> list[str]:
     one still on — Auto must have somewhere to land.
     """
     pid = str(provider_id or "").strip()
-    catalog = list_orchestrator_catalog(workspace=workspace)
-    mine = [row for row in catalog if str(row.get("provider") or "") == pid]
-    others_on = [
-        row for row in catalog
-        if str(row.get("provider") or "") != pid and row.get("allowed")
-    ]
-    denied = set(get_denied_models(workspace))
-    if not pid or not mine:
-        return sorted(denied)
-    keep_key: str | None = None
-    if not others_on:
-        keep = next((row for row in mine if row.get("allowed")), None)
-        keep_key = str(keep.get("key") or "") if keep else None
-    for row in mine:
-        key = str(row.get("key") or "")
-        if key and key != keep_key:
-            denied.add(key)
-    return set_denied_models(sorted(denied), workspace=workspace)
+    with _DENIED_MODELS_LOCK:
+        catalog = list_orchestrator_catalog(workspace=workspace)
+        mine = [row for row in catalog if str(row.get("provider") or "") == pid]
+        others_on = [
+            row for row in catalog
+            if str(row.get("provider") or "") != pid and row.get("allowed")
+        ]
+        denied = set(get_denied_models(workspace))
+        if not pid or not mine:
+            return sorted(denied)
+        keep_key: str | None = None
+        if not others_on:
+            keep = next((row for row in mine if row.get("allowed")), None)
+            keep_key = str(keep.get("key") or "") if keep else None
+        for row in mine:
+            key = str(row.get("key") or "")
+            if key and key != keep_key:
+                denied.add(key)
+        return set_denied_models(sorted(denied), workspace=workspace)
 
 
 def list_orchestrator_catalog(

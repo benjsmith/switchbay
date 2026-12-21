@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  DENIED_SCOPE_TOOLTIP,
+  allowlistSaveHint,
+  applyOptimisticDeselect,
+  applyOptimisticToggle,
+  controlsLocked,
   deniedModelsScope,
   deniedScopeHint,
+  isCurrentRequest,
+  nextAllowlistScope,
+  rollbackToggle,
+  scopeToggleView,
   type DeniedModelsScope,
 } from "./orchAllowlistScope";
 
@@ -31,13 +38,16 @@ export default function OrchModelAllowlist(props: {
   showScopeToggle?: boolean;
 }) {
   const refreshTick = props.refreshTick ?? 0;
-  const heading = props.heading ?? "Chief of staff models";
+  const heading = props.heading ?? "Auto-mode models";
   const showScopeToggle = props.showScopeToggle ?? false;
   const [rows, setRows] = useState<OrchModelRow[] | null>(null);
   const [scope, setScope] = useState<DeniedModelsScope>("global");
-  const [busy, setBusy] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const requestSeq = useRef(0);
+  const locked = controlsLocked(saving);
+  const toggleView = scopeToggleView(scope);
 
   const applyBody = (body: { models?: OrchModelRow[]; scope?: unknown }) => {
     if (Array.isArray(body.models)) setRows(body.models);
@@ -45,10 +55,13 @@ export default function OrchModelAllowlist(props: {
   };
 
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
     try {
       const r = await fetch("/api/orchestration/models");
+      if (!isCurrentRequest(seq, requestSeq.current)) return;
       if (r.ok) {
         const body = await r.json() as { models?: OrchModelRow[]; scope?: unknown };
+        if (!isCurrentRequest(seq, requestSeq.current)) return;
         setRows(Array.isArray(body.models) ? body.models : []);
         setScope(deniedModelsScope(body.scope));
         setHint(null);
@@ -60,10 +73,11 @@ export default function OrchModelAllowlist(props: {
           + "(restart alone does not rebuild the dashboard).",
         );
       } else {
-        setHint("Could not load chief-of-staff models.");
+        setHint("Could not load Auto-mode models.");
       }
       setRows([]);
     } catch {
+      if (!isCurrentRequest(seq, requestSeq.current)) return;
       setRows([]);
       setHint(
         "Could not reach the daemon. Run make refresh BUILD=1.",
@@ -81,70 +95,63 @@ export default function OrchModelAllowlist(props: {
     });
     if (!r.ok) {
       await load();
-      if (r.status === 404) {
-        setHint(
-          "Saving the allowlist needs a current daemon. "
-          + "Run make refresh BUILD=1.",
-        );
-      }
+      setHint(allowlistSaveHint(r.status));
       return false;
     }
+    requestSeq.current += 1;
     applyBody(await r.json() as { models?: OrchModelRow[]; scope?: unknown });
+    setHint(null);
     return true;
   }, [load]);
 
-  const setAllowlistScope = useCallback(async (next: DeniedModelsScope) => {
-    if (next === scope) return;
-    setBusy("scope");
+  const setAllowlistScope = useCallback(async (clicked: DeniedModelsScope) => {
+    const next = nextAllowlistScope(scope, clicked, saving);
+    if (next === null) return;
+    setSaving(true);
     setScope(next);
     try {
-      await post({ scope: next });
+      const ok = await post({ scope: next });
+      if (!ok) setScope(scope);
     } catch {
+      setScope(scope);
       await load();
+      setHint(allowlistSaveHint(null));
     } finally {
-      setBusy(null);
+      setSaving(false);
     }
-  }, [load, post, scope]);
+  }, [load, post, saving, scope]);
 
   const deselectProvider = useCallback(async (pid: string) => {
-    setBusy(pid);
-    setRows((cur) => {
-      const list = cur ?? [];
-      const othersOn = list.filter((r) => r.provider !== pid && r.allowed);
-      const keep = othersOn.length === 0
-        ? list.find((r) => r.provider === pid && r.allowed)
-        : undefined;
-      return list.map((row) => (
-        row.provider !== pid || row.key === keep?.key
-          ? row
-          : { ...row, allowed: false }
-      ));
-    });
+    if (saving) return;
+    setSaving(true);
+    setRows((cur) => applyOptimisticDeselect(cur ?? [], pid));
     try {
-      await post({ provider: pid, allowed: false });
+      const ok = await post({ provider: pid, allowed: false });
+      if (!ok) await load();
     } catch {
       await load();
-    } finally { setBusy(null); }
-  }, [load, post]);
+      setHint(allowlistSaveHint(null));
+    } finally {
+      setSaving(false);
+    }
+  }, [load, post, saving]);
 
   const toggle = useCallback(async (key: string, allowed: boolean) => {
-    setBusy(key);
-    setRows((cur) =>
-      (cur ?? []).map((row) => (row.key === key ? { ...row, allowed } : row)),
-    );
+    if (saving) return;
+    setSaving(true);
+    setRows((cur) => applyOptimisticToggle(cur ?? [], key, allowed));
     try {
       const ok = await post({ key, allowed });
       if (!ok) {
-        setRows((cur) =>
-          (cur ?? []).map((row) => (row.key === key ? { ...row, allowed: !allowed } : row)),
-        );
+        setRows((cur) => rollbackToggle(cur ?? [], key, !allowed));
       }
     } catch {
-      setRows((cur) =>
-        (cur ?? []).map((row) => (row.key === key ? { ...row, allowed: !allowed } : row)),
-      );
-    } finally { setBusy(null); }
-  }, [post]);
+      setRows((cur) => rollbackToggle(cur ?? [], key, !allowed));
+      setHint(allowlistSaveHint(null));
+    } finally {
+      setSaving(false);
+    }
+  }, [post, saving]);
 
   const groups = new Map<string, OrchModelRow[]>();
   for (const row of rows ?? []) {
@@ -162,24 +169,24 @@ export default function OrchModelAllowlist(props: {
             className="sy-orch-models-scope"
             role="group"
             aria-label="Allowlist scope"
-            title={DENIED_SCOPE_TOOLTIP}
+            title={toggleView.tooltip}
           >
             <button
               type="button"
-              className={"sy-settings-pill" + (scope === "global" ? " sy-settings-pill--on" : "")}
-              aria-pressed={scope === "global"}
-              disabled={busy !== null}
-              title={DENIED_SCOPE_TOOLTIP}
+              className={"sy-settings-pill" + (toggleView.globalPressed ? " sy-settings-pill--on" : "")}
+              aria-pressed={toggleView.globalPressed}
+              disabled={locked}
+              title={toggleView.tooltip}
               onClick={() => void setAllowlistScope("global")}
             >
               Global
             </button>
             <button
               type="button"
-              className={"sy-settings-pill" + (scope === "local" ? " sy-settings-pill--on" : "")}
-              aria-pressed={scope === "local"}
-              disabled={busy !== null}
-              title={DENIED_SCOPE_TOOLTIP}
+              className={"sy-settings-pill" + (toggleView.localPressed ? " sy-settings-pill--on" : "")}
+              aria-pressed={toggleView.localPressed}
+              disabled={locked}
+              title={toggleView.tooltip}
               onClick={() => void setAllowlistScope("local")}
             >
               Local
@@ -230,7 +237,7 @@ export default function OrchModelAllowlist(props: {
                         <button
                           type="button"
                           className="sy-orch-models-none"
-                          disabled={busy === pid}
+                          disabled={locked}
                           onClick={() => void deselectProvider(pid)}
                           title={`Uncheck every ${list[0]?.provider_label || pid} model`}
                         >
@@ -246,7 +253,7 @@ export default function OrchModelAllowlist(props: {
                           <input
                             type="checkbox"
                             checked={row.allowed}
-                            disabled={busy === row.key}
+                            disabled={locked}
                             onChange={(e) => void toggle(row.key, e.target.checked)}
                           />
                           <code>{row.model}</code>
