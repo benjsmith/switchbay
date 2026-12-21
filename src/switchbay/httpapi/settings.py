@@ -68,6 +68,7 @@ async def handle_settings_get(request: web.Request) -> web.Response:
         "voice_stt_model": app_settings.get_voice_stt_model(),
         "voice_silence_complete_ms": app_settings.get_voice_silence_complete_ms(),
         "voice_silence_incomplete_ms": app_settings.get_voice_silence_incomplete_ms(),
+        "editor": {"external": app_settings.get_editor_external()},
     })
 
 async def handle_settings_post(request: web.Request) -> web.Response:
@@ -229,6 +230,35 @@ async def handle_settings_post(request: web.Request) -> web.Response:
                     )
             except ValueError as e:
                 return web.json_response({"error": str(e)}, status=400)
+    if "editor" in body:
+        editor = body["editor"]
+        if editor is None:
+            from switchbay.external_editor import EditorError
+            try:
+                app_settings.set_editor_external(None)
+            except EditorError as e:
+                return web.json_response({"error": e.message}, status=e.status)
+        elif not isinstance(editor, dict):
+            return web.json_response(
+                {"error": "editor must be an object or null"}, status=400,
+            )
+        elif "external" in editor:
+            from switchbay.external_editor import EditorError
+            try:
+                app_settings.set_editor_external(editor.get("external"))
+            except EditorError as e:
+                return web.json_response({"error": e.message}, status=e.status)
+        else:
+            return web.json_response(
+                {"error": "editor.external is required when editor is set"},
+                status=400,
+            )
+    if "editor.external" in body:
+        from switchbay.external_editor import EditorError
+        try:
+            app_settings.set_editor_external(body.get("editor.external"))
+        except EditorError as e:
+            return web.json_response({"error": e.message}, status=e.status)
     return await handle_settings_get(request)
 
 async def handle_core_skills_status(request: web.Request) -> web.Response:

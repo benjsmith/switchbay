@@ -1,0 +1,50 @@
+/** Overview-tab helpers: landing tab, preview empty state, editor setting. */
+
+import { wikiEnabled, type WikiModeView } from "./wikiMode.ts";
+
+export type OverviewTab = {
+  id?: string;
+  kind?: string;
+};
+
+export type OverviewMode = WikiModeView & {
+  tabs?: OverviewTab[];
+};
+
+export type EditorExternal = {
+  preset: string | null;
+  command: string | null;
+  url: string | null;
+};
+
+export const EDITOR_PRESETS = ["cursor", "vscode", "zed", "windsurf", "custom"] as const;
+
+export const PREVIEW_EMPTY_HINT =
+  "No preview servers are configured yet. When a preview manifest is added to this workspace, Start Preview will launch those servers from here.";
+
+export function defaultLandingTabId(mode: OverviewMode | null | undefined): string | null {
+  const tabs = Array.isArray(mode?.tabs) ? mode.tabs : [];
+  if (!wikiEnabled(mode)) {
+    const overview = tabs.find((tab) => tab.id === "overview" || tab.kind === "overview");
+    if (overview?.id) return overview.id;
+  }
+  return tabs[0]?.id ?? null;
+}
+
+export function previewStartHint(previewServers: unknown): string | null {
+  if (Array.isArray(previewServers) && previewServers.length > 0) return null;
+  return PREVIEW_EMPTY_HINT;
+}
+
+export function editorExternalConfigured(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const preset = (value as { preset?: unknown }).preset;
+  return typeof preset === "string" && (EDITOR_PRESETS as readonly string[]).includes(preset);
+}
+
+export function overviewWikiLabel(wiki: { enabled?: boolean; location?: string | null } | null | undefined): string {
+  if (wiki?.enabled) {
+    return wiki.location ? `Wiki enabled at ${wiki.location}` : "Wiki enabled";
+  }
+  return "Wiki is off for this workspace";
+}

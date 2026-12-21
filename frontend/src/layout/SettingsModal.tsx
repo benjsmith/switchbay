@@ -10,6 +10,7 @@ import ThreadSyncSettings from "./ThreadSyncSettings";
 import OrchModelAllowlist from "../widgets/agents/OrchModelAllowlist";
 import { refreshEmbedSettings } from "../widgets/embed/useProxiedSkillEmbeds";
 import { wikiEnabled, wikiToggleBody } from "../lib/wikiMode";
+import { EDITOR_PRESETS } from "../lib/overview";
 
 type ProviderInfo = {
   auth_flow?: string;
@@ -516,6 +517,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           <CuratorPanel open={open} />
           <StoragePanel open={open} />
           <WorkspaceWikiPanel open={open} />
+          <ExternalEditorPanel open={open} />
           <WikiHealthPanel open={open} />
           {feat(info, "watch_folders") && (
             <WatchFoldersPanel open={open} />
@@ -4776,6 +4778,120 @@ function WorkspaceWikiPanel({ open }: { open: boolean }) {
           </div>
         </div>
       )}
+      {msg && <p className="sy-settings-blurb">{msg}</p>}
+    </>
+  );
+}
+
+/** Per-user external IDE used by Overview → Open Editor. */
+function ExternalEditorPanel({ open }: { open: boolean }) {
+  const [preset, setPreset] = useState<string>("");
+  const [command, setCommand] = useState("");
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const r = await fetch("/api/settings");
+      if (!r.ok) return;
+      const b = await r.json() as {
+        editor?: { external?: { preset?: string | null; command?: string | null; url?: string | null } };
+      };
+      const ext = b.editor?.external;
+      setPreset(typeof ext?.preset === "string" ? ext.preset : "");
+      setCommand(typeof ext?.command === "string" ? ext.command : "");
+      setUrl(typeof ext?.url === "string" ? ext.url : "");
+    } catch { /* older daemon — panel stays empty */ }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void reload();
+  }, [open, reload]);
+
+  const save = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const external = preset
+        ? {
+            preset,
+            command: preset === "custom" ? (command.trim() || null) : null,
+            url: preset === "custom" ? (url.trim() || null) : null,
+          }
+        : null;
+      const r = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ editor: { external } }),
+      });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        setMsg(String((b as { error?: string }).error || r.status));
+        return;
+      }
+      await reload();
+      setMsg("Saved");
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <h3 className="sy-settings-h3">External editor</h3>
+      <p className="sy-settings-blurb">
+        Open Editor on the Overview tab launches this IDE on the workspace
+        folder. Switch Bay does not include a built-in code editor.
+      </p>
+      <label style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 }}>
+        Editor
+        <select
+          value={preset}
+          disabled={busy}
+          onChange={(e) => setPreset(e.target.value)}
+        >
+          <option value="">Not configured</option>
+          {EDITOR_PRESETS.map((id) => (
+            <option key={id} value={id}>{id}</option>
+          ))}
+        </select>
+      </label>
+      {preset === "custom" && (
+        <>
+          <label style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 }}>
+            Command template
+            <input
+              type="text"
+              value={command}
+              disabled={busy}
+              placeholder="hx {path}"
+              onChange={(e) => setCommand(e.target.value)}
+            />
+          </label>
+          <label style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 }}>
+            URL template
+            <input
+              type="text"
+              value={url}
+              disabled={busy}
+              placeholder="cursor://file/{path}"
+              onChange={(e) => setUrl(e.target.value)}
+            />
+          </label>
+        </>
+      )}
+      <button
+        type="button"
+        className="sy-confirm-btn"
+        disabled={busy}
+        onClick={() => void save()}
+      >
+        {busy ? "Saving…" : "Save editor"}
+      </button>
       {msg && <p className="sy-settings-blurb">{msg}</p>}
     </>
   );

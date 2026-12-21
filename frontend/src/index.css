@@ -5932,6 +5932,78 @@ a.sy-source-cite { color: var(--accent-text); }
   font-size: var(--fs-sm);
 }
 
+/* Lightweight workspace Overview tab. */
+.sy-overview {
+  max-width: 720px;
+  margin: 28px auto 40px;
+  padding: 8px 24px 32px;
+  color: var(--text);
+}
+.sy-overview h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 600;
+}
+.sy-overview h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.sy-overview-path,
+.sy-overview-branch,
+.sy-overview-empty,
+.sy-overview-hint {
+  margin: 0 0 6px;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+.sy-overview-path,
+.sy-overview-branch code {
+  font-family: var(--font-mono);
+}
+.sy-overview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 12px;
+}
+.sy-overview-section {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.sy-overview-error {
+  color: var(--type-fact);
+  font-size: var(--fs-sm);
+}
+.sy-overview-runs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sy-overview-runs li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+}
+.sy-overview-thread {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent-text, var(--text));
+  cursor: pointer;
+  text-decoration: underline;
+  font: inherit;
+}
+.sy-overview-status {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
 /* ── Rail ────────────────────────────────────────────────────────── */
 .sy-rail {
   display: flex;

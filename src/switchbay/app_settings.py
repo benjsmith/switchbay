@@ -46,10 +46,13 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from typing import Any
 
 from . import workspaces
 from . import atomicio
+
+_SETTINGS_LOCK = threading.RLock()
 
 
 def _path():
@@ -71,6 +74,11 @@ def save(data: dict[str, Any]) -> None:
     p = _path()
     p.parent.mkdir(parents=True, exist_ok=True)
     atomicio.write_json_atomic(p, data)
+
+
+def settings_lock() -> threading.RLock:
+    """Process-wide lock for settings.json read-modify-write."""
+    return _SETTINGS_LOCK
 
 
 def get_rail_history_local() -> bool:
@@ -368,4 +376,48 @@ def set_sync_backend(name: str) -> None:
     data = load()
     data["sync_backend"] = str(name or "e2ee").strip() or "e2ee"
     save(data)
+
+
+def get_editor_external() -> dict[str, Any]:
+    """Return the per-user external IDE setting, or an empty config."""
+    from . import external_editor
+
+    with _SETTINGS_LOCK:
+        raw = load().get("editor")
+    if not isinstance(raw, dict):
+        return external_editor.empty_config()
+    try:
+        return external_editor.normalize_config(raw.get("external"))
+    except external_editor.EditorError:
+        return external_editor.empty_config()
+
+
+def set_editor_external(value: Any) -> dict[str, Any]:
+    """Persist ``editor.external`` under the settings lock.
+
+    Invalid payloads raise ``external_editor.EditorError``. ``None``
+    clears the setting.
+    """
+    from . import external_editor
+
+    cfg = external_editor.normalize_config(value)
+    with _SETTINGS_LOCK:
+        data = load()
+        editor = data.get("editor")
+        editor_obj = dict(editor) if isinstance(editor, dict) else {}
+        if cfg.get("preset") is None:
+            editor_obj.pop("external", None)
+            if editor_obj:
+                data["editor"] = editor_obj
+            else:
+                data.pop("editor", None)
+        else:
+            editor_obj["external"] = {
+                "preset": cfg["preset"],
+                "command": cfg.get("command"),
+                "url": cfg.get("url"),
+            }
+            data["editor"] = editor_obj
+        save(data)
+    return cfg
 

@@ -105,6 +105,7 @@ DEFAULT_MODE: dict[str, Any] = {
         {"id": "plot", "title": "Plot", "kind": "vega"},
         {"id": "sketch", "title": "Sketch", "kind": "sketch"},
         {"id": "library", "title": "Library", "kind": "library"},
+        {"id": "overview", "title": "Overview", "kind": "overview"},
         {"id": "projects", "title": "Projects", "kind": "projects"},
         # Last core tab, before pack/user tabs. Schedules live on this
         # dashboard rather than as their own strip entry.
@@ -120,6 +121,7 @@ DEFAULT_MODE: dict[str, Any] = {
 PLAIN_DEFAULT_MODE: dict[str, Any] = {
     "name": "default",
     "tabs": [
+        {"id": "overview", "title": "Overview", "kind": "overview"},
         {"id": "projects", "title": "Projects", "kind": "projects"},
         {"id": "agents", "title": "Agents", "kind": "agents"},
     ],
@@ -552,7 +554,7 @@ def _ensure_wiki_default_tabs(tabs: list[Any]) -> list[Any]:
         tid = str(dt.get("id") or "")
         if not tid or tid in present:
             continue
-        if tid not in WIKI_ORIENTED_TAB_IDS and tid not in {"projects", "agents"}:
+        if tid not in WIKI_ORIENTED_TAB_IDS and tid not in {"overview", "projects", "agents"}:
             continue
         later = set(default_ids[index + 1 :])
         insert_at = len(out)

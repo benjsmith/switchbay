@@ -192,8 +192,11 @@ from .httpapi.workspaces_open import (
     handle_workspaces_add,
     handle_workspaces_switch,
     handle_workspace_wiki_set,
+    handle_workspace_overview,
+    handle_workspace_open_editor,
     handle_db_introspect,
     handle_db_query,
+    _registered_workspace,
 )
 
 from .httpapi.sheets import (
@@ -1368,9 +1371,11 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/comms/review/open", handle_comms_review_open)
     app.router.add_post("/api/comms/review/close", handle_comms_review_close)
     app.router.add_get("/api/workspaces", handle_workspaces_get)
+    app.router.add_get("/api/workspaces/overview", handle_workspace_overview)
     app.router.add_post("/api/workspaces/add", handle_workspaces_add)
     app.router.add_post("/api/workspaces/switch", handle_workspaces_switch)
     app.router.add_post("/api/workspaces/wiki", handle_workspace_wiki_set)
+    app.router.add_post("/api/workspaces/open-editor", handle_workspace_open_editor)
     app.router.add_post("/api/workspaces/pick", handle_workspaces_pick)
     app.router.add_post("/api/workspaces/unregister", handle_workspaces_unregister)
     app.router.add_post("/api/workspaces/archive", handle_workspaces_archive)

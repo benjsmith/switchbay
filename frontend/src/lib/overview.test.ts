@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  defaultLandingTabId,
+  editorExternalConfigured,
+  overviewWikiLabel,
+  previewStartHint,
+  PREVIEW_EMPTY_HINT,
+} from "./overview.ts";
+
+test("plain workspace lands on Overview even when Intro is pinned first", () => {
+  const mode = {
+    workspace_kind: "plain",
+    wiki: { enabled: false },
+    tabs: [
+      { id: "intro", kind: "intro" },
+      { id: "overview", kind: "overview" },
+      { id: "projects", kind: "projects" },
+      { id: "agents", kind: "agents" },
+    ],
+  };
+  assert.equal(defaultLandingTabId(mode), "overview");
+});
+
+test("plain workspace without Overview falls back to the first tab", () => {
+  const mode = {
+    workspace_kind: "plain",
+    wiki: { enabled: false },
+    tabs: [
+      { id: "projects", kind: "projects" },
+      { id: "agents", kind: "agents" },
+    ],
+  };
+  assert.equal(defaultLandingTabId(mode), "projects");
+});
+
+test("wiki workspace keeps its current first-tab landing", () => {
+  const mode = {
+    workspace_kind: "wiki",
+    wiki: { enabled: true },
+    tabs: [
+      { id: "graph", kind: "graph" },
+      { id: "overview", kind: "overview" },
+      { id: "projects", kind: "projects" },
+    ],
+  };
+  assert.equal(defaultLandingTabId(mode), "graph");
+});
+
+test("wiki workspace with Intro pinned first still lands on Intro", () => {
+  const mode = {
+    workspace_kind: "wiki",
+    wiki: { enabled: true },
+    tabs: [
+      { id: "intro", kind: "intro" },
+      { id: "graph", kind: "graph" },
+      { id: "overview", kind: "overview" },
+    ],
+  };
+  assert.equal(defaultLandingTabId(mode), "intro");
+});
+
+test("empty preview servers produce the Start Preview hint", () => {
+  assert.equal(previewStartHint([]), PREVIEW_EMPTY_HINT);
+  assert.equal(previewStartHint(undefined), PREVIEW_EMPTY_HINT);
+  assert.equal(previewStartHint([{ name: "web" }]), null);
+});
+
+test("editor.external is configured only for a known preset string", () => {
+  assert.equal(editorExternalConfigured({ preset: "cursor" }), true);
+  assert.equal(editorExternalConfigured({ preset: "custom", command: "hx {path}" }), true);
+  assert.equal(editorExternalConfigured({ preset: null }), false);
+  assert.equal(editorExternalConfigured({ preset: true }), false);
+  assert.equal(editorExternalConfigured(null), false);
+});
+
+test("wiki status label reports enabled location or off", () => {
+  assert.equal(
+    overviewWikiLabel({ enabled: true, location: "/tmp/ws/wiki" }),
+    "Wiki enabled at /tmp/ws/wiki",
+  );
+  assert.equal(overviewWikiLabel({ enabled: false }), "Wiki is off for this workspace");
+});
