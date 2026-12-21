@@ -359,6 +359,15 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
     if rejected is not None:
         return rejected
 
+    if request.path.rstrip("/") == "/_sb/_auth":
+        from .preview_origin_auth import handle_exchange
+        return await handle_exchange(
+            request,
+            preview_host=classified.preview_host,
+            parsed_port=parsed.port,
+            path_routed=classified.path_routed,
+        )
+
     label = classified.label
     route_path = request.path
     path_prefix = ""
@@ -374,6 +383,18 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
                 return _redirect(f"/{label}/", request)
         route_path = inner
         path_prefix = f"/{label}"
+
+    from .preview_origin_auth import remote_session_required, request_session_ok
+    lookup = cfg.workspace_lookup
+    known = lookup(label) if lookup is not None else None
+    if known is not None and remote_session_required(classified.preview_host, request):
+        if not request_session_ok(
+            request,
+            label=label,
+            preview_host=classified.preview_host,
+            parsed_port=parsed.port,
+        ):
+            return plain_response(403, "Forbidden")
 
     if is_preview_error_ingest_path(route_path):
         return await _handle_error_ingest(request, label)

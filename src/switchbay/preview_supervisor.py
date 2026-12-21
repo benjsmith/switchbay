@@ -90,6 +90,18 @@ class PreviewSupervisor:
         self._idle_task: asyncio.Task[None] | None = None
         self._registry_lock = asyncio.Lock()
         self._closed = False
+        self._suppress_stop_audit: set[tuple[str, str]] = set()
+
+    def suppress_stop_audit(self, workspace: Path | str, server_id: str) -> None:
+        """Skip the next supervisor ``stopped`` row for this server."""
+        self._suppress_stop_audit.add(
+            (workspace_key_for(workspace), validate_server_id(server_id)),
+        )
+
+    def clear_stop_audit_suppression(self, workspace: Path | str, server_id: str) -> None:
+        self._suppress_stop_audit.discard(
+            (workspace_key_for(workspace), validate_server_id(server_id)),
+        )
 
     def status(self, workspace: Path | str, server_id: str) -> ServerStatus:
         key = workspace_key_for(workspace)
@@ -540,6 +552,7 @@ class PreviewSupervisor:
                 live.error = error
                 live.log_tail = log_tail
             return
+        self._audit_stopped(live)
         live.state = ServerState.STOPPING
         await self._release_runtime(live)
         live.viewers = 0
@@ -620,6 +633,7 @@ class PreviewSupervisor:
                 return
             live.error = f"preview server crashed with code {code}"
             live.log_tail = read_log_tail(live.workspace, live.spec.id)
+            self._audit_stopped(live)
             if live.runtime is not None:
                 live.runtime.watch_task = None
             await self._finish_persist(live)
@@ -655,6 +669,37 @@ class PreviewSupervisor:
                 }:
                     await self._stop_locked(live, failed=False, error=None)
         self._grace_tasks.pop(workspace_key, None)
+
+    def _audit_stopped(self, live: LiveServer) -> None:
+        key = (live.workspace_key, live.spec.id)
+        if key in self._suppress_stop_audit:
+            return
+        entry = {
+            "id": live.spec.id,
+            "command": list(live.spec.argv),
+            "cwd": live.spec.cwd or ".",
+            "env": live.spec.env_map(),
+            "env_files": list(live.spec.env_files),
+        }
+        try:
+            from . import preview_manifest
+            loaded = preview_manifest.load_preview_manifest(live.workspace)
+            for row in loaded.servers:
+                if row.get("id") == live.spec.id:
+                    entry = row
+                    break
+        except Exception:  # noqa: BLE001 — fall back to the supervised spec
+            log.info("preview stop audit could not reload manifest for %s", live.spec.id)
+        try:
+            from . import preview_audit
+            preview_audit.record_server_event(
+                live.workspace, entry, "stopped", actor="local",
+            )
+        except Exception:  # noqa: BLE001 — a stop must still proceed
+            log.exception(
+                "preview stop audit failed for %s (%s)",
+                live.spec.id, live.workspace_key,
+            )
 
     def _ensure_idle_reaper(self) -> None:
         if self._idle_task is not None and not self._idle_task.done():

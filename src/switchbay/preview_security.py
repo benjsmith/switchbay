@@ -34,6 +34,9 @@ DAEMON_COOKIE_NAMES = frozenset({
     "switchbay_session",
     "sb_session",
 })
+# Host-only preview session. The proxy consumes it and does not forward
+# it to the previewed app. The daemon never accepts it.
+PREVIEW_SESSION_COOKIE = "sb_preview_session"
 
 _HOST_PORT_RE = re.compile(r"^(?P<host>\[[^\]]+\]|[^:]+?)(?::(?P<port>\d{1,5}))?$")
 
@@ -269,7 +272,7 @@ def filter_set_cookie_headers(
 
 
 def strip_daemon_cookies(cookie_header: str | None) -> str | None:
-    """Drop daemon-namespaced cookies from an inbound ``Cookie`` header."""
+    """Drop daemon and preview-session cookies from an inbound ``Cookie`` header."""
     if not cookie_header:
         return None
     kept: list[str] = []
@@ -278,7 +281,11 @@ def strip_daemon_cookies(cookie_header: str | None) -> str | None:
         if not item:
             continue
         name = item.split("=", 1)[0].strip().lower()
-        if name in DAEMON_COOKIE_NAMES or name.startswith("switchbay_"):
+        if (
+            name in DAEMON_COOKIE_NAMES
+            or name == PREVIEW_SESSION_COOKIE
+            or name.startswith("switchbay_")
+        ):
             continue
         kept.append(item)
     if not kept:

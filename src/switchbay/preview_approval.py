@@ -53,6 +53,8 @@ class ApprovalDecision:
     resolved_scripts: dict[str, str] = field(default_factory=dict)
     resolvable: bool = True
     fingerprint: str = ""
+    policy_decision: str | None = None
+    reason: str | None = None
 
     @property
     def allow_always_permitted(self) -> bool:
@@ -66,6 +68,8 @@ class ApprovalDecision:
             "resolvable": self.resolvable,
             "fingerprint": self.fingerprint,
             "allow_always_permitted": self.resolvable,
+            "policy_decision": self.policy_decision,
+            "reason": self.reason,
         }
 
 
@@ -155,25 +159,33 @@ def check_approval(workspace: Path, server_entry: dict[str, Any]) -> ApprovalDec
 
     changes: list[str] = []
     status: ApprovalStatus = "needs_approval"
+    local_decision: str | None = None
 
     if once and once.get("fingerprint") == resolved.fingerprint and not once.get("consumed"):
         status = "approved"
+        local_decision = "user_allow_once"
     elif record:
         previous_fp = str(record.get("fingerprint") or "")
         previous_decision = str(record.get("decision") or "")
         if previous_fp == resolved.fingerprint:
             if previous_decision == "deny":
                 status = "denied"
+                local_decision = "user_deny"
             elif previous_decision == "allow_always":
                 status = "approved"
+                local_decision = "user_allow_always"
         else:
             changes = _diff_snapshots(record.get("snapshot") or {}, resolved)
-    return ApprovalDecision(
+    local = ApprovalDecision(
         status=status,
         changes=changes,
         resolved_scripts=dict(resolved.resolved_scripts),
         resolvable=resolved.resolvable,
         fingerprint=resolved.fingerprint,
+    )
+    from . import preview_policy
+    return preview_policy.apply_org_policy(
+        workspace, resolved, local, local_decision=local_decision,
     )
 
 
@@ -200,6 +212,21 @@ def record_approval(
         raise PreviewApprovalError("server entry requires an id")
 
     snapshot = _snapshot_of(resolved)
+    from . import preview_audit
+    event = "denied" if decision == "deny" else "approved"
+    policy_decision = {
+        "allow_once": "user_allow_once",
+        "allow_always": "user_allow_always",
+        "deny": "user_deny",
+    }[decision]
+    preview_audit.record_server_event(
+        workspace,
+        server_entry,
+        event,
+        actor="local",
+        policy_decision=policy_decision,
+        reason=policy_decision,
+    )
     with preview_lock.lock_for(workspace):
         store = _read_store(workspace)
         servers = store.setdefault("servers", {})

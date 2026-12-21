@@ -21,6 +21,7 @@ export default function PreviewApprovalCard({
   server, busy, editable, onDecision, onEdit,
 }: Props) {
   const [commandText, setCommandText] = useState((server.command || []).join(" "));
+  const staticPreview = !(server.command && server.command.length > 0) && Boolean(server.static_dir);
   const [cwd, setCwd] = useState(server.cwd || ".");
   const scripts = server.resolved_scripts || {};
   const changes = server.approval_changes || [];
@@ -55,8 +56,10 @@ export default function PreviewApprovalCard({
         <dd>
           {editable ? (
             <input
+              className="sy-settings-input"
               value={commandText}
               onChange={(e) => setCommandText(e.target.value)}
+              placeholder={staticPreview ? "(static)" : undefined}
               aria-label="Preview command"
             />
           ) : (
@@ -67,6 +70,7 @@ export default function PreviewApprovalCard({
         <dd>
           {editable ? (
             <input
+              className="sy-settings-input"
               value={cwd}
               onChange={(e) => setCwd(e.target.value)}
               aria-label="Preview cwd"
@@ -91,7 +95,12 @@ export default function PreviewApprovalCard({
         </div>
       )}
       {editable && onEdit && (
-        <button type="button" disabled={busy} onClick={() => void saveEdits()}>
+        <button
+          type="button"
+          className="sy-confirm-btn"
+          disabled={busy}
+          onClick={() => void saveEdits()}
+        >
           Save command
         </button>
       )}

@@ -183,6 +183,11 @@ def _declare_entry(
         fallback = "invalid custom tab"
     if parsed is None:
         raise PreviewManifestError(_first_reason(issues, fallback))
+    if kind == "server":
+        from . import preview_audit
+        preview_audit.record_server_event(
+            workspace, parsed, "declared", actor="local",
+        )
     with preview_lock.lock_for(workspace):
         raw = _load_local_raw(workspace)
         raw[list_key] = _upsert_raw_list(raw.get(list_key), parsed)

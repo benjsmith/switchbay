@@ -26,3 +26,9 @@ Every line has `ts` (UTC), `event`, and `workspace` (full path). The directory i
 The overlap warning on declassification is returned to the caller. It is not its own event. Ordinary local edits that are not a declassification or a remote proposal are not in this log. Shell commands and editor opens are not in this log.
 
 The daemon log is separate: `~/Library/Logs/switchbay-daemon.log` on macOS, `%LOCALAPPDATA%\switchbay\logs\daemon.log` on Windows, `$XDG_STATE_HOME/switchbay/daemon.log` on Linux. `SWITCHBAY_DAEMON_LOG` overrides it. It rotates at 100 MB and keeps one previous file. Successful polls of `/api/health` and `/api/runs/active` are omitted.
+
+## Preview commands
+
+`<state directory>/preview/audit.jsonl`
+
+One JSON object per line, appended before the matching side effect. Each row has `timestamp` (UTC), `event`, `workspace`, `server_id`, `argv`, `cwd`, `script_hashes`, `fingerprint`, `resolved`, `env_keys`, `actor`, `thread_id`, `policy_decision`, and `reason`. Events are `declared`, `approved`, `denied`, `started`, `restarted`, and `stopped`. `stopped` is also written when the supervisor stops a server for idle timeout, a workspace switch, shutdown, or a crash. Environment values are not written. `actor` is `local` when the daemon request has no signed-in identity. Under the enterprise profile a failed audit write refuses the declare, approval, or start. Under the open profile the failure is logged and the command continues. The file is mode `0600` and its directory is mode `0700` on POSIX, best-effort. A collector can read the file or register a sink; the daemon does not ship the log.

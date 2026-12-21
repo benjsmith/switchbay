@@ -63,4 +63,11 @@ restrict which logins are accepted. When that variable is empty, any
 non-empty tailnet login is accepted. `Tailscale-*` headers are removed
 before the request is forwarded to the preview app.
 
+A remote preview also needs the preview session cookie. The UI mints a
+short-lived token for the shared preview origin and this workspace,
+then opens `/_sb/_auth` on the preview port. The listener checks the
+tailnet identity, sets the cookie, and redirects under `/<workspace>/`.
+A request with a tailnet login and no preview session is refused.
+Local `<workspace>.localhost` previews do not use that cookie.
+
 The preview listener port must be fixed. Port `0` cannot be published.

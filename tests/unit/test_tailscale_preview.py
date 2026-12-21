@@ -6,7 +6,7 @@ import pytest
 from aiohttp import ClientSession, WSMsgType, WSServerHandshakeError, web
 from aiohttp.test_utils import TestClient, TestServer
 
-from switchbay import daemon, preview_errors, preview_manifest
+from switchbay import daemon, preview_errors, preview_manifest, preview_origin_auth
 from switchbay.preview_labels import preview_label_for_workspace
 from switchbay.preview_proxy import (
     DictPreviewResolver,
@@ -39,6 +39,7 @@ def _remote_headers(
     login: str | None = "ada@example.com",
     trust: bool = True,
     host: str = f"{HOST}:8444",
+    cookie: str | None = None,
 ) -> dict[str, str]:
     headers = {"Host": host}
     if login is not None:
@@ -46,7 +47,31 @@ def _remote_headers(
         headers["Tailscale-User-Name"] = "Ada Lovelace"
     if trust:
         headers["X-Test-Tailscale-Proxy"] = "yes"
+    if cookie:
+        headers["Cookie"] = cookie
     return headers
+
+
+async def _remote_session_cookie(session: ClientSession, stack: dict) -> str:
+    minted = preview_origin_auth.mint(
+        workspace=stack["workspace"],
+        origin=PREVIEW,
+        actor="ada@example.com",
+        path=f"/{stack['label']}/",
+        shared_origins=(PREVIEW,),
+    )
+    exchanged = await session.get(
+        _url(stack, "/_sb/_auth"),
+        params={"token": minted.token},
+        headers=_remote_headers(),
+        allow_redirects=False,
+    )
+    assert exchanged.status == 303, await exchanged.text()
+    assert exchanged.headers["Location"] == f"/{stack['label']}/"
+    cookie = exchanged.headers["Set-Cookie"].split(";", 1)[0]
+    assert cookie.startswith("sb_preview_session=")
+    assert "Secure" in exchanged.headers["Set-Cookie"]
+    return cookie
 
 
 async def _listen(app: web.Application) -> tuple[web.AppRunner, int]:
@@ -110,25 +135,26 @@ async def remote_preview(tmp_path):
     ws_runner, ws_port = await _listen(ws_app)
     workspace = tmp_path / "demo"
     workspace.mkdir()
+    label = preview_label_for_workspace(workspace)
     resolver = DictPreviewResolver()
     resolver.set_server(
-        LABEL,
+        label,
         "default",
         PreviewTarget(upstream_url=f"http://127.0.0.1:{default_port}", state="running"),
     )
     resolver.set_server(
-        LABEL,
+        label,
         "telemetry",
         PreviewTarget(upstream_url=f"http://127.0.0.1:{companion_port}", state="running"),
     )
     resolver.set_server(
-        LABEL,
+        label,
         "live",
         PreviewTarget(upstream_url=f"http://127.0.0.1:{ws_port}", state="running"),
     )
 
-    def lookup(label: str):
-        return workspace if label == LABEL else None
+    def lookup(found: str):
+        return workspace if found == label else None
 
     proxy = PreviewProxy(
         resolver,
@@ -143,15 +169,18 @@ async def remote_preview(tmp_path):
     )
     port = await proxy.start()
     session = ClientSession()
+    stack = {
+        "session": session,
+        "port": port,
+        "seen": seen,
+        "workspace": workspace,
+        "label": label,
+        "default_port": default_port,
+        "companion_port": companion_port,
+    }
     try:
-        yield {
-            "session": session,
-            "port": port,
-            "seen": seen,
-            "workspace": workspace,
-            "default_port": default_port,
-            "companion_port": companion_port,
-        }
+        stack["cookie"] = await _remote_session_cookie(session, stack)
+        yield stack
     finally:
         await session.close()
         await proxy.stop()
@@ -164,11 +193,27 @@ def _url(stack, path: str) -> str:
     return f"http://127.0.0.1:{stack['port']}{path}"
 
 
+async def test_remote_preview_requires_the_origin_session(remote_preview):
+    session: ClientSession = remote_preview["session"]
+    missing = await session.get(
+        _url(remote_preview, f"/{remote_preview['label']}/index.html"),
+        headers=_remote_headers(),
+        allow_redirects=False,
+    )
+    assert missing.status == 403
+    allowed = await session.get(
+        _url(remote_preview, f"/{remote_preview['label']}/index.html"),
+        headers=_remote_headers(cookie=remote_preview["cookie"]),
+        allow_redirects=False,
+    )
+    assert allowed.status == 200
+
+
 async def test_remote_path_routes_default_and_companion(remote_preview):
     session: ClientSession = remote_preview["session"]
     default = await session.get(
-        _url(remote_preview, f"/{LABEL}/index.html"),
-        headers=_remote_headers(),
+        _url(remote_preview, f"/{remote_preview['label']}/index.html"),
+        headers=_remote_headers(cookie=remote_preview["cookie"]),
         allow_redirects=False,
     )
     assert default.status == 200
@@ -187,8 +232,8 @@ async def test_remote_path_routes_default_and_companion(remote_preview):
     assert "http://127.0.0.1:8765" in csp
 
     companion = await session.get(
-        _url(remote_preview, f"/{LABEL}/_sb/telemetry/assets/app.js"),
-        headers=_remote_headers(),
+        _url(remote_preview, f"/{remote_preview['label']}/_sb/telemetry/assets/app.js"),
+        headers=_remote_headers(cookie=remote_preview["cookie"]),
         allow_redirects=False,
     )
     assert companion.status == 200
@@ -200,44 +245,44 @@ async def test_remote_path_routes_default_and_companion(remote_preview):
 async def test_remote_slash_redirects_keep_the_workspace_prefix(remote_preview):
     session: ClientSession = remote_preview["session"]
     root = await session.get(
-        _url(remote_preview, f"/{LABEL}"),
-        headers=_remote_headers(),
+        _url(remote_preview, f"/{remote_preview['label']}"),
+        headers=_remote_headers(cookie=remote_preview["cookie"]),
         allow_redirects=False,
     )
     assert root.status == 308
-    assert root.headers["Location"] == f"/{LABEL}/"
+    assert root.headers["Location"] == f"/{remote_preview['label']}/"
 
     nested = await session.get(
-        _url(remote_preview, f"/{LABEL}/_sb/telemetry"),
-        headers=_remote_headers(),
+        _url(remote_preview, f"/{remote_preview['label']}/_sb/telemetry"),
+        headers=_remote_headers(cookie=remote_preview["cookie"]),
         allow_redirects=False,
     )
     assert nested.status == 308
-    assert nested.headers["Location"] == f"/{LABEL}/_sb/telemetry/"
+    assert nested.headers["Location"] == f"/{remote_preview['label']}/_sb/telemetry/"
 
     queried = await session.get(
-        _url(remote_preview, f"/{LABEL}?x=1"),
-        headers=_remote_headers(),
+        _url(remote_preview, f"/{remote_preview['label']}?x=1"),
+        headers=_remote_headers(cookie=remote_preview["cookie"]),
         allow_redirects=False,
     )
     assert queried.status == 308
-    assert queried.headers["Location"] == f"/{LABEL}/?x=1"
+    assert queried.headers["Location"] == f"/{remote_preview['label']}/?x=1"
 
     default_redirect = await session.get(
-        _url(remote_preview, f"/{LABEL}/go"),
-        headers=_remote_headers(trust=False),
+        _url(remote_preview, f"/{remote_preview['label']}/go"),
+        headers=_remote_headers(trust=False, cookie=remote_preview["cookie"]),
         allow_redirects=False,
     )
     assert default_redirect.status == 302
-    assert default_redirect.headers["Location"] == f"/{LABEL}/login"
+    assert default_redirect.headers["Location"] == f"/{remote_preview['label']}/login"
 
     companion_redirect = await session.get(
-        _url(remote_preview, f"/{LABEL}/_sb/telemetry/go"),
-        headers=_remote_headers(trust=False),
+        _url(remote_preview, f"/{remote_preview['label']}/_sb/telemetry/go"),
+        headers=_remote_headers(trust=False, cookie=remote_preview["cookie"]),
         allow_redirects=False,
     )
     assert companion_redirect.status == 302
-    assert companion_redirect.headers["Location"] == f"/{LABEL}/_sb/telemetry/login"
+    assert companion_redirect.headers["Location"] == f"/{remote_preview['label']}/_sb/telemetry/login"
 
 
 async def test_local_localhost_routing_stays_intact(remote_preview):
@@ -245,14 +290,14 @@ async def test_local_localhost_routing_stays_intact(remote_preview):
     port = remote_preview["port"]
     local = await session.get(
         _url(remote_preview, "/"),
-        headers={"Host": f"{LABEL}.localhost:{port}"},
+        headers={"Host": f"{remote_preview['label']}.localhost:{port}"},
         allow_redirects=False,
     )
     assert local.status == 200
     assert await local.text() == "default:/"
     companion = await session.get(
         _url(remote_preview, "/_sb/telemetry/"),
-        headers={"Host": f"{LABEL}.localhost:{port}"},
+        headers={"Host": f"{remote_preview['label']}.localhost:{port}"},
         allow_redirects=False,
     )
     assert companion.status == 200
@@ -265,7 +310,7 @@ async def test_spoofed_identity_headers_are_rejected_on_direct_requests(remote_p
     spoofed_local = await session.get(
         _url(remote_preview, "/"),
         headers={
-            "Host": f"{LABEL}.localhost:{port}",
+            "Host": f"{remote_preview['label']}.localhost:{port}",
             "Tailscale-User-Login": "ada@example.com",
             "X-Test-Tailscale-Proxy": "yes",
         },
@@ -274,19 +319,20 @@ async def test_spoofed_identity_headers_are_rejected_on_direct_requests(remote_p
     assert spoofed_local.status == 403
 
     loopback_with_login = await session.get(
-        _url(remote_preview, f"/{LABEL}/"),
-        headers=_remote_headers(trust=False),
+        _url(remote_preview, f"/{remote_preview['label']}/"),
+        headers=_remote_headers(trust=False, cookie=remote_preview["cookie"]),
         allow_redirects=False,
     )
     assert loopback_with_login.status == 200
     assert await loopback_with_login.text() == "default:/"
 
     extra_header_is_ignored = await session.get(
-        _url(remote_preview, f"/{LABEL}/"),
+        _url(remote_preview, f"/{remote_preview['label']}/"),
         headers={
             "Host": f"{HOST}:8444",
             "Tailscale-User-Login": "ada@example.com",
             "X-Tailscale-Trusted": "1",
+            "Cookie": remote_preview["cookie"],
         },
         allow_redirects=False,
     )
@@ -294,19 +340,19 @@ async def test_spoofed_identity_headers_are_rejected_on_direct_requests(remote_p
     await extra_header_is_ignored.release()
 
     missing = await session.get(
-        _url(remote_preview, f"/{LABEL}/"),
+        _url(remote_preview, f"/{remote_preview['label']}/"),
         headers=_remote_headers(login=None),
         allow_redirects=False,
     )
     assert missing.status == 403
     invalid = await session.get(
-        _url(remote_preview, f"/{LABEL}/"),
+        _url(remote_preview, f"/{remote_preview['label']}/"),
         headers=_remote_headers(login="not a login"),
         allow_redirects=False,
     )
     assert invalid.status == 403
     wrong_port = await session.get(
-        _url(remote_preview, f"/{LABEL}/"),
+        _url(remote_preview, f"/{remote_preview['label']}/"),
         headers=_remote_headers(host=f"{HOST}:8443"),
         allow_redirects=False,
     )
@@ -334,8 +380,8 @@ async def test_non_loopback_peer_is_rejected_even_with_a_login():
 async def test_remote_websocket_routes_default_and_companion(remote_preview):
     session: ClientSession = remote_preview["session"]
     async with session.ws_connect(
-        _url(remote_preview, f"/{LABEL}/_sb/live/socket"),
-        headers=_remote_headers(),
+        _url(remote_preview, f"/{remote_preview['label']}/_sb/live/socket"),
+        headers=_remote_headers(cookie=remote_preview["cookie"]),
     ) as ws:
         await ws.send_str("vite")
         msg = await ws.receive(timeout=5)
@@ -346,7 +392,7 @@ async def test_remote_websocket_routes_default_and_companion(remote_preview):
 
     with pytest.raises(WSServerHandshakeError) as raised:
         await session.ws_connect(
-            _url(remote_preview, f"/{LABEL}/_sb/live/socket"),
+            _url(remote_preview, f"/{remote_preview['label']}/_sb/live/socket"),
             headers={"Host": f"{HOST}:8444"},
         )
     assert raised.value.status == 403
@@ -357,17 +403,17 @@ async def test_remote_error_bridge_ingest(remote_preview):
     workspace = remote_preview["workspace"]
     preview_errors.set_error_bridge_enabled(workspace, True)
     page = await session.get(
-        _url(remote_preview, f"/{LABEL}/page"),
-        headers=_remote_headers(),
+        _url(remote_preview, f"/{remote_preview['label']}/page"),
+        headers=_remote_headers(cookie=remote_preview["cookie"]),
         allow_redirects=False,
     )
     body = await page.text()
     assert page.status == 200
-    assert f"/{LABEL}/_sb/_errors" in body
+    assert f"/{remote_preview['label']}/_sb/_errors" in body
     ingest = await session.post(
-        _url(remote_preview, f"/{LABEL}/_sb/_errors"),
+        _url(remote_preview, f"/{remote_preview['label']}/_sb/_errors"),
         json={"kind": "js_error", "message": "remote boom", "server_id": "default"},
-        headers=_remote_headers(),
+        headers=_remote_headers(cookie=remote_preview["cookie"]),
     )
     assert ingest.status == 204
     listed = preview_errors.list_preview_errors(workspace)
@@ -378,7 +424,7 @@ async def test_remote_error_bridge_ingest(remote_preview):
     local = await session.post(
         _url(remote_preview, "/_sb/_errors"),
         json={"kind": "js_error", "message": "local boom", "server_id": "default"},
-        headers={"Host": f"{LABEL}.localhost:{local_port}"},
+        headers={"Host": f"{remote_preview['label']}.localhost:{local_port}"},
     )
     assert local.status == 204
     listed_after = preview_errors.list_preview_errors(workspace)
@@ -388,14 +434,14 @@ async def test_remote_error_bridge_ingest(remote_preview):
 async def test_remote_preview_traversal_and_unknown_workspace_are_not_proxied(remote_preview):
     session: ClientSession = remote_preview["session"]
     escaped = await session.get(
-        _url(remote_preview, f"/{LABEL}/../other/"),
-        headers=_remote_headers(),
+        _url(remote_preview, f"/{remote_preview['label']}/../other/"),
+        headers=_remote_headers(cookie=remote_preview["cookie"]),
         allow_redirects=False,
     )
     assert escaped.status == 404
     unknown = await session.get(
         _url(remote_preview, "/other-abcd9999/"),
-        headers=_remote_headers(),
+        headers=_remote_headers(cookie=remote_preview["cookie"]),
         allow_redirects=False,
     )
     assert unknown.status == 404
@@ -631,3 +677,80 @@ async def test_origin_guard_trusts_only_the_tailnet_ui_proxy(tmp_path, monkeypat
             },
         )
         assert other_user.status == 403
+
+
+async def test_tailnet_ui_mints_a_shared_preview_origin_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    label = preview_label_for_workspace(workspace)
+    config = TailscaleServeConfig(magic_dns_host=HOST, active=True)
+    app = daemon.build_app(workspace, tailscale=config)
+    app.on_startup.clear()
+    app.on_cleanup.clear()
+
+    resolver = DictPreviewResolver()
+    resolver.add_workspace(label)
+    resolver.set_server(
+        label, "default", PreviewTarget(upstream_url=None, state="stopped"),
+    )
+
+    def lookup(found: str):
+        return workspace if found == label else None
+
+    proxy = PreviewProxy(
+        resolver,
+        PreviewProxyConfig(
+            port=0,
+            remote_path_hosts=(HOST,),
+            remote_path_port=8444,
+            remote_preview_origins=(PREVIEW,),
+            workspace_lookup=lookup,
+        ),
+    )
+    port = await proxy.start()
+    try:
+        async with TestClient(TestServer(app)) as client:
+            minted = await client.post(
+                "/api/preview/origin-token",
+                json={
+                    "workspace": str(workspace),
+                    "origin": PREVIEW,
+                    "path": f"/{label}/app",
+                },
+                headers={
+                    "Host": f"{HOST}:8443",
+                    "Origin": UI,
+                    "Tailscale-User-Login": "ada@example.com",
+                },
+            )
+            assert minted.status == 200, await minted.text()
+            body = await minted.json()
+            assert body["origin"] == PREVIEW
+            assert body["actor"] == "ada@example.com"
+            token = body["token"]
+
+        async with ClientSession() as session:
+            exchanged = await session.get(
+                f"http://127.0.0.1:{port}/_sb/_auth",
+                params={"token": token},
+                headers=_remote_headers(),
+                allow_redirects=False,
+            )
+            assert exchanged.status == 303
+            assert exchanged.headers["Location"] == f"/{label}/app"
+            cookie = exchanged.headers["Set-Cookie"].split(";", 1)[0]
+            denied = await session.get(
+                f"http://127.0.0.1:{port}/{label}/",
+                headers=_remote_headers(),
+                allow_redirects=False,
+            )
+            assert denied.status == 403
+            opened = await session.get(
+                f"http://127.0.0.1:{port}/{label}/",
+                headers=_remote_headers(cookie=cookie),
+                allow_redirects=False,
+            )
+            assert opened.status == 503
+    finally:
+        await proxy.stop()
