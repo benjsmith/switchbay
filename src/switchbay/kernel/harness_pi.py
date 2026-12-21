@@ -184,7 +184,8 @@ def spawn_env(req: NodeRequest) -> dict[str, str]:
         env["SWITCHBAY_LLAMACPP_MODEL"] = model
         if ctx:
             env["SWITCHBAY_LLAMACPP_CTX"] = str(ctx)
-    return env
+    from ..preview_cli import with_preview_session_env
+    return with_preview_session_env(env, req.workspace)
 
 
 def llamacpp_endpoint(req: NodeRequest) -> tuple[str, str, int]:

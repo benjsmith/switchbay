@@ -376,6 +376,8 @@ async def _chat_stream(
         env.pop(_k, None)
     from .. import cebridge
     env = cebridge.inject_skill_env(env)
+    from ..preview_cli import with_preview_session_env
+    env = with_preview_session_env(env, workspace)
     # If the user stored a Meta Model API key in Settings, let the CLI
     # use it when META_API_KEY isn't already in the environment.
     if not env.get("META_API_KEY") and not env.get("MODEL_API_KEY"):

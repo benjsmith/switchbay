@@ -377,6 +377,8 @@ async def _chat_stream(
         env["CSWY_TURN_ID"] = turn
     from .. import cebridge
     env = cebridge.inject_skill_env(env)
+    from ..preview_cli import with_preview_session_env
+    env = with_preview_session_env(env, workspace)
 
     log.info("spawning claude in cwd=%s settings=%s", workspace, settings_file)
     if inv is not None:

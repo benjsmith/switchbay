@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal, Protocol
 
 from aiohttp import ClientSession, ClientTimeout, web
@@ -100,6 +101,7 @@ class PreviewProxyConfig:
     remote_preview_suffixes: tuple[str, ...] = ()
     remote_switchbay_origins: tuple[str, ...] = ()
     remote_preview_origins: tuple[str, ...] = ()
+    workspace_lookup: Callable[[str], Path | None] | None = None
 
 
 def new_preview_session() -> ClientSession:

@@ -21,6 +21,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["sync-server"]:
         from .syncserver.cli import main as sync_main
         return sync_main(argv[1:])
+    if argv[:1] == ["preview"]:
+        from .preview_cli import main as preview_main
+        return preview_main(argv[1:])
 
     parser = argparse.ArgumentParser(prog="switchbay")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -60,6 +63,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser(
         "sync-server",
         help="Run the self-hosted end-to-end encrypted sync server.",
+    )
+
+    sub.add_parser(
+        "preview",
+        help="Print or control the Live Preview URL for a workspace.",
     )
 
     args = parser.parse_args(argv)
