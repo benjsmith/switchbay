@@ -8428,6 +8428,126 @@ a.sy-source-cite { color: var(--accent-text); }
 .sy-tab .sy-tab-scope:hover { opacity: 1; color: var(--accent, #89b4fa); }
 .sy-tab--scoped { font-style: italic; }
 
+/* ── Centre-tab window pop-out ── */
+.sy-tab-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+}
+.sy-tab--popped {
+  font-style: italic;
+  color: var(--text-faint);
+}
+.sy-tab-popped-mark {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--accent, #89b4fa);
+}
+.sy-tab .sy-tab-popout {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 11px;
+  opacity: 0;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.sy-tab:hover .sy-tab-popout,
+.sy-tab--popped .sy-tab-popout { opacity: 0.85; }
+.sy-tab .sy-tab-popout:hover { opacity: 1; color: var(--accent, #89b4fa); }
+.sy-tab-menu {
+  position: fixed;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  padding: 4px;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm, 4px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+.sy-tab-menu button {
+  text-align: left;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+.sy-tab-menu button:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.sy-tab-popout-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: var(--fs-sm, 12px);
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent, #89b4fa) 12%, var(--bg-soft));
+  border-bottom: 1px solid var(--line);
+}
+.sy-tab-popout-notice button {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.sy-tab-popout-placeholder {
+  padding: 32px 24px;
+  color: var(--text-muted);
+}
+.sy-tab-popout-placeholder button {
+  margin-right: 8px;
+  margin-top: 8px;
+}
+.sy-popout-shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg);
+}
+.sy-popout-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: var(--col-head-h);
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-soft);
+  flex-shrink: 0;
+}
+.sy-popout-bar-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.sy-popout-kicker {
+  font-size: var(--fs-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.sy-popout-return {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  border-radius: var(--r-sm, 4px);
+  padding: 2px 10px;
+  cursor: pointer;
+}
+.sy-popout-notice {
+  padding: 24px;
+  color: var(--text-muted);
+}
+.sy-popout-content {
+  flex: 1;
+  min-height: 0;
+}
+
 /* ── ⌘K command palette (D5) ──────────────────────────────────── */
 .sy-palette-backdrop { align-items: flex-start; display: flex; justify-content: center; }
 .sy-palette {

@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { TabSpec } from "../ws";
 import type { GraphData } from "../lib/graphTypes";
 import type { TerminalWsApi } from "../rail/PtyThreadSurface";
@@ -18,6 +19,13 @@ type Props = {
   hasFocusedThread?: boolean;
   /** term.* WS adapter for terminal-kind tabs (popped-out PTYs). */
   termWs?: TerminalWsApi | null;
+  /** Centre-tab window pop-out (separate browser window). */
+  poppedIds?: string[];
+  blockedNotice?: string | null;
+  onPopOut?: (tabId: string) => void;
+  onReturnTab?: (tabId: string) => void;
+  onFocusPopout?: (tabId: string) => void;
+  onDismissNotice?: () => void;
 };
 
 function renderTab(
@@ -65,8 +73,28 @@ function isSystemTab(t: TabSpec): boolean {
 export default function TabStrip({
   tabs, activeId, onSelect, graphData, graphError,
   onToggleScope, hasFocusedThread, termWs,
+  poppedIds, blockedNotice, onPopOut, onReturnTab, onFocusPopout, onDismissNotice,
 }: Props) {
-  const active = tabs.find((t) => t.id === activeId) ?? tabs[0];
+  const popped = new Set(poppedIds ?? []);
+  const docked = tabs.filter((t) => !popped.has(t.id));
+  const activeCandidate = tabs.find((t) => t.id === activeId) ?? docked[0] ?? tabs[0];
+  const active = activeCandidate && popped.has(activeCandidate.id)
+    ? (docked[0] ?? activeCandidate)
+    : activeCandidate;
+  const [menu, setMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") close();
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
   // Force a re-render when the registry changes — pack tabs may
   // arrive after first render. The state value itself is unused;
   // we just want React to retick.
@@ -101,8 +129,12 @@ export default function TabStrip({
   useEffect(() => {
     if (activeId !== null && !tabs.some((t) => t.id === activeId) && tabs[0]) {
       onSelect(tabs[0].id);
+      return;
     }
-  }, [activeId, tabs, onSelect]);
+    if (activeId && popped.has(activeId) && docked[0]) {
+      onSelect(docked[0].id);
+    }
+  }, [activeId, tabs, onSelect, poppedIds]);
 
   // Partition: ordinary tabs (core/pack/user) keep their array order and
   // source-based dividers; system tabs are hoisted to a trailing group
@@ -111,26 +143,50 @@ export default function TabStrip({
   const normalTabs = tabs.filter((t) => !isSystemTab(t));
   const systemTabs = tabs.filter(isSystemTab);
 
-  const renderTabButton = (t: TabSpec, cur: string) => (
+  const renderTabButton = (t: TabSpec, cur: string) => {
+    const isPopped = popped.has(t.id);
+    return (
+    <span className="sy-tab-wrap">
     <button
       role="tab"
-      aria-selected={t.id === active?.id}
-      data-active={t.id === active?.id}
+      aria-selected={!isPopped && t.id === active?.id}
+      data-active={!isPopped && t.id === active?.id}
+      data-popped={isPopped ? "true" : "false"}
       data-tab-kind={t.kind}
       data-tour-tab-kind={t.kind}
-      className={"sy-tab" + (t.thread ? " sy-tab--scoped" : "")}
-      onClick={() => onSelect(t.id)}
+      className={
+        "sy-tab"
+        + (t.thread ? " sy-tab--scoped" : "")
+        + (isPopped ? " sy-tab--popped" : "")
+      }
+      onClick={() => {
+        if (isPopped) {
+          onFocusPopout?.(t.id);
+          return;
+        }
+        onSelect(t.id);
+      }}
+      onContextMenu={(ev) => {
+        ev.preventDefault();
+        const rect = ev.currentTarget.getBoundingClientRect();
+        setMenu({ tabId: t.id, x: rect.left, y: rect.bottom + 2 });
+      }}
       title={
-        t.pack
-          ? `${t.kind} tab · pack ${t.pack}`
-          : cur === "system"
-            ? `${t.kind} · spans all workspaces`
-            : t.thread
-              ? `${t.kind} tab · scoped to the focused thread`
-              : `${t.kind} tab${cur !== "core" ? ` · ${cur}` : ""}`
+        isPopped
+          ? `${t.title} is open in a separate window — click to focus it`
+          : t.pack
+            ? `${t.kind} tab · pack ${t.pack}`
+            : cur === "system"
+              ? `${t.kind} · spans all workspaces`
+              : t.thread
+                ? `${t.kind} tab · scoped to the focused thread`
+                : `${t.kind} tab${cur !== "core" ? ` · ${cur}` : ""}`
       }
     >
       {t.title}
+      {isPopped && (
+        <span className="sy-tab-popped-mark" aria-hidden="true" title="Open in a separate window">⧉</span>
+      )}
       {cur === "user" && onToggleScope && (t.thread || hasFocusedThread) && (
         <span
           className={"sy-tab-scope" + (t.thread ? " sy-tab-scope--on" : "")}
@@ -160,8 +216,34 @@ export default function TabStrip({
           ◈
         </span>
       )}
+      {onPopOut && (
+        <span
+          className="sy-tab-popout"
+          role="button"
+          tabIndex={0}
+          aria-label={isPopped ? `Return the ${t.title} tab to this window` : `Pop out the ${t.title} tab`}
+          title={isPopped ? "Return to window" : "Pop out"}
+          onClick={(ev) => {
+            ev.stopPropagation();
+            if (isPopped) onReturnTab?.(t.id);
+            else onPopOut(t.id);
+          }}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              ev.stopPropagation();
+              if (isPopped) onReturnTab?.(t.id);
+              else onPopOut(t.id);
+            }
+          }}
+        >
+          {isPopped ? "↙" : "⧉"}
+        </span>
+      )}
     </button>
-  );
+    </span>
+    );
+  };
 
   return (
     <>
@@ -212,22 +294,60 @@ export default function TabStrip({
           + New…
         </button>
       </nav>
+      {blockedNotice && (
+        <div className="sy-tab-popout-notice" role="status">
+          <span>{blockedNotice}</span>
+          <button type="button" onClick={() => onDismissNotice?.()} aria-label="Dismiss pop-out notice">
+            ×
+          </button>
+        </div>
+      )}
       <div
         className={
           "sy-tab-content" + (active && isBareKind(active.kind) ? " sy-tab-content--bare" : "")
         }
         role="tabpanel"
       >
-        {active ? (
+        {active && !popped.has(active.id) ? (
           <TabErrorBoundary key={active.id} label={active.kind}>
             <Suspense fallback={<div className="sy-placeholder"><p>Loading…</p></div>}>
               {renderTab(active, graphData, graphError, termWs ?? null)}
             </Suspense>
           </TabErrorBoundary>
+        ) : active && popped.has(active.id) ? (
+          <div className="sy-tab-popout-placeholder">
+            <p>{active.title} is open in a separate window.</p>
+            <button type="button" onClick={() => onFocusPopout?.(active.id)}>Focus window</button>
+            <button type="button" onClick={() => onReturnTab?.(active.id)}>Return to window</button>
+          </div>
         ) : (
           <PlaceholderTab tab={null} comingInStep={undefined} />
         )}
       </div>
+      {menu && createPortal(
+        <div
+          className="sy-tab-menu"
+          role="menu"
+          style={{ left: menu.x, top: menu.y }}
+          onMouseDown={(ev) => ev.stopPropagation()}
+        >
+          {popped.has(menu.tabId) ? (
+            <>
+              <button type="button" role="menuitem" onClick={() => { onFocusPopout?.(menu.tabId); setMenu(null); }}>
+                Focus window
+              </button>
+              <button type="button" role="menuitem" onClick={() => { onReturnTab?.(menu.tabId); setMenu(null); }}>
+                Return to window
+              </button>
+            </>
+          ) : (
+            <button type="button" role="menuitem" onClick={() => { onPopOut?.(menu.tabId); setMenu(null); }}>
+              Pop out
+            </button>
+          )}
+        </div>,
+        document.body,
+      )}
     </>
   );
 }

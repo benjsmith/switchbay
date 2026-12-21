@@ -12,6 +12,9 @@ import CenterColumn from "./center/CenterColumn";
 import { TabsProvider } from "./center/TabsContext";
 import { registerBuiltinTabs } from "./center/builtinTabs";
 import { loadPackTabs } from "./center/packTabs";
+import PopoutTabWindow from "./center/PopoutTabWindow";
+import { neighborTabId } from "./center/tabPopout";
+import { currentPopoutBinding, useMainTabPopout } from "./center/useTabPopout";
 
 // Register built-in tab kinds with the tab registry once at module
 // load — runs before <App /> first renders so TabStrip's lookup
@@ -163,11 +166,20 @@ export default function App() {
   // comment there for why useMemo would leak a second connection in
   // React StrictMode dev mode.
   const socketRef = useRef<RailSocket | null>(null);
+  const popoutBind = useMemo(() => currentPopoutBinding(), []);
+  const popoutBindRef = useRef(popoutBind);
+  popoutBindRef.current = popoutBind;
+  const [popoutMismatch, setPopoutMismatch] = useState(false);
+  const [modeWorkspace, setModeWorkspace] = useState<string | null>(null);
+  const popoutMismatchRef = useRef(false);
+  popoutMismatchRef.current = popoutMismatch;
   // Seed from localStorage so the dropdown paints the active
   // workspace immediately on reload. Real values overwrite when
   // /api/workspaces resolves below.
   const cachedInit = useMemo(() => readCachedWorkspaces(), []);
-  const [workspace, setWorkspace] = useState(cachedInit.workspace);
+  const [workspace, setWorkspace] = useState(
+    popoutBind?.workspace || cachedInit.workspace,
+  );
   const [mode, setMode] = useState<Mode>(EMPTY_MODE);
   const [workspacesState, setWorkspacesState] = useState<Workspaces>(cachedInit.workspaces);
   const [workspaceHydrating, setWorkspaceHydrating] = useState(false);
@@ -185,9 +197,11 @@ export default function App() {
   // Persist every workspace state transition so the next reload's
   // dropdown is hot from the first paint.
   useEffect(() => {
+    if (popoutBind) return;
     writeCachedWorkspaces(workspace, workspacesState);
-  }, [workspace, workspacesState]);
-  const [activeTab, setActiveTab] = useState<string | null>(null);
+  }, [workspace, workspacesState, popoutBind]);
+  const [activeTab, setActiveTab] = useState<string | null>(popoutBind?.tabId ?? null);
+  const tabPopout = useMainTabPopout(popoutBind ? "" : workspace);
   const [entries, setEntries] = useState<RailEntry[]>([]);
   const entriesRef = useRef<RailEntry[]>([]);
   entriesRef.current = entries;
@@ -503,10 +517,51 @@ export default function App() {
   // If the active tab just went out of scope (thread switch), fall
   // back to the first visible one.
   useEffect(() => {
+    if (popoutBind) {
+      setActiveTab(popoutBind.tabId);
+      return;
+    }
     if (activeTab && !visibleTabs.some((t) => t.id === activeTab)) {
       setActiveTab(visibleTabs[0]?.id ?? null);
+      return;
     }
-  }, [visibleTabs, activeTab]);
+    if (activeTab && tabPopout.isPopped(activeTab)) {
+      const next = neighborTabId(
+        visibleTabs.map((t) => t.id),
+        activeTab,
+        activeTab,
+      );
+      const docked = visibleTabs.find((t) => !tabPopout.isPopped(t.id));
+      setActiveTab(next && !tabPopout.isPopped(next) ? next : (docked?.id ?? null));
+    }
+  }, [visibleTabs, activeTab, popoutBind, tabPopout]);
+
+  const onPopOutTab = useCallback((tabId: string) => {
+    const result = tabPopout.popOut(tabId);
+    if (!result.ok) return;
+    if (activeTab === tabId) {
+      const dockedIds = visibleTabs
+        .filter((t) => t.id !== tabId && t.source !== "system")
+        .map((t) => t.id);
+      const fallbackIds = dockedIds.length > 0
+        ? dockedIds
+        : visibleTabs.filter((t) => t.id !== tabId).map((t) => t.id);
+      setActiveTab(neighborTabId([tabId, ...fallbackIds], tabId, activeTab));
+    }
+  }, [tabPopout, activeTab, visibleTabs]);
+
+  useEffect(() => {
+    if (popoutBind) return;
+    tabPopout.dropMissingTabs(mode.tabs.map((t) => t.id), modeWorkspace);
+  }, [mode.tabs, modeWorkspace, popoutBind, tabPopout, workspace]);
+
+  const onSelectCenterTab = useCallback((tabId: string) => {
+    if (tabPopout.isPopped(tabId)) {
+      tabPopout.focusTab(tabId);
+      return;
+    }
+    setActiveTab(tabId);
+  }, [tabPopout]);
 
   // Zen right-pane surfaces: everything except the graph (always on
   // the left) and terminal tabs (Zen's pty lives in the chat box /
@@ -572,9 +627,10 @@ export default function App() {
             return;
           }
           setActiveTab((cur) => {
-            if (visibleTabs.length === 0) return cur;
-            const i = visibleTabs.findIndex((t) => t.id === cur);
-            return visibleTabs[(i + 1) % visibleTabs.length]!.id;
+            const docked = visibleTabs.filter((t) => !tabPopout.isPopped(t.id));
+            if (docked.length === 0) return cur;
+            const i = docked.findIndex((t) => t.id === cur);
+            return docked[(i + 1) % docked.length]!.id;
           });
         },
       }),
@@ -588,12 +644,17 @@ export default function App() {
             return;
           }
           const t = visibleTabs[n];
-          if (t) setActiveTab(t.id);
+          if (!t) return;
+          if (tabPopout.isPopped(t.id)) {
+            tabPopout.focusTab(t.id);
+            return;
+          }
+          setActiveTab(t.id);
         },
       })),
     ];
     return () => { for (const d of disposers) d(); };
-  }, [visibleTabs, zenTabs]);
+  }, [visibleTabs, zenTabs, tabPopout]);
 
   // ── Terminal pop-out (pty thread ↔ center tab) ────────────────
   // The tab for the FOCUSED thread, when it's popped out. Drives the
@@ -713,6 +774,7 @@ export default function App() {
       focusedThreadKindRef.current = null;
       setFocusedThreadKind(null);
       setWorkspace(path);
+      setModeWorkspace(null);
       setWorkspacesState((cur) => ({ ...cur, active: path }));
       workspaceHydratingRef.current = true;
       setWorkspaceHydrating(true);
@@ -737,6 +799,7 @@ export default function App() {
       hydrateSeqRef.current += 1;
       suppressRailHydrateRef.current = true;
       setWorkspace(snap.workspace);
+      setModeWorkspace(null);
       setWorkspacesState(snap.workspaces);
       setFocusedThread(snap.thread);
       setFocusedThreadKind(snap.kind);
@@ -778,6 +841,18 @@ export default function App() {
         .then((b) => {
           if (cancelled || !b) return;
           setWorkspacesState(b as Workspaces);
+          if (popoutBindRef.current) {
+            const bound = popoutBindRef.current.workspace;
+            if (b.active && !sameWorkspace(String(b.active), bound)) {
+              popoutMismatchRef.current = true;
+              setPopoutMismatch(true);
+            } else {
+              popoutMismatchRef.current = false;
+              setPopoutMismatch(false);
+              setWorkspace(bound);
+            }
+            return;
+          }
           if (b.active) setWorkspace((cur) => cur || String(b.active));
         })
         .catch(() => { /* WS hello will fill it */ }),
@@ -785,10 +860,12 @@ export default function App() {
         .then((r) => r.ok ? r.json() : null)
         .then((b) => {
           if (cancelled || !b) return;
+          if (popoutBindRef.current && popoutMismatchRef.current) return;
           // /api/mode shape may differ from Mode — check before setting.
           if (b.tabs && Array.isArray(b.tabs)) {
             setMode(b as Mode);
-            setActiveTab((cur) => cur ?? defaultLandingTabId(b as Mode) ?? null);
+            const boundTab = popoutBindRef.current?.tabId;
+            setActiveTab((cur) => boundTab ?? cur ?? defaultLandingTabId(b as Mode) ?? null);
           }
         })
         .catch(() => { /* WS hello will fill it */ }),
@@ -840,6 +917,16 @@ export default function App() {
       }
       if (msg.type === "hello") {
         if (!helloMatchesPendingSwitch(msg.workspace, msg.switch_seq, msg.boot_id)) return;
+        const bound = popoutBindRef.current;
+        if (bound && !sameWorkspace(msg.workspace, bound.workspace)) {
+          popoutMismatchRef.current = true;
+          setPopoutMismatch(true);
+          return;
+        }
+        if (bound) {
+          popoutMismatchRef.current = false;
+          setPopoutMismatch(false);
+        }
         bindWebPolicy(msg.workspace, msg.web_policy);
         bindActPolicy(msg.workspace, msg.act_policy);
         // Just set the workspace; the [workspace] reset effect below
@@ -870,9 +957,10 @@ export default function App() {
           }
         }
         setMode(msg.mode);
+        setModeWorkspace(msg.workspace);
         void refreshEmbedSettings();
         setWorkspacesState(msg.workspaces);
-        setActiveTab((cur) => cur ?? defaultLandingTabId(msg.mode) ?? null);
+        setActiveTab((cur) => popoutBindRef.current?.tabId ?? cur ?? defaultLandingTabId(msg.mode) ?? null);
         setSelectionLocal(msg.selection);   // restore persisted selection
         const text = `connected · ${msg.workspace} · mode: ${msg.mode.name} · ${msg.mode.tabs.length} tabs`;
         if (switched) {
@@ -896,8 +984,12 @@ export default function App() {
         // otherwise the tour's own onClose releases it.
         if (!walkthroughAutoTriedRef.current) {
           walkthroughAutoTriedRef.current = true;
-          void maybeAutoStartWalkthrough(() => setWalkthroughOpen(true))
-            .then((scheduled) => { if (!scheduled) setWalkthroughSettled(true); });
+          if (popoutBindRef.current) {
+            setWalkthroughSettled(true);
+          } else {
+            void maybeAutoStartWalkthrough(() => setWalkthroughOpen(true))
+              .then((scheduled) => { if (!scheduled) setWalkthroughSettled(true); });
+          }
         }
         const stillHydrating = msg.hydrating === true;
         workspaceHydratingRef.current = stillHydrating;
@@ -2914,10 +3006,14 @@ export default function App() {
       }
       const t = mode.tabs.find((x) => x.kind === kind);
       if (!t) return false;
+      if (tabPopout.isPopped(t.id)) {
+        tabPopout.focusTab(t.id);
+        return true;
+      }
       setActiveTab(t.id);
       return true;
     },
-    [mode],
+    [mode, tabPopout],
   );
 
   // Stable handle for the WS callback (mounted once) to call the
@@ -2996,7 +3092,21 @@ export default function App() {
   return (
     <TabsProvider value={tabsValue}>
       <SelectionProvider value={{ selection, setSelection }}>
-        {uiMode === "zen" ? (
+        {popoutBind ? (
+          <PopoutTabWindow
+            binding={popoutBind}
+            tab={mode.tabs.find((t) => t.id === popoutBind.tabId) ?? null}
+            workspace={workspace}
+            workspaceMismatch={popoutMismatch}
+            modeWorkspace={modeWorkspace}
+            graphData={graphData}
+            graphError={graphError}
+            termWs={termWsApi}
+            onReturn={() => {
+              /* pagehide posts closed; the main window confirms before docking */
+            }}
+          />
+        ) : uiMode === "zen" ? (
           <ZenShell
             workspace={workspace}
             workspaces={workspacesState}
@@ -3088,12 +3198,18 @@ export default function App() {
               key={workspace}
               tabs={visibleTabs}
               activeId={activeTab}
-              onSelect={setActiveTab}
+              onSelect={onSelectCenterTab}
               graphData={graphData}
               graphError={graphError}
               onToggleTabScope={onToggleTabScope}
               hasFocusedThread={focusedThread !== null}
               termWs={termWsApi}
+              poppedIds={tabPopout.poppedIds}
+              blockedNotice={tabPopout.blockedNotice}
+              onPopOut={onPopOutTab}
+              onReturnTab={tabPopout.returnTab}
+              onFocusPopout={tabPopout.focusTab}
+              onDismissNotice={tabPopout.dismissNotice}
             />
           }
           rail={
@@ -3163,7 +3279,7 @@ export default function App() {
         <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
         <UploadVaultDialog />
         <PublicWriteDialog />
-        <Walkthrough
+        {!popoutBind && <Walkthrough
           open={walkthroughOpen}
           onClose={() => { setWalkthroughOpen(false); setWalkthroughSettled(true); }}
           ctx={{
@@ -3178,7 +3294,8 @@ export default function App() {
             },
             uiMode,
           }}
-        />
+        />}
+        {!popoutBind && (
         <FirstRunWizard
           workspace={workspace}
           graphError={graphError}
@@ -3186,10 +3303,11 @@ export default function App() {
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenHelp={() => setHelpOpen(true)}
         />
-        <CommandPalette
+        )}
+        {!popoutBind && <CommandPalette
           tabs={uiMode === "zen" ? zenTabs : visibleTabs}
           activeTab={uiMode === "zen" ? zenSurface : activeTab}
-          setActiveTab={uiMode === "zen" ? setZenSurfaceChecked : setActiveTab}
+          setActiveTab={uiMode === "zen" ? setZenSurfaceChecked : onSelectCenterTab}
           workspaces={workspacesState}
           onSwitchThread={onSwitchThread}
           pages={palettePages}
@@ -3199,7 +3317,7 @@ export default function App() {
             hint: "open ↗",
             run: jumpToArtifact,
           }] : undefined}
-        />
+        />}
         {toasts.length > 0 && (
           <div className="sy-toasts">
             {toasts.map((t) => (
