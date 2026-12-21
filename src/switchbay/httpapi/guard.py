@@ -78,6 +78,7 @@ def _tailscale_access(request: web.Request) -> str:
             request_via_trusted_proxy(request, cfg.trusted_proxy if cfg else None)
             if remote_ui else False
         ),
+        allowed_users=cfg.allowed_users if cfg is not None else (),
     )
     if decision.kind == "none":
         return "neutral"

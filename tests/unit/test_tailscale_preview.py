@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import os
-import socket
-
 import pytest
 from aiohttp import ClientSession, WSMsgType, WSServerHandshakeError, web
-from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
+from aiohttp.test_utils import TestClient, TestServer
 
 from switchbay import daemon, preview_errors, preview_manifest
 from switchbay.preview_labels import preview_label_for_workspace
@@ -18,14 +15,10 @@ from switchbay.preview_proxy import (
     PreviewTarget,
 )
 from switchbay.preview_runtime import PreviewRuntime
+from switchbay.preview_remote import rewrite_remote_location
 from switchbay.tailscale_identity import (
-    client_pid_of_socket,
     decide_identity,
-    format_proc_address,
-    inode_from_proc_net,
-    parse_lsof_pid,
-    parse_netstat_pid,
-    peer_is_tailscale_serve,
+    peer_is_loopback,
     valid_login,
 )
 from switchbay.tailscale_serve import TailscaleServeConfig
@@ -39,17 +32,6 @@ PREVIEW = f"https://{HOST}:8444"
 def _trust(request: object) -> bool:
     headers = getattr(request, "headers", {})
     return headers.get("X-Test-Tailscale-Proxy") == "yes"
-
-
-def _config(*, trust: bool = True) -> PreviewProxyConfig:
-    return PreviewProxyConfig(
-        port=0,
-        remote_path_hosts=(HOST,),
-        remote_path_port=8444,
-        remote_preview_origins=(PREVIEW,),
-        remote_switchbay_origins=(UI,),
-        trusted_proxy=_trust if trust else None,
-    )
 
 
 def _remote_headers(
@@ -88,11 +70,15 @@ async def remote_preview(tmp_path):
         seen["default_names"] = {key.lower() for key in request.headers}
         if request.path == "/page":
             return web.Response(text="<html><head></head><body>ok</body></html>", content_type="text/html")
+        if request.path == "/go":
+            return web.Response(status=302, headers={"Location": "/login"})
         return web.Response(text=f"default:{request.path}")
 
     async def companion_handler(request: web.Request) -> web.Response:
         seen["companion_path"] = request.path
         seen["companion_login"] = request.headers.get("Tailscale-User-Login")
+        if request.path == "/go":
+            return web.Response(status=302, headers={"Location": "/login"})
         return web.Response(text=f"companion:{request.path}")
 
     async def ws_handler(request: web.Request) -> web.WebSocketResponse:
@@ -152,7 +138,6 @@ async def remote_preview(tmp_path):
             remote_path_port=8444,
             remote_preview_origins=(PREVIEW,),
             remote_switchbay_origins=(UI,),
-            trusted_proxy=_trust,
             workspace_lookup=lookup,
         ),
     )
@@ -238,6 +223,22 @@ async def test_remote_slash_redirects_keep_the_workspace_prefix(remote_preview):
     assert queried.status == 308
     assert queried.headers["Location"] == f"/{LABEL}/?x=1"
 
+    default_redirect = await session.get(
+        _url(remote_preview, f"/{LABEL}/go"),
+        headers=_remote_headers(trust=False),
+        allow_redirects=False,
+    )
+    assert default_redirect.status == 302
+    assert default_redirect.headers["Location"] == f"/{LABEL}/login"
+
+    companion_redirect = await session.get(
+        _url(remote_preview, f"/{LABEL}/_sb/telemetry/go"),
+        headers=_remote_headers(trust=False),
+        allow_redirects=False,
+    )
+    assert companion_redirect.status == 302
+    assert companion_redirect.headers["Location"] == f"/{LABEL}/_sb/telemetry/login"
+
 
 async def test_local_localhost_routing_stays_intact(remote_preview):
     session: ClientSession = remote_preview["session"]
@@ -272,27 +273,25 @@ async def test_spoofed_identity_headers_are_rejected_on_direct_requests(remote_p
     )
     assert spoofed_local.status == 403
 
-    spoofed_remote = await session.get(
+    loopback_with_login = await session.get(
         _url(remote_preview, f"/{LABEL}/"),
         headers=_remote_headers(trust=False),
         allow_redirects=False,
     )
-    assert spoofed_remote.status == 403
+    assert loopback_with_login.status == 200
+    assert await loopback_with_login.text() == "default:/"
 
-    header_is_not_trust = await session.get(
+    extra_header_is_ignored = await session.get(
         _url(remote_preview, f"/{LABEL}/"),
         headers={
             "Host": f"{HOST}:8444",
             "Tailscale-User-Login": "ada@example.com",
-            "X-Test-Tailscale-Proxy": "yes",
             "X-Tailscale-Trusted": "1",
         },
         allow_redirects=False,
     )
-    # The test checker is installed, so the explicit test header is the
-    # seam. A second header must not be what production trusts: the
-    # no-checker proxy below rejects the same claim.
-    assert header_is_not_trust.status == 200
+    assert extra_header_is_ignored.status == 200
+    await extra_header_is_ignored.release()
 
     missing = await session.get(
         _url(remote_preview, f"/{LABEL}/"),
@@ -314,32 +313,22 @@ async def test_spoofed_identity_headers_are_rejected_on_direct_requests(remote_p
     assert wrong_port.status == 403
 
 
-async def test_unconfigured_checker_does_not_trust_client_headers(tmp_path):
-    resolver = DictPreviewResolver()
-    resolver.add_workspace(LABEL)
-    resolver.set_server(
-        LABEL,
-        "default",
-        PreviewTarget(upstream_url="http://127.0.0.1:9", state="running"),
-    )
-    proxy = PreviewProxy(resolver, _config(trust=False))
-    port = await proxy.start()
-    try:
-        async with ClientSession() as session:
-            response = await session.get(
-                f"http://127.0.0.1:{port}/{LABEL}/",
-                headers={
-                    "Host": f"{HOST}:8444",
-                    "Tailscale-User-Login": "ada@example.com",
-                    "X-Test-Tailscale-Proxy": "yes",
-                    "X-Tailscale-Trusted": "1",
-                },
-                allow_redirects=False,
-            )
-            assert response.status == 403
-            await response.release()
-    finally:
-        await proxy.stop()
+async def test_non_loopback_peer_is_rejected_even_with_a_login():
+    class _Request:
+        remote = "203.0.113.9"
+        headers = {"Tailscale-User-Login": "ada@example.com"}
+
+    assert peer_is_loopback(_Request()) is False
+
+    class _Loopback:
+        remote = "127.0.0.1"
+
+    assert peer_is_loopback(_Loopback()) is True
+
+    class _V6:
+        remote = "::1"
+
+    assert peer_is_loopback(_V6()) is True
 
 
 async def test_remote_websocket_routes_default_and_companion(remote_preview):
@@ -358,10 +347,7 @@ async def test_remote_websocket_routes_default_and_companion(remote_preview):
     with pytest.raises(WSServerHandshakeError) as raised:
         await session.ws_connect(
             _url(remote_preview, f"/{LABEL}/_sb/live/socket"),
-            headers={
-                "Host": f"{HOST}:8444",
-                "Tailscale-User-Login": "ada@example.com",
-            },
+            headers={"Host": f"{HOST}:8444"},
         )
     assert raised.value.status == 403
 
@@ -441,60 +427,34 @@ def test_identity_decision_rejects_spoofed_headers_and_requires_a_login():
     ).kind == "spoofed"
 
 
-def test_proc_net_and_platform_parsers_find_the_client_tuple():
-    assert format_proc_address("127.0.0.1", 8765) == "0100007F:223D"
-    local = format_proc_address("127.0.0.1", 54321)
-    remote = format_proc_address("127.0.0.1", 8769)
-    text = (
-        "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
-        f"   0: {local} {remote} 01 00000000:00000000 00:00000000 00000000     0        0 4242 1 00000000 20 4 30 10 -1\n"
+def test_allowlist_rejects_a_login_that_is_not_listed():
+    headers = {"Tailscale-User-Login": "ada@example.com"}
+    denied = decide_identity(
+        headers,
+        remote_request=True,
+        via_trusted_proxy=True,
+        allowed_users=("grace@example.com",),
     )
-    assert inode_from_proc_net(text, "127.0.0.1", 54321, "127.0.0.1", 8769) == "4242"
-    assert inode_from_proc_net(text, "127.0.0.1", 8769, "127.0.0.1", 54321) is None
-    lsof = "p4321\nctailscaled\nn127.0.0.1:54321->127.0.0.1:8769\n"
-    assert parse_lsof_pid(lsof, client_port=54321, server_port=8769) == 4321
-    assert parse_lsof_pid(lsof, client_port=1, server_port=2) is None
-    netstat = (
-        "  TCP    127.0.0.1:54321    127.0.0.1:8769    ESTABLISHED    99\n"
-        "  TCP    127.0.0.1:1    127.0.0.1:2    TIME_WAIT    5\n"
+    assert denied.kind == "denied"
+    allowed = decide_identity(
+        headers,
+        remote_request=True,
+        via_trusted_proxy=True,
+        allowed_users=("ada@example.com",),
     )
-    assert parse_netstat_pid(
-        netstat,
-        client_ip="127.0.0.1",
-        client_port=54321,
-        server_ip="127.0.0.1",
-        server_port=8769,
-    ) == 99
+    assert allowed.kind == "trusted"
 
 
-def test_loopback_peer_that_is_not_tailscaled_is_not_trusted():
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.bind(("127.0.0.1", 0))
-    server.listen(1)
-    client = socket.create_connection(server.getsockname())
-    conn, _addr = server.accept()
-    try:
-        assert client_pid_of_socket(conn) == os.getpid()
-
-        class _Transport:
-            def __init__(self, sock):
-                self._sock = sock
-
-            def get_extra_info(self, name):
-                if name == "socket":
-                    return self._sock
-                if name == "peername":
-                    return self._sock.getpeername()
-                return None
-
-        class _Request:
-            transport = _Transport(conn)
-
-        assert peer_is_tailscale_serve(_Request()) is False
-    finally:
-        conn.close()
-        client.close()
-        server.close()
+def test_remote_location_rewrite_keeps_the_workspace_prefix():
+    assert rewrite_remote_location("/login", f"/{LABEL}") == f"/{LABEL}/login"
+    assert rewrite_remote_location("/login?next=/", f"/{LABEL}") == (
+        f"/{LABEL}/login?next=/"
+    )
+    assert rewrite_remote_location(
+        "/login", f"/{LABEL}/_sb/telemetry",
+    ) == f"/{LABEL}/_sb/telemetry/login"
+    assert rewrite_remote_location(f"/{LABEL}/login", f"/{LABEL}") == f"/{LABEL}/login"
+    assert rewrite_remote_location("login", f"/{LABEL}") == "login"
 
 
 def test_runtime_surfaces_remote_preview_urls(tmp_path, monkeypatch):
@@ -560,51 +520,56 @@ async def test_daemon_refuses_remote_preview_origin(tmp_path, monkeypatch):
         assert allowed.status == 200
 
 
-def test_origin_guard_trusts_only_the_tailnet_ui_proxy():
+async def test_origin_guard_trusts_only_the_tailnet_ui_proxy(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
     config = TailscaleServeConfig(
         magic_dns_host=HOST,
         active=True,
-        trusted_proxy=lambda _request: True,
+        allowed_users=("ada@example.com",),
     )
-    app = web.Application()
-    app["tailscale_serve"] = config
-
-    def req(headers):
-        return make_mocked_request("GET", "/api/health", headers=headers, app=app)
-
-    assert daemon._origin_host_allowed(req({
-        "Host": f"{HOST}:8443",
-        "Origin": UI,
-        "Tailscale-User-Login": "ada@example.com",
-    }))
-    assert not daemon._origin_host_allowed(req({
-        "Host": "127.0.0.1:8765",
-        "Origin": "http://127.0.0.1:8765",
-        "Tailscale-User-Login": "ada@example.com",
-    }))
-    assert not daemon._origin_host_allowed(req({
-        "Host": f"{HOST}:8443",
-        "Origin": PREVIEW,
-        "Tailscale-User-Login": "ada@example.com",
-    }))
-    assert not daemon._origin_host_allowed(req({
-        "Host": f"{HOST}:8443",
-        "Origin": UI,
-    }))
-    untrusted = web.Application()
-    untrusted["tailscale_serve"] = TailscaleServeConfig(
-        magic_dns_host=HOST,
-        active=True,
-        trusted_proxy=lambda _request: False,
-    )
-    forged = make_mocked_request(
-        "GET",
-        "/api/health",
-        headers={
-            "Host": f"{HOST}:8443",
-            "Origin": UI,
-            "Tailscale-User-Login": "ada@example.com",
-        },
-        app=untrusted,
-    )
-    assert not daemon._origin_host_allowed(forged)
+    app = daemon.build_app(workspace, tailscale=config)
+    app.on_startup.clear()
+    async with TestClient(TestServer(app)) as client:
+        allowed = await client.get(
+            "/api/health",
+            headers={
+                "Host": f"{HOST}:8443",
+                "Origin": UI,
+                "Tailscale-User-Login": "ada@example.com",
+            },
+        )
+        assert allowed.status == 200
+        spoofed = await client.get(
+            "/api/health",
+            headers={
+                "Host": "127.0.0.1",
+                "Origin": "http://127.0.0.1:8765",
+                "Tailscale-User-Login": "ada@example.com",
+            },
+        )
+        assert spoofed.status == 403
+        preview_origin = await client.get(
+            "/api/health",
+            headers={
+                "Host": f"{HOST}:8443",
+                "Origin": PREVIEW,
+                "Tailscale-User-Login": "ada@example.com",
+            },
+        )
+        assert preview_origin.status == 403
+        missing = await client.get(
+            "/api/health",
+            headers={"Host": f"{HOST}:8443", "Origin": UI},
+        )
+        assert missing.status == 403
+        other_user = await client.get(
+            "/api/health",
+            headers={
+                "Host": f"{HOST}:8443",
+                "Origin": UI,
+                "Tailscale-User-Login": "grace@example.com",
+            },
+        )
+        assert other_user.status == 403

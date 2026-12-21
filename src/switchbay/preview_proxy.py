@@ -58,7 +58,7 @@ from .preview_errors import (
     is_preview_error_ingest_path,
     lookup_ingest_workspace,
 )
-from .preview_remote import split_remote_preview_path
+from .preview_remote import remote_location_prefix, split_remote_preview_path
 from .tailscale_identity import decide_identity, request_via_trusted_proxy
 from .preview_static import StaticPreviewServer
 from .preview_proxy_types import (
@@ -324,6 +324,7 @@ def _identity_rejection(
         request.headers,
         remote_request=remote,
         via_trusted_proxy=via_proxy,
+        allowed_users=config.allowed_tailscale_users,
     )
     if decision.kind == "none":
         return None
@@ -413,6 +414,9 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
             preview_host=classified.preview_host,
             preview_authority=authority,
         )
+    location_prefix = ""
+    if path_prefix:
+        location_prefix = remote_location_prefix(label, route.server_id)
     return await proxy_http(
         request,
         upstream_base=upstream_base,
@@ -420,6 +424,7 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
         preview_host=classified.preview_host,
         preview_authority=authority,
         target=target,
+        location_prefix=location_prefix,
     )
 
 

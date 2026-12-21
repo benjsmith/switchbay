@@ -121,6 +121,7 @@ class PreviewRuntime:
             remote_preview_origins=(ts.preview_origin,) if ts is not None else (),
             remote_switchbay_origins=(ts.ui_origin,) if ts is not None else (),
             trusted_proxy=ts.trusted_proxy if ts is not None else None,
+            allowed_tailscale_users=ts.allowed_users if ts is not None else (),
         )
 
     def remember_workspace(self, workspace: Path) -> str:

@@ -2349,5 +2349,8 @@ def run(
     except KeyboardInterrupt:
         pass
     finally:
+        if tailscale is not None and tailscale.active:
+            from .tailscale_serve import deactivate_tailscale_serve
+            deactivate_tailscale_serve(tailscale)
         service.clear_daemon_pid()
     return 0

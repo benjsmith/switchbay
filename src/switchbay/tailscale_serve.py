@@ -19,6 +19,8 @@ Environment (all optional; remote serve stays off until enabled):
 - ``SWITCHBAY_TAILSCALE_UI_PORT`` — default ``8443``
 - ``SWITCHBAY_TAILSCALE_PREVIEW_PORT`` — default ``8444`` (the tailnet
   HTTPS port, not the loopback preview listener)
+- ``SWITCHBAY_TAILSCALE_USERS`` — optional comma-separated logins.
+  Empty means any non-empty tailnet login is accepted.
 - ``SWITCHBAY_TAILSCALE_FUNNEL`` — any enabling value is refused
 """
 
@@ -51,6 +53,7 @@ ENV_HOSTNAME = "SWITCHBAY_TAILSCALE_HOSTNAME"
 ENV_TAILNET = "SWITCHBAY_TAILSCALE_TAILNET"
 ENV_UI_PORT = "SWITCHBAY_TAILSCALE_UI_PORT"
 ENV_PREVIEW_PORT = "SWITCHBAY_TAILSCALE_PREVIEW_PORT"
+ENV_USERS = "SWITCHBAY_TAILSCALE_USERS"
 ENV_FUNNEL = "SWITCHBAY_TAILSCALE_FUNNEL"
 
 _ENABLE_VALUES = frozenset({"1", "true", "on", "yes"})
@@ -76,6 +79,7 @@ class TailscaleServeConfig:
     daemon_port: int = DEFAULT_DAEMON_PORT
     local_preview_port: int = DEFAULT_PREVIEW_PORT
     active: bool = False
+    allowed_users: tuple[str, ...] = ()
     trusted_proxy: Callable[[Any], bool] | None = None
 
     def __post_init__(self) -> None:
@@ -152,6 +156,11 @@ def _dns_label(label: str) -> bool:
 
 
 def _require_port(port: object, name: str) -> int:
+    if name == "local_preview_port" and port == 0:
+        raise TailscaleServeError(
+            "Tailscale Serve needs a fixed preview listener port; "
+            "ephemeral port 0 cannot be published on the tailnet"
+        )
     if isinstance(port, bool) or not isinstance(port, int) or port < 1 or port > 65535:
         raise TailscaleServeError(f"invalid {name}: {port!r}")
     return port
@@ -205,7 +214,24 @@ def config_from_environ(
         ),
         daemon_port=_require_port(int(daemon_port), "daemon_port"),
         local_preview_port=_require_port(preview_listener, "local_preview_port"),
+        allowed_users=_users_from_env(source),
     )
+
+
+def _users_from_env(env: Mapping[str, str]) -> tuple[str, ...]:
+    from .tailscale_identity import valid_login
+
+    raw = str(env.get(ENV_USERS) or "")
+    users: list[str] = []
+    for part in raw.split(","):
+        item = part.strip().lower()
+        if not item:
+            continue
+        if not valid_login(item):
+            raise TailscaleServeError(f"invalid Tailscale user login: {part.strip()!r}")
+        if item not in users:
+            users.append(item)
+    return tuple(users)
 
 
 def config_from_spec(
@@ -392,17 +418,15 @@ def assert_tailnet_only(
     daemon_port: int = DEFAULT_DAEMON_PORT,
 ) -> None:
     """Raise when Funnel is on for either Serve port, or preview proxies to the daemon."""
-    ours = {int(ui_port), int(preview_port)}
+    del ui_port
     for block in _funnel_blocks(status):
         for key, enabled in block.items():
             if not enabled:
                 continue
-            port = _port_of_key(str(key))
-            if port is None or port in ours:
-                raise TailscaleFunnelRefused(
-                    f"Tailscale Funnel is enabled for {key}; "
-                    "Switch Bay refuses Funnel on Serve ports"
-                )
+            raise TailscaleFunnelRefused(
+                f"Tailscale Funnel is enabled for {key}; "
+                "Switch Bay refuses Funnel on any port"
+            )
     _assert_preview_proxy_not_daemon(
         status, preview_port=preview_port, daemon_port=daemon_port,
     )
@@ -537,6 +561,54 @@ def _read_serve_status() -> Mapping[str, Any] | None:
     return None
 
 
+def serve_off_argv(serve_port: int) -> list[str]:
+    """Turn off one Switch Bay Serve port. Never a Funnel command."""
+    _require_port(serve_port, "serve_port")
+    argv = ["tailscale", "serve", f"--https={serve_port}", "off"]
+    assert_serve_argv(argv)
+    return argv
+
+
+def deactivate_tailscale_serve(
+    config: TailscaleServeConfig,
+    *,
+    run: Callable[[list[str]], int] | None = None,
+) -> None:
+    """Remove the UI and preview Serve mappings this process published."""
+    runner = run if run is not None else _run_argv
+    for port in (config.ui_port, config.preview_serve_port):
+        command = serve_off_argv(port)
+        code = runner(command)
+        if code != 0:
+            log.warning("tailscale serve off exited %s for port %s", code, port)
+
+
+def _status_allows_serve(
+    status: Mapping[str, Any] | None,
+    config: TailscaleServeConfig,
+) -> bool:
+    if not isinstance(status, Mapping):
+        log.warning("tailscale serve status unavailable; remote serve stays off")
+        return False
+    try:
+        assert_tailnet_only(
+            status,
+            ui_port=config.ui_port,
+            preview_port=config.preview_serve_port,
+            daemon_port=config.daemon_port,
+        )
+    except TailscaleFunnelRefused:
+        log.error(
+            "Tailscale Funnel is enabled; remote serve stays off and "
+            "no Serve mapping is left published"
+        )
+        return False
+    except TailscaleServeError as exc:
+        log.error("tailscale serve status rejected: %s", exc)
+        return False
+    return True
+
+
 def activate_tailscale_serve(
     *,
     daemon_port: int,
@@ -547,10 +619,11 @@ def activate_tailscale_serve(
 ) -> TailscaleServeConfig | None:
     """Apply tailnet Serve when enabled.
 
-    Funnel configuration raises. A missing ``tailscale`` binary, a
-    failed command, or Funnel already enabled in ``serve status`` leaves
-    Serve inactive (local UI still runs) instead of publishing a public
-    Funnel endpoint.
+    Funnel configuration raises. Status is read before any mapping is
+    applied. Funnel already on any port refuses without publishing.
+    Funnel found after apply tears the Switch Bay mappings down. A
+    missing ``tailscale`` binary or a failed command leaves Serve
+    inactive so the local UI still runs.
     """
     config = config_from_environ(
         env,
@@ -561,31 +634,20 @@ def activate_tailscale_serve(
         return None
     commands = serve_plan(config)
     runner = run if run is not None else _run_argv
+    reader = status_reader if status_reader is not None else _read_serve_status
+    if not _status_allows_serve(reader(), config):
+        return replace(config, active=False)
+    applied = False
     for command in commands:
         code = runner(command)
         if code != 0:
             log.warning("tailscale serve exited %s for %s", code, command)
+            if applied:
+                deactivate_tailscale_serve(config, run=runner)
             return replace(config, active=False)
-    reader = status_reader if status_reader is not None else _read_serve_status
-    status = reader()
-    if not isinstance(status, Mapping):
-        log.warning("tailscale serve status unavailable; remote serve stays off")
-        return replace(config, active=False)
-    try:
-        assert_tailnet_only(
-            status,
-            ui_port=config.ui_port,
-            preview_port=config.preview_serve_port,
-            daemon_port=config.daemon_port,
-        )
-    except TailscaleFunnelRefused:
-        log.error(
-            "Tailscale Funnel is enabled on a Switch Bay Serve port; "
-            "remote serve stays off"
-        )
-        return replace(config, active=False)
-    except TailscaleServeError as exc:
-        log.error("tailscale serve status rejected: %s", exc)
+        applied = True
+    if not _status_allows_serve(reader(), config):
+        deactivate_tailscale_serve(config, run=runner)
         return replace(config, active=False)
     log.info(
         "tailscale serve ui=%s preview=%s",

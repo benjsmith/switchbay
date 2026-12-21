@@ -174,11 +174,12 @@ def test_serve_status_with_funnel_on_either_port_is_refused():
         ui_port=8443,
         preview_port=8444,
     )
-    assert_tailnet_only(
-        {"AllowFunnel": {f"{HOST}:443": True}},
-        ui_port=8443,
-        preview_port=8444,
-    )
+    with pytest.raises(TailscaleFunnelRefused):
+        assert_tailnet_only(
+            {"AllowFunnel": {f"{HOST}:443": True}},
+            ui_port=8443,
+            preview_port=8444,
+        )
 
 
 def test_preview_status_must_not_proxy_to_the_daemon():
@@ -245,6 +246,19 @@ def test_magic_dns_host_and_remote_preview_paths():
             "SWITCHBAY_TAILSCALE_SERVE": "1",
             "SWITCHBAY_TAILSCALE_UI_PORT": "nope",
         })
+    with pytest.raises(TailscaleServeError, match="ephemeral port 0"):
+        config_from_environ(
+            _env(),
+            daemon_port=8765,
+            local_preview_port=0,
+        )
+    allowed = config_from_environ(
+        _env(SWITCHBAY_TAILSCALE_USERS="ada@example.com, Grace@github"),
+        daemon_port=8765,
+        local_preview_port=8769,
+    )
+    assert allowed is not None
+    assert allowed.allowed_users == ("ada@example.com", "grace@github")
 
 
 def test_activate_applies_serve_and_stays_inactive_when_funnel_is_already_on():
@@ -263,9 +277,33 @@ def test_activate_applies_serve_and_stays_inactive_when_funnel_is_already_on():
         status_reader=lambda: {"AllowFunnel": {f"{HOST}:8443": True}},
     )
     assert inactive is not None and inactive.active is False
-    assert calls == [
-        ["tailscale", "serve", "--bg", "--https=8443", "http://127.0.0.1:8765"],
-        ["tailscale", "serve", "--bg", "--https=8444", "http://127.0.0.1:8769"],
+    assert calls == []
+
+    published = {"on": False}
+
+    def status_after_apply():
+        if published["on"]:
+            return {"AllowFunnel": {f"{HOST}:8444": True}}
+        return {}
+
+    def run_and_publish(argv: list[str]) -> int:
+        assert_serve_argv(argv)
+        calls.append(list(argv))
+        if argv[-1] != "off":
+            published["on"] = True
+        return 0
+
+    torn_down = activate_tailscale_serve(
+        daemon_port=8765,
+        local_preview_port=8769,
+        env=_env(),
+        run=run_and_publish,
+        status_reader=status_after_apply,
+    )
+    assert torn_down is not None and torn_down.active is False
+    assert calls[-2:] == [
+        ["tailscale", "serve", "--https=8443", "off"],
+        ["tailscale", "serve", "--https=8444", "off"],
     ]
     assert all("funnel" not in part.lower() for command in calls for part in command)
 

@@ -24,6 +24,7 @@ from .preview_security import (
     strip_daemon_cookies,
     upstream_host_header,
 )
+from .preview_remote import rewrite_remote_location
 from .preview_proxy_types import (
     HtmlTransform,
     PreviewRoute,
@@ -171,6 +172,15 @@ def copy_response_headers(
     return out
 
 
+def _rewrite_location(headers: CIMultiDict[str], prefix: str) -> None:
+    if not prefix:
+        return
+    location = headers.get("Location")
+    if not location:
+        return
+    headers["Location"] = rewrite_remote_location(location, prefix)
+
+
 def upstream_url(upstream_base: str, path: str, query: str) -> str:
     rel = path if path.startswith("/") else "/" + path
     url = f"{upstream_base}{rel}"
@@ -214,6 +224,7 @@ async def proxy_http(
     preview_host: str,
     preview_authority: str,
     target: PreviewTarget,
+    location_prefix: str = "",
 ) -> web.StreamResponse:
     session = session_of(request)
     url = upstream_url(upstream_base, route.upstream_path, request.query_string)
@@ -240,6 +251,7 @@ async def proxy_http(
                 preview_host=preview_host,
                 permissions_policy=target.permissions_policy,
             )
+            _rewrite_location(resp_headers, location_prefix)
             content_type = (upstream.headers.get("Content-Type") or "").split(";")[0]
             if (
                 transform is not None

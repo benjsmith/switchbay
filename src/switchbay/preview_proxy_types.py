@@ -106,6 +106,7 @@ class PreviewProxyConfig:
     remote_path_port: int = 0
     # Test seam. None means "the connecting process must be tailscaled".
     trusted_proxy: Callable[[Any], bool] | None = None
+    allowed_tailscale_users: tuple[str, ...] = ()
     workspace_lookup: Callable[[str], Path | None] | None = None
 
 
