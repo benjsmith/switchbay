@@ -48,6 +48,7 @@ _RESERVED_USER_KINDS = frozenset({
     "univer",
     "vega",
     "sketch",
+    "overview",
     "projects",
     "agents",
     "schedules",

@@ -3,6 +3,30 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-21 — v0.40.0
+
+**Migration:** none. Existing wiki workspaces keep Graph (or Intro) as
+the landing tab. Plain workspaces open on Overview.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Overview is the default landing tab for a plain workspace.** It
+  shows the folder name, resolved path, and current git branch, plus
+  preview servers, active runs, and wiki status. Enable Wiki turns
+  wiki scaffolding on. Start Preview explains that preview servers
+  will appear here once a manifest is configured. Open Editor launches
+  the workspace in the IDE chosen in Settings → Workspace. Wiki
+  workspaces keep their current landing tab and can still open
+  Overview.
+- **`editor.external` chooses the IDE Open Editor launches.** Presets
+  are Cursor, VS Code, Zed, Windsurf, or a custom command/URL
+  template. The daemon validates the workspace is registered and
+  starts the editor without a shell.
+
 ## 2026-12-21 — v0.39.0
 
 **Migration:** plain folders now open as `plain` workspaces with the

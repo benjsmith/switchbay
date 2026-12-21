@@ -328,7 +328,13 @@ def _compose_mode(workspace: Path) -> dict[str, Any]:
                 break
         injected = {**dt, "source": dt.get("source") or "core"}
         if anchor is None:
-            tabs.append(injected)
+            # The first default tab has no earlier anchor. Insert it
+            # leftmost so a newly added landing tab (Overview on a
+            # plain workspace) is not appended after Projects/Agents.
+            if i == 0:
+                tabs.insert(0, injected)
+            else:
+                tabs.append(injected)
         else:
             tabs.insert(anchor, injected)
         pinned_ids.add(tid)

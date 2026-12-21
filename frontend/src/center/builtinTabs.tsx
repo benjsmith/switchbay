@@ -43,6 +43,7 @@ const ReportDocTab = lazy(() => import("../widgets/library/ReportDocTab"));
 const ThrustersTab = lazy(() => import("../widgets/thrusters/ThrustersTab"));
 const OwidTab = lazy(() => import("../widgets/owid/OwidTab"));
 const HistoryTab = lazy(() => import("../widgets/history/HistoryTab"));
+const OverviewTab = lazy(() => import("../widgets/overview/OverviewTab"));
 
 /** Graph = Curiosity Engine's own viewer, mounted through /embed/ce. */
 const GraphAdapter: TabComponent = () => <CeGraphSurface />;
@@ -110,6 +111,7 @@ export function registerBuiltinTabs(): void {
   // OWID pack browse tab (Our World in Data → import → plot).
   registerTabKind("owid", (() => <OwidTab />) as TabComponent, { bare: true });
   registerTabKind("history", (() => <HistoryTab />) as TabComponent, { bare: true });
+  registerTabKind("overview", (() => <OverviewTab />) as TabComponent, { bare: true });
   // Generic pack-supplied file-browser tab kind. Packs (e.g.
   // libreoffice → Slides / Docs / Sheets) declare `kind:
   // "pack.file-list"` with a payload of extensions + a route

@@ -390,10 +390,13 @@ def test_pick_chief_pair_honors_local_picker(tmp_path, monkeypatch):
 def test_denied_models_are_global_by_default(tmp_path, monkeypatch):
     store: dict = {"orchestration_denied_models": ["global/old"]}
     monkeypatch.setattr("switchbay.app_settings.load", lambda: dict(store))
-    monkeypatch.setattr(
-        "switchbay.app_settings.save",
-        lambda data: store.clear() or store.update(data),
-    )
+    def _update(mutator):
+        data = dict(store)
+        result = mutator(data)
+        store.clear()
+        store.update(data)
+        return result
+    monkeypatch.setattr("switchbay.app_settings.update", _update)
     a = tmp_path / "a"
     b = tmp_path / "b"
     assert policy.get_denied_models(a) == ["global/old"]
@@ -440,10 +443,13 @@ def test_set_model_allowed_keeps_last(monkeypatch):
     monkeypatch.setattr(
         "switchbay.app_settings.load", lambda: dict(store),
     )
-    monkeypatch.setattr(
-        "switchbay.app_settings.save",
-        lambda data: store.clear() or store.update(data),
-    )
+    def _update(mutator):
+        data = dict(store)
+        result = mutator(data)
+        store.clear()
+        store.update(data)
+        return result
+    monkeypatch.setattr("switchbay.app_settings.update", _update)
     monkeypatch.setattr(
         policy, "list_orchestrator_catalog",
         lambda **k: [

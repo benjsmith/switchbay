@@ -156,13 +156,13 @@ def set_rung(
         modestore.update(workspace, mutate)
         return
     # global
-    data = app_settings.load()
-    me = dict(data.get("micro_edits") or {}) if isinstance(data.get("micro_edits"), dict) else {}
-    me["rung"] = rung
-    if mark_feedback:
-        me["feedback_shown"] = True
-    data["micro_edits"] = me
-    app_settings.save(data)
+    def mutate(data: dict) -> None:
+        me = dict(data.get("micro_edits") or {}) if isinstance(data.get("micro_edits"), dict) else {}
+        me["rung"] = rung
+        if mark_feedback:
+            me["feedback_shown"] = True
+        data["micro_edits"] = me
+    app_settings.update(mutate)
 
 
 def mark_feedback_shown(
@@ -321,10 +321,10 @@ def set_micro_model(
         return me
 
     if scope == "global":
-        data = app_settings.load()
-        data["micro_edits"] = _apply(
-            data.get("micro_edits") if isinstance(data.get("micro_edits"), dict) else {})
-        app_settings.save(data)
+        def mutate_global(data: dict) -> None:
+            data["micro_edits"] = _apply(
+                data.get("micro_edits") if isinstance(data.get("micro_edits"), dict) else {})
+        app_settings.update(mutate_global)
         return
     # workspace scope → mode.json
     def mutate(mode: dict) -> None:
@@ -415,11 +415,11 @@ def parse_slash_args(args: str) -> tuple[str, Any]:
 
 def reset_feedback(workspace: Path) -> None:
     """Allow the calibration card to show again (global + workspace)."""
-    data = app_settings.load()
-    me = dict(data.get("micro_edits") or {}) if isinstance(data.get("micro_edits"), dict) else {}
-    me["feedback_shown"] = False
-    data["micro_edits"] = me
-    app_settings.save(data)
+    def mutate_global(data: dict) -> None:
+        me = dict(data.get("micro_edits") or {}) if isinstance(data.get("micro_edits"), dict) else {}
+        me["feedback_shown"] = False
+        data["micro_edits"] = me
+    app_settings.update(mutate_global)
     if modestore.existing_mode_path(workspace) is not None:
         def mutate(mode: dict) -> None:
             wme = dict(mode.get("micro_edits") or {}) if isinstance(mode.get("micro_edits"), dict) else {}

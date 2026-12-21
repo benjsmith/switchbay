@@ -18,6 +18,7 @@ const RESERVED_USER_KINDS = new Set([
   "univer",
   "vega",
   "sketch",
+  "overview",
   "projects",
   "agents",
   "schedules",
