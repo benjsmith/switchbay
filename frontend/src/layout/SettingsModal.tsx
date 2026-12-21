@@ -9,6 +9,7 @@ import LocalVoicePanel from "./LocalVoicePanel";
 import ThreadSyncSettings from "./ThreadSyncSettings";
 import OrchModelAllowlist from "../widgets/agents/OrchModelAllowlist";
 import { refreshEmbedSettings } from "../widgets/embed/useProxiedSkillEmbeds";
+import { wikiEnabled, wikiToggleBody } from "../lib/wikiMode";
 
 type ProviderInfo = {
   auth_flow?: string;
@@ -4685,7 +4686,7 @@ function WorkspaceWikiPanel({ open }: { open: boolean }) {
   }, [open, reload]);
 
   if (!body) return null;
-  const wikiOn = body.wiki?.enabled !== false && body.workspace_kind !== "plain";
+  const wikiOn = wikiEnabled(body);
   const unpinned = Array.isArray(body.unpinned_wiki_tabs) ? body.unpinned_wiki_tabs : [];
 
   const setWiki = async (enabled: boolean) => {
@@ -4695,7 +4696,7 @@ function WorkspaceWikiPanel({ open }: { open: boolean }) {
       const r = await fetch("/api/workspaces/wiki", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled }),
+        body: JSON.stringify(wikiToggleBody(enabled)),
       });
       const b = await r.json().catch(() => ({}));
       if (!r.ok) {
@@ -4794,7 +4795,7 @@ function WikiHealthPanel({ open }: { open: boolean }) {
       const modeRes = await fetch("/api/mode");
       if (modeRes.ok) {
         const mode = (await modeRes.json()) as WorkspaceModeBody;
-        const enabled = !(mode?.wiki && mode.wiki.enabled === false);
+        const enabled = wikiEnabled(mode);
         setWikiOn(enabled);
         if (!enabled) {
           setBody(null);

@@ -3,6 +3,34 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-21 — v0.39.0
+
+**Migration:** plain folders now open as `plain` workspaces with the
+wiki off. A folder that already has `wiki/`, or an existing legacy
+`<workspace>/.workbench/mode.json`, still resolves to `wiki` so current
+wiki workspaces keep their tabs and chrome. New `mode.json` writes go
+to the machine-local state dir unless that legacy file is already
+present.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Wiki scaffolding is opt-in.** Opening or adding a folder no longer
+  runs Curiosity Engine `setup.sh`. Settings → Wiki can turn the wiki
+  on or off. Turning it off hides wiki tabs and wiki chrome and leaves
+  any wiki files on disk. Graph, Editor, Table, Sheet, Plot, Sketch,
+  and Library can be pinned back on a plain workspace.
+
+### Changed
+
+- **Plain workspaces start with Projects and Agents.** Wiki-oriented
+  tabs stay unpinned until you pin them or enable the wiki.
+- **`mode.json` defaults to the machine-local state dir.** Opening a
+  coding folder no longer writes that file into the repository.
+
 ## 2026-12-21 — v0.38.3
 
 **Migration:** none. Sharing stays off until you set a sync server

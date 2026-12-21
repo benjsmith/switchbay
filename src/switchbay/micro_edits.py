@@ -146,17 +146,14 @@ def set_rung(
         _save_thread_prefs(workspace, data)
         return
     if scope == "workspace":
-        mode = modestore.load_for_write(workspace)
-        if mode is None:
-            mode = modestore.load(workspace)
-        if not isinstance(mode, dict):
-            mode = modestore.load(workspace)
-        me = dict(mode.get("micro_edits") or {}) if isinstance(mode.get("micro_edits"), dict) else {}
-        me["rung"] = rung
-        if mark_feedback:
-            me["feedback_shown"] = True
-        mode["micro_edits"] = me
-        modestore.save(workspace, mode)
+        def mutate(mode: dict) -> None:
+            me = dict(mode.get("micro_edits") or {}) if isinstance(mode.get("micro_edits"), dict) else {}
+            me["rung"] = rung
+            if mark_feedback:
+                me["feedback_shown"] = True
+            mode["micro_edits"] = me
+
+        modestore.update(workspace, mutate)
         return
     # global
     data = app_settings.load()
@@ -330,13 +327,11 @@ def set_micro_model(
         app_settings.save(data)
         return
     # workspace scope → mode.json
-    mode = modestore.load_for_write(workspace)
-    if mode is None:
-        mode = modestore.load(workspace)
-    mode = dict(mode) if isinstance(mode, dict) else modestore.load(workspace)
-    mode["micro_edits"] = _apply(
-        mode.get("micro_edits") if isinstance(mode.get("micro_edits"), dict) else {})
-    modestore.save(workspace, mode)
+    def mutate(mode: dict) -> None:
+        mode["micro_edits"] = _apply(
+            mode.get("micro_edits") if isinstance(mode.get("micro_edits"), dict) else {})
+
+    modestore.update(workspace, mutate)
 
 
 def clear_micro_models(scope: Scope, workspace: Path) -> None:
@@ -425,14 +420,13 @@ def reset_feedback(workspace: Path) -> None:
     me["feedback_shown"] = False
     data["micro_edits"] = me
     app_settings.save(data)
-    path = modestore.existing_mode_path(workspace)
-    if path is not None:
-        mode = modestore.load_for_write(workspace)
-        if isinstance(mode, dict):
+    if modestore.existing_mode_path(workspace) is not None:
+        def mutate(mode: dict) -> None:
             wme = dict(mode.get("micro_edits") or {}) if isinstance(mode.get("micro_edits"), dict) else {}
             wme["feedback_shown"] = False
             mode["micro_edits"] = wme
-            modestore.save(workspace, mode)
+
+        modestore.update(workspace, mutate, create=False)
 
 
 def new_feedback_id() -> str:

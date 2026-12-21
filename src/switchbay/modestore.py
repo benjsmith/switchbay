@@ -73,6 +73,8 @@ from __future__ import annotations
 import copy
 import json
 import threading
+import weakref
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -125,24 +127,44 @@ PLAIN_DEFAULT_MODE: dict[str, Any] = {
 }
 
 
-_MODE_LOCKS: dict[str, threading.Lock] = {}
+class ModeFileUnreadable(Exception):
+    """Raised when mode.json exists but cannot be parsed as an object."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        super().__init__(f"mode.json unreadable: {self.path}")
+
+
+class SkipWrite:
+    """Return from an ``update`` mutator to skip the atomic write."""
+
+    def __init__(self, value: Any = None):
+        self.value = value
+
+
+MISSING = object()
+
+_MODE_LOCKS: weakref.WeakValueDictionary[str, threading.RLock] = (
+    weakref.WeakValueDictionary()
+)
 _MODE_LOCKS_GUARD = threading.Lock()
 
 
 def _workspace_key(workspace: Path) -> str:
-    try:
-        return str(Path(workspace).expanduser().resolve())
-    except OSError:
-        return str(Path(workspace).expanduser())
+    return str(Path(workspace).expanduser().resolve())
 
 
-def mode_lock(workspace: Path) -> threading.Lock:
-    """Per-workspace lock for mode.json read-modify-write."""
+def mode_lock(workspace: Path) -> threading.RLock:
+    """Per-workspace lock for mode.json read-modify-write.
+
+    Callers must keep the returned lock referenced for the whole
+    critical section. ``update()`` does that.
+    """
     key = _workspace_key(workspace)
     with _MODE_LOCKS_GUARD:
         lock = _MODE_LOCKS.get(key)
         if lock is None:
-            lock = threading.Lock()
+            lock = threading.RLock()
             _MODE_LOCKS[key] = lock
         return lock
 
@@ -301,42 +323,86 @@ def load(workspace: Path) -> dict[str, Any]:
     return _apply_kind_fields(workspace, data)
 
 
-def save(workspace: Path, data: dict[str, Any]) -> Path:
-    """Persist mode.json atomically under the workspace lock.
-
-    Writes the legacy in-repo file when it already exists; otherwise
-    writes to the machine-local state dir. Returns the path written.
-    """
+def _write_unlocked(workspace: Path, data: dict[str, Any]) -> Path:
     if not isinstance(data, dict):
         raise TypeError("mode.json payload must be a dict")
     payload = copy.deepcopy(data)
     _apply_kind_fields(workspace, payload)
     path = mode_write_path(workspace)
-    with mode_lock(workspace):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        atomicio.write_json_atomic(path, payload)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomicio.write_json_atomic(path, payload)
     return path
 
 
-def load_for_write(workspace: Path) -> dict[str, Any] | None:
+def save(workspace: Path, data: dict[str, Any]) -> Path:
+    """Persist a complete mode.json document atomically.
+
+    Read-modify-write callers must use ``update()`` so the lock covers
+    load, mutation, and write. This helper only serializes the write.
+    """
+    lock = mode_lock(workspace)
+    with lock:
+        return _write_unlocked(workspace, data)
+
+
+def _seed_tabs_if_needed(workspace: Path, data: dict[str, Any]) -> dict[str, Any]:
+    if "tabs" not in data or not isinstance(data.get("tabs"), list):
+        seeded = load(workspace)
+        data = {**seeded, **data, "tabs": list(seeded.get("tabs") or [])}
+    return data
+
+
+def load_for_write(workspace: Path) -> dict[str, Any]:
     """Load a mutable mode dict for a write.
 
-    Missing file → default for this workspace kind. Unreadable file →
-    None so callers can refuse the write.
+    Missing file → default for this workspace kind. Unreadable file
+    raises ``ModeFileUnreadable``. Prefer ``update()`` for mutations.
     """
     path = existing_mode_path(workspace)
     if path is None:
         return load(workspace)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ModeFileUnreadable(path) from exc
     if not isinstance(data, dict):
-        return None
-    if "tabs" not in data or not isinstance(data.get("tabs"), list):
-        seeded = load(workspace)
-        data = {**seeded, **data, "tabs": list(seeded.get("tabs") or [])}
-    return data
+        raise ModeFileUnreadable(path)
+    return _seed_tabs_if_needed(workspace, data)
+
+
+def update(
+    workspace: Path,
+    mutator: Callable[[dict[str, Any]], Any],
+    *,
+    create: bool = True,
+) -> Any:
+    """Load, mutate, and atomically write mode.json under one lock.
+
+    ``mutator`` receives a mutable dict and returns the caller result.
+    Returning ``SkipWrite(value)`` skips the write. Missing file with
+    ``create=False`` returns ``MISSING`` without writing. Corrupt JSON
+    raises ``ModeFileUnreadable`` and leaves the file untouched.
+    """
+    lock = mode_lock(workspace)
+    with lock:
+        path = existing_mode_path(workspace)
+        if path is None:
+            if not create:
+                return MISSING
+            data = load(workspace)
+        else:
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ModeFileUnreadable(path) from exc
+            if not isinstance(raw, dict):
+                raise ModeFileUnreadable(path)
+            data = _seed_tabs_if_needed(workspace, copy.deepcopy(raw))
+        result = mutator(data)
+        if isinstance(result, SkipWrite):
+            return result.value
+        _write_unlocked(workspace, data)
+        return result
 
 
 _DROPPED_TAB_KINDS = frozenset({"slides", "schedules"})
@@ -455,13 +521,12 @@ def set_ladder(
     mode.json if it didn't exist (preserving the rest of DEFAULT_MODE).
     Returns the saved ladder so callers don't have to re-load."""
     sanitised = sanitize_ladder(ladder)
-    current = load_for_write(workspace)
-    if current is None:
-        current = default_mode_for(workspace)
-        current["model_ladder"] = {}
-    current["model_ladder"] = sanitised
-    save(workspace, current)
-    return sanitised
+
+    def mutate(current: dict[str, Any]) -> dict[str, dict[str, str]]:
+        current["model_ladder"] = sanitised
+        return sanitised
+
+    return update(workspace, mutate)
 
 
 def _tab_ids(tabs: list[Any]) -> set[str]:
@@ -474,9 +539,14 @@ def _tab_ids(tabs: list[Any]) -> set[str]:
 
 def _ensure_wiki_default_tabs(tabs: list[Any]) -> list[Any]:
     """Put wiki-oriented core tabs back in DEFAULT_MODE order."""
+    default_ids = [
+        str(t.get("id"))
+        for t in DEFAULT_MODE.get("tabs", [])
+        if isinstance(t, dict) and t.get("id")
+    ]
     present = _tab_ids(tabs)
     out = list(tabs)
-    for dt in DEFAULT_MODE.get("tabs", []):
+    for index, dt in enumerate(DEFAULT_MODE.get("tabs", [])):
         if not isinstance(dt, dict):
             continue
         tid = str(dt.get("id") or "")
@@ -484,21 +554,8 @@ def _ensure_wiki_default_tabs(tabs: list[Any]) -> list[Any]:
             continue
         if tid not in WIKI_ORIENTED_TAB_IDS and tid not in {"projects", "agents"}:
             continue
-        # Insert before the first later default tab that is present.
+        later = set(default_ids[index + 1 :])
         insert_at = len(out)
-        seen_self = False
-        default_ids = [
-            str(t.get("id"))
-            for t in DEFAULT_MODE.get("tabs", [])
-            if isinstance(t, dict) and t.get("id")
-        ]
-        later = set()
-        for did in default_ids:
-            if did == tid:
-                seen_self = True
-                continue
-            if seen_self:
-                later.add(did)
         for i, existing in enumerate(out):
             if isinstance(existing, dict) and str(existing.get("id") or "") in later:
                 insert_at = i
@@ -524,24 +581,24 @@ def set_wiki_enabled(workspace: Path, enabled: bool) -> dict[str, Any]:
     restores wiki-oriented default tabs. Disabling sets both to plain
     and unpins wiki-oriented tabs. Existing wiki files stay on disk.
     """
-    current = load_for_write(workspace)
-    if current is None:
-        current = load(workspace)
-    tabs = current.get("tabs")
-    if not isinstance(tabs, list):
-        tabs = list(default_mode_for(workspace, current).get("tabs") or [])
-    if enabled:
-        current["tabs"] = _ensure_wiki_default_tabs(tabs)
-    else:
-        current["tabs"] = _normalize_tabs(_strip_wiki_oriented_tabs(tabs))
-    current["workspace_kind"] = (
-        WORKSPACE_KIND_WIKI if enabled else WORKSPACE_KIND_PLAIN
-    )
-    wiki = current.get("wiki")
-    wiki_obj = dict(wiki) if isinstance(wiki, dict) else {}
-    wiki_obj["enabled"] = bool(enabled)
-    current["wiki"] = wiki_obj
-    save(workspace, current)
+    def mutate(current: dict[str, Any]) -> dict[str, Any]:
+        tabs = current.get("tabs")
+        if not isinstance(tabs, list):
+            tabs = list(default_mode_for(workspace, current).get("tabs") or [])
+        if enabled:
+            current["tabs"] = _ensure_wiki_default_tabs(tabs)
+        else:
+            current["tabs"] = _normalize_tabs(_strip_wiki_oriented_tabs(tabs))
+        current["workspace_kind"] = (
+            WORKSPACE_KIND_WIKI if enabled else WORKSPACE_KIND_PLAIN
+        )
+        wiki = current.get("wiki")
+        wiki_obj = dict(wiki) if isinstance(wiki, dict) else {}
+        wiki_obj["enabled"] = bool(enabled)
+        current["wiki"] = wiki_obj
+        return current
+
+    update(workspace, mutate)
     return load(workspace)
 
 
@@ -557,21 +614,19 @@ def pin_core_tab(workspace: Path, tab_id: str) -> dict[str, Any] | None:
     )
     if spec is None:
         return None
-    current = load_for_write(workspace)
-    if current is None:
-        return None
-    tabs = current.get("tabs")
-    if not isinstance(tabs, list):
-        tabs = []
-    if tid in _tab_ids(tabs):
-        current["tabs"] = tabs
-        save(workspace, current)
+
+    def mutate(current: dict[str, Any]) -> Any:
+        tabs = current.get("tabs")
+        if not isinstance(tabs, list):
+            tabs = []
+        if tid in _tab_ids(tabs):
+            return SkipWrite(copy.deepcopy(spec))
+        tabs = list(tabs)
+        tabs.append(copy.deepcopy(spec))
+        current["tabs"] = _normalize_tabs(tabs)
         return copy.deepcopy(spec)
-    tabs = list(tabs)
-    tabs.append(copy.deepcopy(spec))
-    current["tabs"] = _normalize_tabs(tabs)
-    save(workspace, current)
-    return copy.deepcopy(spec)
+
+    return update(workspace, mutate)
 
 
 def unpin_core_tab(workspace: Path, tab_id: str) -> bool:
@@ -581,21 +636,21 @@ def unpin_core_tab(workspace: Path, tab_id: str) -> bool:
     tid = str(tab_id or "").strip()
     if tid not in WIKI_ORIENTED_TAB_IDS:
         return False
-    current = load_for_write(workspace)
-    if current is None:
-        return False
-    tabs = current.get("tabs")
-    if not isinstance(tabs, list):
-        return False
-    kept = [
-        t for t in tabs
-        if not (isinstance(t, dict) and str(t.get("id") or "") == tid)
-    ]
-    if len(kept) == len(tabs):
-        return False
-    current["tabs"] = kept
-    save(workspace, current)
-    return True
+    def mutate(current: dict[str, Any]) -> Any:
+        tabs = current.get("tabs")
+        if not isinstance(tabs, list):
+            return SkipWrite(False)
+        kept = [
+            t for t in tabs
+            if not (isinstance(t, dict) and str(t.get("id") or "") == tid)
+        ]
+        if len(kept) == len(tabs):
+            return SkipWrite(False)
+        current["tabs"] = kept
+        return True
+
+    result = update(workspace, mutate, create=False)
+    return False if result is MISSING else bool(result)
 
 
 def resolve_for_difficulty(

@@ -37,6 +37,7 @@ import { setFocusedThreadId } from "./lib/focusedThread";
 import { SelectionProvider } from "./selection/SelectionContext";
 import "./palette.css";    // theme vars + wiki-type palette + shared markdown view
 import { refreshEmbedSettings, useCeGraph } from "./widgets/embed/useProxiedSkillEmbeds";
+import { dropWikiHealthEntries, shouldFetchWikiHealthPending, wikiIsOff } from "./lib/wikiMode";
 import { resetCeEmbedSession } from "./widgets/embed/ceEmbedSession";
 import type { GraphData } from "./lib/graphTypes";
 import Walkthrough, { maybeAutoStartWalkthrough } from "./walkthrough/Walkthrough";
@@ -860,7 +861,6 @@ export default function App() {
         setActiveTab((cur) => cur ?? msg.mode.tabs[0]?.id ?? null);
         setSelectionLocal(msg.selection);   // restore persisted selection
         const text = `connected · ${msg.workspace} · mode: ${msg.mode.name} · ${msg.mode.tabs.length} tabs`;
-        const wikiOff = !!(msg.mode?.wiki && msg.mode.wiki.enabled === false);
         if (switched) {
           // Drop the previous workspace's live bubbles immediately —
           // waiting for hydrate left a window where foreign deltas
@@ -868,9 +868,7 @@ export default function App() {
           setEntries([{ id: ++idRef.current, source: "system", text }]);
         } else {
           setEntries((prev) => {
-            const kept = wikiOff
-              ? prev.filter((e) => e.source !== "wiki_health")
-              : prev;
+            const kept = dropWikiHealthEntries(prev, msg.mode);
             // Belt-and-braces: don't append another "connected …" line if
             // the previous entry was already an identical one (covers
             // sequential reconnects after a daemon restart).
@@ -2467,7 +2465,7 @@ export default function App() {
           .then((r) => (r.ok ? r.json() : null))
           .then((modeBody: Mode | null) => {
             if (seq !== hydrateSeqRef.current) return null;
-            if (modeBody?.wiki && modeBody.wiki.enabled === false) return null;
+            if (!shouldFetchWikiHealthPending(modeBody)) return null;
             return fetch("/api/wiki-health/pending");
           })
           .then((r) => (r && r.ok ? r.json() : null))
@@ -2896,9 +2894,8 @@ export default function App() {
   // Derived (not an entry, so reconnect/re-hydration can't wipe it):
   // when the active workspace has no built wiki/graph, pin a one-click
   // "set up the wiki + run the curator" action in the rail.
-  const wikiOff = mode.wiki?.enabled === false || mode.workspace_kind === "plain";
   const noWikiAction =
-    !wikiOff && graphError && /no wiki|viewer\.sh|build failed/i.test(graphError)
+    !wikiIsOff(mode) && graphError && /no wiki|viewer\.sh|build failed/i.test(graphError)
       ? {
           text: "No wiki is set up in this workspace yet.",
           label: "Set up wiki + run curator",

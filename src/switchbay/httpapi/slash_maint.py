@@ -87,7 +87,14 @@ async def _handle_setup_wiki(
     ok, output = await cebridge.setup(workspace)
     if ok:
         from switchbay import modestore
-        await asyncio.to_thread(modestore.set_wiki_enabled, workspace, True)
+        try:
+            await asyncio.to_thread(modestore.set_wiki_enabled, workspace, True)
+        except modestore.ModeFileUnreadable as exc:
+            await _daemon_ns._broadcast(app, protocol.notice(
+                f"Wiki setup wrote files but mode.json is unreadable: {exc.path}",
+                kind="error",
+            ))
+            return
     if not ok:
         await _daemon_ns._broadcast(app, protocol.notice(
             f"Wiki setup failed: {output[-400:]}", kind="error",

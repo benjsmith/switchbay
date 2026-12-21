@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from switchbay import daemon, modestore, statedir, workspaces
+from switchbay import daemon, modestore, statedir, thread_modes, workspaces
 from switchbay.httpapi.workspace_files import _compose_mode
 
 
@@ -291,3 +291,164 @@ async def test_api_mode_wiki_toggle_and_pin(home: Path, monkeypatch) -> None:
             assert WIKI_TAB_IDS.isdisjoint(_tab_ids(mode))
             assert (ws / "wiki" / "index.md").read_text(encoding="utf-8") == "# Wiki\n"
             assert (ws / "notes.txt").is_file()
+
+
+def test_concurrent_pin_core_tab_keeps_every_tab(tmp_path: Path) -> None:
+    import threading
+
+    ws = tmp_path / "plain"
+    ws.mkdir()
+    tab_ids = [
+        "graph", "editor", "table", "spreadsheet", "plot", "sketch", "library",
+    ]
+    errors: list[BaseException] = []
+
+    def pin(tab_id: str) -> None:
+        try:
+            modestore.pin_core_tab(ws, tab_id)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    for _ in range(5):
+        # Fresh workspace each run so a leftover pin cannot hide a loss.
+        if modestore.state_mode_path(ws).exists():
+            modestore.state_mode_path(ws).unlink()
+        threads = [threading.Thread(target=pin, args=(tid,)) for tid in tab_ids]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert errors == []
+        ids = set(_tab_ids(modestore.load(ws)))
+        assert set(tab_ids) <= ids, ids
+
+
+def test_corrupt_mode_json_is_preserved(tmp_path: Path) -> None:
+    ws = tmp_path / "plain"
+    ws.mkdir()
+    path = modestore.state_mode_path(ws)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    corrupt = "{not json"
+    path.write_text(corrupt, encoding="utf-8")
+
+    with pytest.raises(modestore.ModeFileUnreadable):
+        modestore.set_wiki_enabled(ws, True)
+    assert path.read_text(encoding="utf-8") == corrupt
+
+    with pytest.raises(modestore.ModeFileUnreadable):
+        modestore.pin_core_tab(ws, "graph")
+    assert path.read_text(encoding="utf-8") == corrupt
+
+    with pytest.raises(modestore.ModeFileUnreadable):
+        modestore.set_ladder(ws, {
+            "normal": {"provider": "anthropic", "model": "claude-sonnet-4-6"},
+        })
+    assert path.read_text(encoding="utf-8") == corrupt
+
+
+def test_pin_already_pinned_does_not_create_mode_file(tmp_path: Path) -> None:
+    ws = tmp_path / "wiki-ws"
+    (ws / "wiki").mkdir(parents=True)
+    assert modestore.existing_mode_path(ws) is None
+    pinned = modestore.pin_core_tab(ws, "graph")
+    assert pinned is not None
+    assert modestore.existing_mode_path(ws) is None
+
+
+def test_thread_modes_path_stable_across_wiki_toggle(tmp_path: Path) -> None:
+    ws = tmp_path / "plain"
+    ws.mkdir()
+    thread_modes.put(
+        ws, "thread-a", {"web": True, "browser": False, "computer": False},
+        update_last=True,
+    )
+    first = thread_modes._path(ws)
+    assert first == statedir.workspace_state_dir(ws) / "state" / "thread-modes.json"
+    assert first.is_file()
+    assert not (ws / ".workbench" / "state" / "thread-modes.json").exists()
+
+    (ws / "wiki").mkdir()
+    modestore.set_wiki_enabled(ws, True)
+    assert thread_modes._path(ws) == first
+    assert thread_modes.get(ws, "thread-a") == {
+        "web": True, "browser": False, "computer": False,
+    }
+
+    modestore.set_wiki_enabled(ws, False)
+    assert thread_modes._path(ws) == first
+    assert thread_modes.get(ws, "thread-a")["web"] is True
+
+
+def test_thread_modes_keeps_legacy_file(tmp_path: Path) -> None:
+    ws = tmp_path / "legacy"
+    legacy = ws / ".workbench" / "state" / "thread-modes.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(json.dumps({
+        "new_threads_start_off": False,
+        "last": None,
+        "threads": {
+            "old": {"web": True, "browser": False, "computer": False},
+        },
+    }), encoding="utf-8")
+    assert thread_modes._path(ws) == legacy
+    assert thread_modes.get(ws, "old")["web"] is True
+
+
+@pytest.mark.asyncio
+async def test_api_wiki_toggle_rejects_non_boolean(
+    home: Path, monkeypatch,
+) -> None:
+    ws = home / "plain-bool"
+    ws.mkdir()
+    setup_calls: list[Path] = []
+
+    async def fake_setup(path: Path):
+        setup_calls.append(Path(path))
+        (Path(path) / "wiki").mkdir(exist_ok=True)
+        return True, "ok"
+
+    monkeypatch.setattr(
+        "switchbay.httpapi.workspaces_open.cebridge.setup", fake_setup,
+    )
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            for value in ("false", 0, None, "true"):
+                resp = await client.post(
+                    "/api/workspaces/wiki", json={"enabled": value},
+                )
+                assert resp.status == 400, value
+                body = await resp.json()
+                assert "boolean" in body["error"]
+            mode = await (await client.get("/api/mode")).json()
+            assert mode["wiki"]["enabled"] is False
+    assert setup_calls == []
+    assert not (ws / "wiki").exists()
+
+
+@pytest.mark.asyncio
+async def test_api_corrupt_mode_json_returns_409(home: Path) -> None:
+    ws = home / "plain-corrupt"
+    ws.mkdir()
+    path = modestore.state_mode_path(ws)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json", encoding="utf-8")
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            toggle = await client.post(
+                "/api/workspaces/wiki", json={"enabled": False},
+            )
+            assert toggle.status == 409
+            pin = await client.post("/api/tabs/pin", json={"id": "graph"})
+            assert pin.status == 409
+            ladder = await client.post(
+                "/api/llm/ladder",
+                json={"ladder": {"normal": {
+                    "provider": "anthropic", "model": "claude-sonnet-4-6",
+                }}},
+            )
+            assert ladder.status == 409
+    assert path.read_text(encoding="utf-8") == "{not json"

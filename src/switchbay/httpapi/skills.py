@@ -565,7 +565,13 @@ async def handle_ladder_post(request: web.Request) -> web.Response:
     if scope == "global":
         saved = await asyncio.to_thread(modestore.set_global_ladder, raw)
     else:
-        saved = await asyncio.to_thread(modestore.set_ladder, workspace, raw)
+        try:
+            saved = await asyncio.to_thread(modestore.set_ladder, workspace, raw)
+        except modestore.ModeFileUnreadable as exc:
+            return web.json_response(
+                {"error": "mode.json unreadable", "path": str(exc.path)},
+                status=409,
+            )
     return web.json_response({
         "scope": scope,
         "saved": saved,

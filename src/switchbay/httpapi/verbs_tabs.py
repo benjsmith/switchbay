@@ -284,7 +284,13 @@ async def handle_tab_pin(request: web.Request) -> web.Response:
     if not tab_id:
         return web.json_response({"error": "id required"}, status=400)
     workspace: Path = request.app["workspace"]
-    tab = await asyncio.to_thread(modestore.pin_core_tab, workspace, tab_id)
+    try:
+        tab = await asyncio.to_thread(modestore.pin_core_tab, workspace, tab_id)
+    except modestore.ModeFileUnreadable as exc:
+        return web.json_response(
+            {"error": "mode.json unreadable", "path": str(exc.path)},
+            status=409,
+        )
     if tab is None:
         return web.json_response({"error": "unknown core tab"}, status=400)
     await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
@@ -301,7 +307,13 @@ async def handle_tab_unpin(request: web.Request) -> web.Response:
     if not tab_id:
         return web.json_response({"error": "id required"}, status=400)
     workspace: Path = request.app["workspace"]
-    ok = await asyncio.to_thread(modestore.unpin_core_tab, workspace, tab_id)
+    try:
+        ok = await asyncio.to_thread(modestore.unpin_core_tab, workspace, tab_id)
+    except modestore.ModeFileUnreadable as exc:
+        return web.json_response(
+            {"error": "mode.json unreadable", "path": str(exc.path)},
+            status=409,
+        )
     if not ok:
         return web.json_response({"error": "tab is not pinned"}, status=400)
     await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))

@@ -279,7 +279,7 @@ def _compose_mode(workspace: Path) -> dict[str, Any]:
     `core`; the user-extended ones get `user` by convention if
     they don't already carry a source field."""
     mode = modestore.load(workspace)
-    wiki_on = bool((mode.get("wiki") or {}).get("enabled")) if isinstance(mode.get("wiki"), dict) else modestore.wiki_enabled(workspace)
+    wiki_on = bool(mode["wiki"]["enabled"])
     raw_tabs = list(mode.get("tabs") or [])
     tabs: list[dict[str, Any]] = []
     for t in raw_tabs:

@@ -85,7 +85,13 @@ async def handle_workspaces_add(request: web.Request) -> web.Response:
             return web.json_response(
                 {"error": "setup.sh failed", "detail": output}, status=500
             )
-        await asyncio.to_thread(modestore.set_wiki_enabled, path, True)
+        try:
+            await asyncio.to_thread(modestore.set_wiki_enabled, path, True)
+        except modestore.ModeFileUnreadable as exc:
+            return web.json_response(
+                {"error": "mode.json unreadable", "path": str(exc.path)},
+                status=409,
+            )
 
     await _daemon_ns._activate(request.app, path)
     return web.json_response({"ok": True, "workspaces": workspaces.load()})
@@ -104,15 +110,45 @@ async def handle_workspace_wiki_set(request: web.Request) -> web.Response:
         return web.json_response({"error": "invalid json"}, status=400)
     if not isinstance(body, dict) or "enabled" not in body:
         return web.json_response({"error": "enabled required"}, status=400)
-    enabled = bool(body.get("enabled"))
+    enabled = body.get("enabled")
+    if not isinstance(enabled, bool):
+        return web.json_response(
+            {"error": "enabled must be a JSON boolean"}, status=400,
+        )
     workspace: Path = request.app["workspace"]
-    if enabled and not (workspace / "wiki").is_dir():
-        ok, output = await cebridge.setup(workspace)
-        if not ok:
-            return web.json_response(
-                {"error": "setup.sh failed", "detail": output}, status=500
+    locks: dict[str, asyncio.Lock] = request.app.setdefault("wiki_toggle_locks", {})
+    try:
+        key = str(workspace.resolve())
+    except OSError:
+        key = str(workspace)
+    lock = locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[key] = lock
+    async with lock:
+        if enabled and not (workspace / "wiki").is_dir():
+            ok, output = await cebridge.setup(workspace)
+            if not ok:
+                return web.json_response(
+                    {"error": "setup.sh failed", "detail": output}, status=500
+                )
+        try:
+            mode = await asyncio.to_thread(
+                modestore.set_wiki_enabled, workspace, enabled,
             )
-    mode = await asyncio.to_thread(modestore.set_wiki_enabled, workspace, enabled)
+        except modestore.ModeFileUnreadable as exc:
+            return web.json_response(
+                {
+                    "error": "mode.json unreadable",
+                    "path": str(exc.path),
+                    "setup_ran": bool(enabled and (workspace / "wiki").is_dir()),
+                },
+                status=409,
+            )
+        except OSError as exc:
+            return web.json_response(
+                {"error": f"could not write mode.json: {exc}"}, status=500,
+            )
     await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
     await _daemon_ns._broadcast(request.app, protocol.files_changed())
     return web.json_response({
