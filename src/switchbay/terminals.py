@@ -39,6 +39,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from .preview_session_env import preview_session_env
+
 log = logging.getLogger("switchbay.terminals")
 
 
@@ -57,6 +59,31 @@ def pty_available() -> bool:
 # Most chunks are small; this prevents a runaway producer from
 # eating the WS frame buffer.
 _READ_CHUNK = 16 * 1024
+
+
+def session_env(
+    *,
+    cwd: Path,
+    extra_env: dict[str, str] | None = None,
+    workspace: Path | None = None,
+) -> dict[str, str]:
+    """Child environment for a built-in terminal. No daemon secrets added."""
+    env = os.environ.copy()
+    env.setdefault("TERM", "xterm-256color")
+    env.setdefault("COLORTERM", "truecolor")
+    # Marker for the user's rc: switchbay terminals are often much
+    # narrower than a full terminal app (the rail is ~45 cols), so a
+    # prompt config can key off this to render a compacted prompt
+    # (e.g. p10k: fewer segments when SWITCHBAY_TERM is set).
+    env.setdefault("SWITCHBAY_TERM", "1")
+    # Strip the venv markers we use elsewhere when spawning foreign
+    # uv projects — same env-leak gotcha that bit cebridge.py.
+    for key in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "PYTHONPATH"):
+        env.pop(key, None)
+    env.update(preview_session_env(workspace or cwd))
+    if extra_env:
+        env.update(extra_env)
+    return env
 
 
 @dataclass
@@ -109,6 +136,7 @@ def spawn(
     rows: int = 24,
     cols: int = 80,
     extra_env: dict[str, str] | None = None,
+    workspace: Path | None = None,
 ) -> TerminalSession:
     """Fork a child process attached to a fresh PTY. Returns the
     session record; caller installs `on_output` / `on_exit`
@@ -136,27 +164,17 @@ def spawn(
     else:
         argv = list(argv)
     if sys.platform == "win32":
-        return _spawn_win(cwd=cwd, argv=argv, name=name, rows=rows, cols=cols, extra_env=extra_env)
+        return _spawn_win(
+            cwd=cwd, argv=argv, name=name, rows=rows, cols=cols,
+            extra_env=extra_env, workspace=workspace,
+        )
 
     import pty  # noqa: PLC0415 — POSIX-only; lazy so Windows can import this module
     master_fd, slave_fd = pty.openpty()
     # Set initial winsize on the slave before fork so the child
     # sees the right TERM dimensions from the start.
     _set_winsize(master_fd, rows, cols)
-    env = os.environ.copy()
-    env.setdefault("TERM", "xterm-256color")
-    env.setdefault("COLORTERM", "truecolor")
-    # Marker for the user's rc: switchbay terminals are often much
-    # narrower than a full terminal app (the rail is ~45 cols), so a
-    # prompt config can key off this to render a compacted prompt
-    # (e.g. p10k: fewer segments when SWITCHBAY_TERM is set).
-    env.setdefault("SWITCHBAY_TERM", "1")
-    # Strip the venv markers we use elsewhere when spawning foreign
-    # uv projects — same env-leak gotcha that bit cebridge.py.
-    for k in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "PYTHONPATH"):
-        env.pop(k, None)
-    if extra_env:
-        env.update(extra_env)
+    env = session_env(cwd=cwd, extra_env=extra_env, workspace=workspace)
 
     # Readiness pipe: the parent MUST NOT signal this child until it
     # has detached from our signal machinery below. Signalling earlier
@@ -250,16 +268,10 @@ def _spawn_win(
     rows: int,
     cols: int,
     extra_env: dict[str, str] | None,
+    workspace: Path | None = None,
 ) -> TerminalSession:
     from . import terminals_win
-    env = os.environ.copy()
-    env.setdefault("TERM", "xterm-256color")
-    env.setdefault("COLORTERM", "truecolor")
-    env.setdefault("SWITCHBAY_TERM", "1")
-    for k in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "PYTHONPATH"):
-        env.pop(k, None)
-    if extra_env:
-        env.update(extra_env)
+    env = session_env(cwd=cwd, extra_env=extra_env, workspace=workspace)
     con = terminals_win.spawn_conpty(cwd=cwd, argv=argv, env=env, rows=rows, cols=cols)
     sid = uuid.uuid4().hex[:10]
     session = TerminalSession(

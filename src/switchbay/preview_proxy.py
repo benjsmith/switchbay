@@ -51,6 +51,12 @@ from .preview_security import (
     reject_preview_origins_middleware,
     stamp_security_headers,
 )
+from .preview_errors import (
+    attach_error_bridge_transform,
+    handle_preview_error_ingest,
+    is_preview_error_ingest_path,
+    lookup_ingest_workspace,
+)
 from .preview_static import StaticPreviewServer
 from .preview_proxy_types import (
     CONFIG_KEY,
@@ -296,10 +302,14 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
     if isinstance(classified, web.Response):
         return classified
 
+    if is_preview_error_ingest_path(request.path):
+        return await _handle_error_ingest(request, classified.label)
+
     resolved = resolve_preview_target(request, classified.label)
     if isinstance(resolved, web.Response):
         return resolved
     route, target = resolved
+    target = _with_error_bridge(request, classified.label, route.server_id, target)
 
     if route.redirect_to and not is_websocket_upgrade(request):
         location = route.redirect_to
@@ -337,6 +347,39 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
         preview_host=classified.preview_host,
         preview_authority=authority,
         target=target,
+    )
+
+
+async def _handle_error_ingest(request: web.Request, label: str) -> web.StreamResponse:
+    cfg = config_of(request)
+    workspace = lookup_ingest_workspace(label, cfg.workspace_lookup)
+    if workspace is None:
+        return plain_response(404, "Not Found")
+    return await handle_preview_error_ingest(
+        request,
+        workspace,
+        daemon_port=cfg.daemon_port,
+    )
+
+
+def _with_error_bridge(
+    request: web.Request,
+    label: str,
+    server_id: str,
+    target: PreviewTarget,
+) -> PreviewTarget:
+    cfg = config_of(request)
+    workspace = lookup_ingest_workspace(label, cfg.workspace_lookup)
+    transform = attach_error_bridge_transform(
+        target.html_transform, workspace, server_id
+    )
+    if transform is target.html_transform:
+        return target
+    return PreviewTarget(
+        upstream_url=target.upstream_url,
+        state=target.state,
+        permissions_policy=target.permissions_policy,
+        html_transform=transform,
     )
 
 

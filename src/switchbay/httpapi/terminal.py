@@ -151,6 +151,7 @@ async def _spawn_pty_for_thread(
         cwd=spawn_cwd, argv=argv, name=name,
         rows=rows or hint[0], cols=spawn_cols,
         extra_env=_compact_prompt_env(spawn_cols),
+        workspace=workspace,
     )
     sessions[session.id] = session
     run_id = f"pty-{session.id}"
