@@ -658,6 +658,70 @@ async def test_stop_all_aborts_in_flight_start(workspace: Path):
     await sup.aclose()
 
 
+async def test_cancelled_waiting_start_does_not_stop_owner(
+    supervisor: PreviewSupervisor, workspace: Path,
+):
+    spec = _spec(
+        env={"READY_DELAY": "1.2"},
+        start_timeout_seconds=8.0,
+        stop_grace_seconds=0.6,
+    )
+    owner = asyncio.create_task(supervisor.start(workspace, spec))
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline and supervisor.status(workspace, "web").state != ServerState.STARTING:
+        await asyncio.sleep(0.05)
+    assert supervisor.status(workspace, "web").state == ServerState.STARTING
+    waiter = asyncio.create_task(supervisor.start(workspace, spec))
+    await asyncio.sleep(0.1)
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    started = await owner
+    assert started.state == ServerState.RUNNING
+    pid = started.pid
+    await asyncio.sleep(0.4)
+    status = supervisor.status(workspace, "web")
+    assert status.state == ServerState.RUNNING
+    assert pid and preview.pid_alive(pid)
+    await supervisor.stop(workspace, "web")
+
+
+async def test_concurrent_start_does_not_clear_stop_abort(workspace: Path):
+    sup = PreviewSupervisor()
+    spec = _spec(
+        argv=_python_argv(SLEEPER, "30"),
+        start_timeout_seconds=8.0,
+        stop_grace_seconds=0.5,
+    )
+    starter = asyncio.create_task(sup.start(workspace, spec))
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline and not load_registry():
+        await asyncio.sleep(0.05)
+    assert load_registry()
+    stopper = asyncio.create_task(sup.stop(workspace, "web"))
+    await asyncio.sleep(0.05)
+    waiter = asyncio.create_task(sup.start(workspace, spec))
+    started = time.monotonic()
+    stopped = await stopper
+    elapsed = time.monotonic() - started
+    assert elapsed < 3.0, f"stop waited {elapsed:.2f}s after a concurrent start"
+    assert stopped.state == ServerState.STOPPED
+    starter_result = await starter
+    assert starter_result.state in {ServerState.STOPPED, ServerState.FAILED, ServerState.RUNNING}
+    if not waiter.done():
+        waiter.cancel()
+        try:
+            await waiter
+        except (asyncio.CancelledError, PreviewSupervisorError):
+            pass
+    else:
+        try:
+            await waiter
+        except (PreviewSupervisorError, asyncio.CancelledError):
+            pass
+    await sup.aclose()
+
+
 async def test_env_files_cannot_override_supervisor_port(
     supervisor: PreviewSupervisor, workspace: Path, tmp_path: Path,
 ):

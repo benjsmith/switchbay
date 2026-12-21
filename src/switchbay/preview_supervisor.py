@@ -125,9 +125,11 @@ class PreviewSupervisor:
         if live is None:
             live = LiveServer(spec=parsed, workspace=ws, workspace_key=key)
             self._servers[(key, parsed.id)] = live
-        live.start_abort.clear()
+        owned = False
         try:
             async with live.lock:
+                owned = True
+                live.start_abort.clear()
                 live.spec = parsed
                 runtime = live.runtime
                 if (
@@ -143,12 +145,15 @@ class PreviewSupervisor:
                 await self._start_locked(live)
                 return self._snapshot(live)
         except asyncio.CancelledError:
-            await asyncio.shield(
-                self._cleanup_after_interrupt(live, failed=False, error="start cancelled")
-            )
+            if owned:
+                await asyncio.shield(
+                    self._cleanup_after_interrupt(
+                        live, failed=False, error="start cancelled",
+                    )
+                )
             raise
         except Exception as exc:
-            if live.state == ServerState.STARTING:
+            if owned and live.state == ServerState.STARTING:
                 await self._cleanup_after_interrupt(live, failed=True, error=str(exc))
             raise
 
@@ -171,23 +176,26 @@ class PreviewSupervisor:
         live = self._servers.get((key, sid))
         if live is None:
             raise PreviewSupervisorError(f"preview server {sid} is not registered")
-        live.start_abort.clear()
+        owned = False
         try:
             async with live.lock:
+                owned = True
+                live.start_abort.clear()
                 spec = live.spec
                 await self._stop_locked(live, failed=False, error=None)
                 live.spec = spec
                 await self._start_locked(live)
                 return self._snapshot(live)
         except asyncio.CancelledError:
-            await asyncio.shield(
-                self._cleanup_after_interrupt(
-                    live, failed=False, error="restart cancelled",
+            if owned:
+                await asyncio.shield(
+                    self._cleanup_after_interrupt(
+                        live, failed=False, error="restart cancelled",
+                    )
                 )
-            )
             raise
         except Exception as exc:
-            if live.state == ServerState.STARTING:
+            if owned and live.state == ServerState.STARTING:
                 await self._cleanup_after_interrupt(live, failed=True, error=str(exc))
             raise
 
@@ -346,10 +354,9 @@ class PreviewSupervisor:
                     log_tail=read_log_tail(live.workspace, live.spec.id),
                 )
 
-    async def _start_locked(self, live: LiveServer) -> None:
-        live.state = ServerState.STARTING
-        live.error = None
-        live.log_tail = None
+    def _prepare_spawn(
+        self, live: LiveServer,
+    ) -> tuple[list[str], Path, dict[str, str], RotatingLog]:
         spec = live.spec
         live.base_path = preview_base_path(spec.id, default=spec.default)
         live.port = allocate_loopback_port()
@@ -371,6 +378,16 @@ class PreviewSupervisor:
             max_bytes=self.log_max_bytes,
             backup_count=self.log_backup_count,
         )
+        return argv, cwd, env, writer
+
+    async def _spawn_and_register(
+        self,
+        live: LiveServer,
+        argv: list[str],
+        cwd: Path,
+        env: dict[str, str],
+        writer: RotatingLog,
+    ) -> ProcessRuntime:
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv,
@@ -384,7 +401,6 @@ class PreviewSupervisor:
         except OSError as exc:
             writer.close()
             raise PreviewSupervisorError(f"failed to spawn preview server: {exc}") from exc
-
         pid = proc.pid or 0
         pgid = pid
         if not _IS_WINDOWS and pid:
@@ -407,32 +423,38 @@ class PreviewSupervisor:
                 break
             await asyncio.sleep(0.01)
         runtime.pump_task = asyncio.create_task(
-            self._pump_logs(live), name=f"preview-log-{spec.id}",
+            self._pump_logs(live), name=f"preview-log-{live.spec.id}",
         )
         async with self._registry_lock:
             upsert_record({
                 "workspace_key": live.workspace_key,
-                "id": spec.id,
+                "id": live.spec.id,
                 "pid": runtime.pid,
                 "pgid": runtime.pgid,
                 "start_time": runtime.start_time,
                 "port": live.port,
             })
+        return runtime
 
+    async def _start_locked(self, live: LiveServer) -> None:
+        live.state = ServerState.STARTING
+        live.error = None
+        live.log_tail = None
+        argv, cwd, env, writer = self._prepare_spawn(live)
+        runtime = await self._spawn_and_register(live, argv, cwd, env, writer)
         ready = await self._wait_until_ready(live)
         if live.start_abort.is_set():
             await self._stop_locked(live, failed=False, error=None)
             return
         if not ready:
-            tail = read_log_tail(live.workspace, spec.id)
+            tail = read_log_tail(live.workspace, live.spec.id)
             reason = live.error or "preview server failed to become ready"
             await self._stop_locked(live, failed=True, error=reason, log_tail=tail)
             return
-
         live.state = ServerState.RUNNING
         live.last_activity = self._clock()
         runtime.watch_task = asyncio.create_task(
-            self._watch_exit(live), name=f"preview-watch-{spec.id}",
+            self._watch_exit(live), name=f"preview-watch-{live.spec.id}",
         )
         self._ensure_idle_reaper()
 
