@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import time
 from pathlib import Path
 
 import pytest
@@ -91,6 +93,21 @@ def test_preview_label_truncates_to_dns_limit(tmp_path: Path):
     assert preview_proxy._DNS_LABEL_RE.fullmatch(label)
 
 
+def test_preview_label_non_ascii_and_symbols_fallback(tmp_path: Path):
+    unicode_ws = tmp_path / "日本語"
+    unicode_ws.mkdir()
+    label = preview_proxy.preview_label_for_workspace(unicode_ws)
+    digest = hashlib.sha256(str(unicode_ws.resolve()).encode("utf-8")).hexdigest()[:8]
+    assert label == f"ws-{digest}"
+    assert preview_proxy._DNS_LABEL_RE.fullmatch(label)
+
+    symbols = tmp_path / "@@@"
+    symbols.mkdir()
+    symbol_label = preview_proxy.preview_label_for_workspace(symbols)
+    symbol_digest = hashlib.sha256(str(symbols.resolve()).encode("utf-8")).hexdigest()[:8]
+    assert symbol_label == f"ws-{symbol_digest}"
+
+
 # ── Origin helper ────────────────────────────────────────────────────
 
 
@@ -104,6 +121,7 @@ def test_is_preview_origin_matches_workspace_localhost():
         "https://preview.example:443",
         remote_preview_origins=("https://preview.example:443",),
     )
+    assert preview_proxy.is_preview_origin("http://a.b.localhost:8769")
 
 
 # ── Listener: Host checks, routing, headers, cookies, WS ─────────────
@@ -399,6 +417,15 @@ async def test_daemon_session_cookies_are_not_forwarded(preview_stack):
     forwarded = preview_stack["seen"]["default_cookie"]
     assert forwarded == "app=ok"
 
+    resp = await _get(
+        preview_stack,
+        "/cookie-in",
+        headers={"Cookie": "session=abc; foo=1"},
+    )
+    assert resp.status == 200
+    await resp.release()
+    assert preview_stack["seen"]["default_cookie"] == "session=abc; foo=1"
+
 
 @pytest.mark.asyncio
 async def test_permissions_policy_override(preview_stack):
@@ -430,6 +457,7 @@ async def test_stopped_server_returns_placeholder(preview_stack):
     assert resp.status == 503
     body = await resp.text()
     assert "stopped" in body
+    assert "companion preview server down" in body
     _assert_mandatory_headers(resp)
     await resp.release()
 
@@ -535,3 +563,212 @@ async def test_static_preview_server_serves_index_and_blocks_traversal(tmp_path:
             assert encoded.status == 404
     finally:
         await server.stop()
+
+
+# ── Regression tests for review defects 1–7 ───────────────────────────
+
+
+async def _proxy_with_upstream(handler_setup, *, target_kwargs=None, server_id="default"):
+    up_app = web.Application()
+    handler_setup(up_app)
+    up_server = await _start_upstream(up_app)
+    resolver = DictPreviewResolver()
+    kwargs = {"upstream_url": _upstream_origin(up_server), "state": "running"}
+    if target_kwargs:
+        kwargs.update(target_kwargs)
+    resolver.set_server("reg-label", server_id, PreviewTarget(**kwargs))
+    if server_id != "default":
+        resolver.set_server(
+            "reg-label",
+            "default",
+            PreviewTarget(upstream_url=_upstream_origin(up_server), state="running"),
+        )
+    proxy = PreviewProxy(resolver, PreviewProxyConfig(port=0))
+    port = await proxy.start()
+    session = ClientSession()
+    return {
+        "session": session,
+        "port": port,
+        "proxy": proxy,
+        "up_server": up_server,
+        "host": f"reg-label.localhost:{port}",
+    }
+
+
+async def _close_reg(stack) -> None:
+    await stack["session"].close()
+    await stack["proxy"].stop()
+    await stack["up_server"].close()
+
+
+@pytest.mark.asyncio
+async def test_websocket_subprotocol_and_extensions_are_negotiated():
+    async def ws_handler(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(protocols=("vite-hmr",), compress=True)
+        await ws.prepare(request)
+        async for msg in ws:
+            if msg.type == WSMsgType.TEXT:
+                await ws.send_str("echo:" + msg.data)
+            elif msg.type == WSMsgType.CLOSE:
+                break
+        return ws
+
+    def setup(app: web.Application) -> None:
+        app.router.add_get("/hmr", ws_handler)
+
+    stack = await _proxy_with_upstream(setup)
+    try:
+        async with stack["session"].ws_connect(
+            f"http://127.0.0.1:{stack['port']}/hmr",
+            headers={"Host": stack["host"]},
+            protocols=("vite-hmr",),
+            compress=15,
+        ) as ws:
+            assert ws.protocol == "vite-hmr"
+            await ws.send_str("vite")
+            msg = await ws.receive(timeout=5)
+            assert msg.type == WSMsgType.TEXT
+            assert msg.data == "echo:vite"
+    finally:
+        await _close_reg(stack)
+
+
+@pytest.mark.asyncio
+async def test_preview_proxy_stop_closes_open_websockets_promptly():
+    async def ws_handler(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        async for _msg in ws:
+            pass
+        return ws
+
+    def setup(app: web.Application) -> None:
+        app.router.add_get("/hold", ws_handler)
+
+    stack = await _proxy_with_upstream(setup)
+    ws = await stack["session"].ws_connect(
+        f"http://127.0.0.1:{stack['port']}/hold",
+        headers={"Host": stack["host"]},
+    )
+    started = time.monotonic()
+    await stack["proxy"].stop()
+    elapsed = time.monotonic() - started
+    assert elapsed < 5.0
+    await ws.close()
+    await stack["session"].close()
+    await stack["up_server"].close()
+
+
+@pytest.mark.asyncio
+async def test_upstream_client_error_returns_failed_placeholder():
+    def setup(app: web.Application) -> None:
+        async def ok(_request: web.Request) -> web.Response:
+            return web.Response(text="ok")
+
+        app.router.add_get("/ok", ok)
+
+    stack = await _proxy_with_upstream(setup, server_id="telemetry")
+    await stack["up_server"].close()
+    try:
+        resp = await stack["session"].get(
+            f"http://127.0.0.1:{stack['port']}/_sb/telemetry/ok",
+            headers={"Host": stack["host"]},
+        )
+        assert resp.status == 503
+        body = await resp.text()
+        assert "failed" in body
+        assert "companion preview server telemetry" in body
+        _assert_mandatory_headers(resp)
+        await resp.release()
+    finally:
+        await stack["session"].close()
+        await stack["proxy"].stop()
+
+
+@pytest.mark.asyncio
+async def test_post_forwards_content_length():
+    seen: dict[str, str | None] = {}
+
+    async def post_handler(request: web.Request) -> web.Response:
+        seen["content_length"] = request.headers.get("Content-Length")
+        seen["transfer_encoding"] = request.headers.get("Transfer-Encoding")
+        body = await request.read()
+        return web.Response(text=body.decode("utf-8"))
+
+    def setup(app: web.Application) -> None:
+        app.router.add_post("/submit", post_handler)
+
+    stack = await _proxy_with_upstream(setup)
+    try:
+        resp = await stack["session"].post(
+            f"http://127.0.0.1:{stack['port']}/submit",
+            data=b"hello",
+            headers={"Host": stack["host"], "Content-Length": "5"},
+        )
+        assert resp.status == 200
+        assert await resp.text() == "hello"
+        assert seen["content_length"] == "5"
+        assert seen.get("transfer_encoding") in (None, "")
+    finally:
+        await _close_reg(stack)
+
+
+@pytest.mark.asyncio
+async def test_html_transform_decompresses_gzip_upstream():
+    async def gz_handler(_request: web.Request) -> web.Response:
+        raw = b"<html>hello</html>"
+        return web.Response(
+            body=gzip.compress(raw),
+            headers={
+                "Content-Type": "text/html",
+                "Content-Encoding": "gzip",
+            },
+        )
+
+    def setup(app: web.Application) -> None:
+        app.router.add_get("/page", gz_handler)
+
+    stack = await _proxy_with_upstream(
+        setup,
+        target_kwargs={"html_transform": lambda html: html.replace("hello", "world")},
+    )
+    try:
+        resp = await stack["session"].get(
+            f"http://127.0.0.1:{stack['port']}/page",
+            headers={"Host": stack["host"], "Accept-Encoding": "gzip"},
+        )
+        assert resp.status == 200
+        body = await resp.text()
+        assert "world" in body
+        assert "hello" not in body
+        encoding = (resp.headers.get("Content-Encoding") or "").lower()
+        assert encoding in ("", "identity")
+    finally:
+        await _close_reg(stack)
+
+
+@pytest.mark.asyncio
+async def test_multiple_upstream_csp_headers_are_preserved():
+    async def csp_handler(_request: web.Request) -> web.Response:
+        resp = web.Response(text="<html>csp</html>", content_type="text/html")
+        resp.headers.add("Content-Security-Policy", "default-src 'none'")
+        resp.headers.add("Content-Security-Policy", "frame-ancestors *")
+        return resp
+
+    def setup(app: web.Application) -> None:
+        app.router.add_get("/csp2", csp_handler)
+
+    stack = await _proxy_with_upstream(setup)
+    try:
+        resp = await stack["session"].get(
+            f"http://127.0.0.1:{stack['port']}/csp2",
+            headers={"Host": stack["host"]},
+        )
+        assert resp.status == 200
+        joined = " ".join(resp.headers.getall("Content-Security-Policy"))
+        assert "default-src 'none'" in joined
+        assert "*" not in joined.split("frame-ancestors", 1)[-1]
+        _assert_mandatory_headers(resp)
+        await resp.release()
+    finally:
+        await _close_reg(stack)
