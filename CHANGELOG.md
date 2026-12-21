@@ -3,6 +3,48 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-21 — v0.38.2
+
+**Migration:** none. Sharing stays off until you set a sync server
+URL, or until an admin file sets one.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Fixed
+
+- **Switching workspaces is immediate.** The rail and chat switch to
+  the new workspace at once and load its threads, wiki, and settings
+  in the background, with rollback to the previous workspace if the
+  switch fails. Each page load uses its own client id, the daemon
+  caps client sequencing, a failed switch restores the earlier
+  transcript, and a late thread-list response no longer overwrites
+  the thread you already opened.
+- **Zen and Power keep their split layout during a wiki rebuild.**
+  Toggling between Zen and Power no longer tears down the
+  curiosity-engine embed, so a large wiki is not reloaded each time.
+  The host layout stays locked while the embed's stylesheet is
+  loaded, and the graph canvas is re-measured after the mode
+  changes. Zen keeps its 50/50 split and Power its rail.
+- **The Settings dialog is readable, and the speech model dropdown
+  is never empty.** The dropdown listed no models whenever download
+  was locked, before provider policy loaded, or without the voice
+  extra. It now always lists the pinned Whisper models with their
+  installed or not-installed status. The dialog is wide enough for
+  the Engine and Speech model controls, and its sections (Models,
+  Voice, Agents, Workspace, Sharing) have jump buttons. Admin and
+  enterprise gating is unchanged.
+- **Wiki health "Fix in the background" no longer fails with a 404.**
+  With the graph open, the embed's fetch shim sent
+  `/api/wiki-health/decide` to the embedded wiki, which returned
+  Not Found. `/api/wiki-health`, `/api/curate-cap`,
+  `/api/curate-usage`, `/api/voice`, `/api/thread-sync`,
+  `/api/act`, and `/api/exports` are now reserved for the daemon,
+  and a test fails if a daemon `/api/*` route is not reserved.
+- **The Atlas is no longer blank on a large wiki.** This ships with
+  curiosity-engine v1.11.2.
+
 ## 2026-12-20 — v0.38.1
 
 **Migration:** none. Sharing stays off until you set a sync server
