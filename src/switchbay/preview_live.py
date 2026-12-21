@@ -23,6 +23,9 @@ class ProcessRuntime:
     log_writer: RotatingLog
     pump_task: asyncio.Task[None] | None = None
     watch_task: asyncio.Task[None] | None = None
+    # Registry fsync. Runs beside the readiness probe so a slow Windows
+    # write cannot hide a server that is already listening.
+    persist_task: asyncio.Task[None] | None = None
 
 
 @dataclass
