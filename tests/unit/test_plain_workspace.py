@@ -8,6 +8,7 @@ exists.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -218,6 +219,13 @@ async def test_api_add_plain_folder_writes_nothing_inside(
             assert resp.status == 200
             body = await resp.json()
             assert body["ok"] is True
+
+            # Hydrate creates the destination thread; that must not
+            # write into the plain workspace folder either.
+            for _ in range(40):
+                if not app.get("workspace_hydrating"):
+                    break
+                await asyncio.sleep(0.05)
 
             mode_resp = await client.get("/api/mode")
             assert mode_resp.status == 200

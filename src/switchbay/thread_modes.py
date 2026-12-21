@@ -88,7 +88,19 @@ def _lock_for(workspace: Path) -> threading.RLock:
 
 
 def _path(workspace: Path) -> Path:
-    return workspace / ".workbench" / "state" / FILE_NAME
+    """Per-thread Web/Browser/Computer switches.
+
+    Existing in-repo files stay in place. A plain workspace writes the
+    machine-local state dir so opening a coding folder does not dirty
+    git status.
+    """
+    legacy = Path(workspace) / ".workbench" / "state" / FILE_NAME
+    if legacy.is_file():
+        return legacy
+    from . import modestore, statedir
+    if not modestore.wiki_enabled(workspace):
+        return statedir.workspace_state_dir(workspace) / "state" / FILE_NAME
+    return legacy
 
 
 def _triple(raw: Any) -> dict[str, bool] | None:
