@@ -74,6 +74,13 @@ type Props = {
   onReset: () => void;
   otherPerms?: Extract<RailEntry, { source: "permission" }>[];
   pinnedAction?: { text: string; label: string; command: string } | null;
+  runProgress?: import("../rail/runProgress").RunProgressSnap | null;
+  runSteers?: import("../rail/runProgress").SteerMsg[];
+  filesOpen?: boolean;
+  onToggleProgressFiles?: () => void;
+  onStopRun?: () => Promise<{ ok: true } | { ok: false; error: string }> | void;
+  onSteerRun?: (text: string) => Promise<{ ok: true } | { ok: false; error: string }> | void;
+  onFollowUpSteer?: (text: string) => void;
 };
 
 export default function ZenShell({
@@ -84,6 +91,8 @@ export default function ZenShell({
   hasMoreHistory, loadingOlder, onLoadOlder,
   onOpenSettings, onOpenHelp,
   onReset, otherPerms, pinnedAction,
+  runProgress = null, runSteers = [], filesOpen = false,
+  onToggleProgressFiles, onStopRun, onSteerRun, onFollowUpSteer,
 }: Props) {
   // ── Divider ────────────────────────────────────────────────────
   const [split, setSplit] = useState(readSplit);
@@ -177,6 +186,13 @@ export default function ZenShell({
       termWs={termWs}
       embedded
       onFloat={floatChat}
+      runProgress={runProgress}
+      runSteers={runSteers}
+      filesOpen={filesOpen}
+      onToggleProgressFiles={onToggleProgressFiles}
+      onStopRun={onStopRun}
+      onSteerRun={onSteerRun}
+      onFollowUpSteer={onFollowUpSteer}
     />
   );
 
@@ -204,6 +220,13 @@ export default function ZenShell({
       docked={chatDocked}
       onDock={dockChat}
       onFloat={floatChat}
+      runProgress={runProgress}
+      runSteers={runSteers}
+      filesOpen={filesOpen}
+      onToggleProgressFiles={onToggleProgressFiles}
+      onStopRun={onStopRun}
+      onSteerRun={onSteerRun}
+      onFollowUpSteer={onFollowUpSteer}
     />
   );
 

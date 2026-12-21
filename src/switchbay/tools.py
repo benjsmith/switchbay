@@ -757,17 +757,34 @@ def _run_command(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
         if not workspaces.is_within_home(cand):
             return {"ok": False, "error": "cwd must stay under the user home"}
         cwd = cand
+    from . import run_children
+    if run_children.is_cancelled():
+        return {"ok": False, "error": "run stopped"}
+    proc: subprocess.Popen[str] | None = None
     try:
-        r = subprocess.run(
-            cmd, cwd=str(cwd), capture_output=True, text=True, timeout=120,
+        proc = subprocess.Popen(
+            cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True,
             env={k: v for k, v in os.environ.items()
                  if k not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")},
+            **run_children.popen_kwargs(),
         )
-    except (OSError, subprocess.TimeoutExpired) as e:
+        run_children.register(proc)
+        try:
+            stdout, stderr = proc.communicate(timeout=120)
+        except subprocess.TimeoutExpired:
+            run_children._kill_proc(proc)  # timeout path; already off the event loop
+            stdout, stderr = proc.communicate()
+            return {"ok": False, "error": "command timed out after 120s"}
+        r_code = proc.returncode if proc.returncode is not None else 1
+    except OSError as e:
         return {"ok": False, "error": str(e)}
-    out = (r.stdout or "")[-8000:]
-    err = (r.stderr or "")[-4000:]
-    return {"ok": r.returncode == 0, "exit_code": r.returncode, "stdout": out, "stderr": err}
+    finally:
+        if proc is not None:
+            run_children.unregister(proc)
+    out = (stdout or "")[-8000:]
+    err = (stderr or "")[-4000:]
+    return {"ok": r_code == 0, "exit_code": r_code, "stdout": out, "stderr": err}
 
 
 register(Tool(

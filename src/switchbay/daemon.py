@@ -368,6 +368,13 @@ from .httpapi.run_registry import (
     handle_run_background,
     handle_run_steer,
     handle_run_cancel,
+    handle_thread_run_stop,
+    handle_thread_run_steer,
+    _thread_id_from_request,
+    cancel_run,
+    _workspace_of,
+    _thread_owned,
+    _run_owned,
     _cancel_ce_runs,
     _mark_orchestrations_cancelled,
     _mark_orchestrations_quiet,
@@ -1525,6 +1532,8 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/runs/{run_id}/steer", handle_run_steer)
     app.router.add_post("/api/runs/stop-all", handle_runs_stop_all)
     app.router.add_post("/api/runs/{run_id}/cancel", handle_run_cancel)
+    app.router.add_post("/api/threads/{thread_id}/stop", handle_thread_run_stop)
+    app.router.add_post("/api/threads/{thread_id}/steer", handle_thread_run_steer)
     app.router.add_post("/api/runs/{run_id}/background", handle_run_background)
     app.router.add_get("/api/tools", handle_tools_list)
     app.router.add_get("/api/agent_rules", handle_agent_rules_list)

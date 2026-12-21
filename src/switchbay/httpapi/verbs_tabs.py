@@ -389,7 +389,14 @@ async def handle_rail_events(request: web.Request) -> web.Response:
         active_thread = await asyncio.to_thread(
             conversations.active_thread_id, workspace,
         )
-    return web.json_response({"events": events, "thread_id": active_thread})
+    from switchbay import run_progress
+    pinned = pinned_thread or active_thread
+    return web.json_response({
+        "events": events,
+        "thread_id": active_thread,
+        "run_progress": run_progress.thread_snapshot(request.app, pinned),
+        "run_steers": run_progress.thread_steer_list(request.app, pinned),
+    })
 
 async def handle_llm_reset(request: web.Request) -> web.Response:
     """Drop any in-flight provider resume handles AND start a fresh

@@ -25,6 +25,9 @@ import {
   usePendingImages,
 } from "../rail/pendingImages";
 import { SHARED_KILL_CONFIRM, needsSharedKillConfirm } from "../lib/threadHistory";
+import RunProgressStrip from "../rail/RunProgressStrip";
+import type { RunProgressSnap, SteerMsg } from "../rail/runProgress";
+import { steerBadge } from "../rail/runProgress";
 
 // One persisted, drag-resizable height for BOTH the chat and the pty
 // view — so the box no longer jumps between a content-sized chat and a
@@ -82,6 +85,13 @@ type Props = {
   docked?: boolean;
   onDock?: () => void;
   onFloat?: () => void;
+  runProgress?: RunProgressSnap | null;
+  runSteers?: SteerMsg[];
+  filesOpen?: boolean;
+  onToggleProgressFiles?: () => void;
+  onStopRun?: () => Promise<{ ok: true } | { ok: false; error: string }> | void;
+  onSteerRun?: (text: string) => Promise<{ ok: true } | { ok: false; error: string }> | void;
+  onFollowUpSteer?: (text: string) => void;
 };
 
 type Turn = {
@@ -108,6 +118,8 @@ export default function ZenChatBox({
   ptyPromoted, onPromotePty,
   hasMoreHistory, loadingOlder, onLoadOlder,
   docked = false, onDock, onFloat,
+  runProgress = null, runSteers = [], filesOpen = false,
+  onToggleProgressFiles, onStopRun, onSteerRun, onFollowUpSteer,
 }: Props) {
   // On a phone-width window the open box would cover most of the
   // surface, so it starts as the pill. A reply or a keystroke reopens it.
@@ -117,6 +129,18 @@ export default function ZenChatBox({
   const [input, setInput] = useComposerDraft();
   const orch = useOrchestrationControl();
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const onSetInput = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ text: string; focus?: boolean }>).detail;
+      if (!detail || typeof detail.text !== "string") return;
+      setInput(detail.text);
+      if (detail.focus !== false) {
+        window.setTimeout(() => inputRef.current?.focus(), 0);
+      }
+    };
+    window.addEventListener("sy:rail-set-input", onSetInput);
+    return () => window.removeEventListener("sy:rail-set-input", onSetInput);
+  }, [setInput]);
   const responseRef = useRef<HTMLDivElement>(null);
   // Attach-a-file: same upload → `[attached: <path>]` prefix contract
   // as the Power rail (the agent reads the file via its own tools).
@@ -497,6 +521,17 @@ export default function ZenChatBox({
       data-tour="zen-chat"
     >
       {!docked && resizeHandle}
+      {focusedThreadKind !== "interactive-pty" && (
+        <RunProgressStrip
+          snap={runProgress}
+          steers={runSteers}
+          filesOpen={filesOpen}
+          onToggleFiles={() => onToggleProgressFiles?.()}
+          onStop={() => onStopRun?.()}
+          onSteer={(text) => onSteerRun?.(text)}
+          onFollowUp={(text) => onFollowUpSteer?.(text)}
+        />
+      )}
       <div className="sy-zen-chat-halves">
         <div className="sy-zen-chat-left">
           <div className="sy-zen-chat-toolrow">
@@ -746,6 +781,15 @@ function ResponseItem({ entry: e }: { entry: RailEntry }) {
   if (e.source === "provider_retry") return <ProviderRetryRow entry={e} />;
   if (e.source === "permission") return <PermissionRow entry={e} />;
   if (e.source === "reasoning") return <ReasoningRow text={e.text} />;
+  if (e.source === "steer") {
+    return (
+      <div className="sy-zen-resp-sys">
+        <span className="sy-rail-prefix" data-kind="steer">↪</span>
+        <span className="sy-zen-resp-systext">{e.text}</span>
+        <span className="sy-rail-steer-badge">{steerBadge(e.status)}</span>
+      </div>
+    );
+  }
   if (e.source === "tool") {
     return (
       <details className="sy-rail-entry sy-rail-tool sy-zen-resp-tool">

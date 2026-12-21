@@ -19,6 +19,16 @@ import { loadPackTabs } from "./center/packTabs";
 // top via loadPackTabs() (an effect below).
 registerBuiltinTabs();
 import Rail, { type RailEntry } from "./rail/Rail";
+import {
+  EMPTY_STRIP,
+  mergeHydrateSnap,
+  parseProgress,
+  parseSteer,
+  reduceStrip,
+  requestSteer,
+  requestStop,
+  type SteerMsg,
+} from "./rail/runProgress";
 import { toast } from "./lib/toast";
 import ZenShell from "./zen/ZenShell";
 import { readUiMode, type UiMode } from "./layout/ModeToggle";
@@ -181,6 +191,9 @@ export default function App() {
   const [entries, setEntries] = useState<RailEntry[]>([]);
   const entriesRef = useRef<RailEntry[]>([]);
   entriesRef.current = entries;
+  const [runStrip, setRunStrip] = useState(EMPTY_STRIP);
+  const runStripRef = useRef(runStrip);
+  runStripRef.current = runStrip;
   const workspacesStateRef = useRef(cachedInit.workspaces);
   workspacesStateRef.current = workspacesState;
   // Permission cards NOT owned by the focused thread — external CLI
@@ -891,6 +904,23 @@ export default function App() {
         setWorkspaceHydrating(stillHydrating);
         settleWorkspaceSwitch(msg.workspace, stillHydrating);
         if (!stillHydrating) switchSnapshotRef.current = null;
+        const tid = focusedThreadRef.current;
+        if (tid) {
+          void fetch(`/api/rail/events?limit=1&thread_id=${encodeURIComponent(tid)}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((body: { run_progress?: unknown; run_steers?: unknown[] } | null) => {
+              if (!body || focusedThreadRef.current !== tid) return;
+              const snap = parseProgress(body.run_progress);
+              const steers = (body.run_steers ?? []).map(parseSteer).filter((s): s is SteerMsg => s != null);
+              setRunStrip((prev) => reduceStrip(prev, {
+                type: "hydrate",
+                threadId: tid,
+                snap: mergeHydrateSnap(prev.snap, snap),
+                steers,
+              }));
+            })
+            .catch(() => { /* older daemon — strip stays as-is */ });
+        }
       } else if (msg.type === "notice") {
         if (msg.workspace && !sameWorkspace(msg.workspace, focusedWsRef.current)) return;
         if (msg.run_id && (
@@ -1263,6 +1293,40 @@ export default function App() {
         window.dispatchEvent(new CustomEvent("sy:graph-progress", {
           detail: gp,
         }));
+      } else if (msg.type === "run_progress") {
+        const snap = parseProgress(msg);
+        if (snap && (!focusedThreadRef.current || snap.thread_id === focusedThreadRef.current)) {
+          setRunStrip((prev) => reduceStrip(
+            prev.threadId ? prev : { ...prev, threadId: snap.thread_id },
+            { type: "progress", snap },
+          ));
+        }
+      } else if (msg.type === "run_steer") {
+        const steer = parseSteer(msg);
+        if (steer && (!focusedThreadRef.current || steer.thread_id === focusedThreadRef.current)) {
+          setRunStrip((prev) => reduceStrip(
+            prev.threadId ? prev : { ...prev, threadId: steer.thread_id },
+            { type: "steer", steer },
+          ));
+          setEntries((prev) => {
+            const i = prev.findIndex((e) => e.source === "steer" && e.steer_id === steer.id);
+            if (i >= 0) {
+              const cur = prev[i] as Extract<RailEntry, { source: "steer" }>;
+              const next = prev.slice();
+              const locked = cur.status === "delivered" || cur.status === "not_delivered";
+              next[i] = { ...cur, status: locked ? cur.status : steer.status, text: steer.text };
+              return next;
+            }
+            return [...prev, {
+              id: ++idRef.current,
+              source: "steer" as const,
+              text: steer.text,
+              steer_id: steer.id,
+              run_id: steer.run_id,
+              status: steer.status,
+            }];
+          });
+        }
       } else if (msg.type === "files_changed") {
         setFilesVersion((v) => v + 1);
         // Proxied Graph/Agents panels listen for this to soft-refetch /embed/*.
@@ -2406,6 +2470,7 @@ export default function App() {
     const epoch = railEpochRef.current;
     setEntries([]);
     setOldestEventId(null);
+    setRunStrip(reduceStrip(EMPTY_STRIP, { type: "hydrate", threadId: tid, snap: null, steers: [] }));
     if (!tid) {
       setHasMoreHistory(false);
       refreshPendingPerms(null, seq);
@@ -2417,9 +2482,29 @@ export default function App() {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
       })
-      .then((body: { events: RailEvent[] }) => {
+      .then((body: { events: RailEvent[]; run_progress?: unknown; run_steers?: unknown[] }) => {
         if (seq !== hydrateSeqRef.current || epoch !== railEpochRef.current) return;
-        setEntries(hydrateEvents(body.events));
+        const hydrated = hydrateEvents(body.events);
+        const steers = (body.run_steers ?? []).map(parseSteer).filter((s): s is SteerMsg => s != null);
+        const steerEntries: RailEntry[] = [];
+        for (const s of steers) {
+          if (hydrated.some((e) => e.source === "steer" && e.steer_id === s.id)) continue;
+          steerEntries.push({
+            id: ++idRef.current,
+            source: "steer",
+            text: s.text,
+            steer_id: s.id,
+            run_id: s.run_id,
+            status: s.status,
+          });
+        }
+        setEntries([...hydrated, ...steerEntries]);
+        setRunStrip((prev) => reduceStrip(prev, {
+          type: "hydrate",
+          threadId: tid,
+          snap: parseProgress(body.run_progress),
+          steers,
+        }));
         if (body.events.length > 0) {
           setOldestEventId(body.events[0]!.event_id);
           setHasMoreHistory(body.events.length >= 50);
@@ -2941,6 +3026,36 @@ export default function App() {
             onReset={onReset}
             otherPerms={otherPerms}
             pinnedAction={noWikiAction}
+            runProgress={runStrip.snap}
+            runSteers={runStrip.steers}
+            filesOpen={runStrip.filesOpen}
+            onToggleProgressFiles={() => setRunStrip((s) => reduceStrip(s, { type: "toggle_files" }))}
+            onStopRun={() => requestStop(fetch, focusedThreadRef.current)}
+            onSteerRun={async (text: string) => {
+              const tid = focusedThreadRef.current;
+              const applied = await requestSteer(
+                fetch, tid, text, focusedThreadRef.current,
+                runStripRef.current.snap?.run_id ?? "",
+              );
+              if (applied.apply && applied.steer) {
+                const steer = applied.steer;
+                setRunStrip((prev) => reduceStrip(prev, { type: "steer", steer }));
+                setEntries((prev) => prev.some((e) => e.source === "steer" && e.steer_id === steer.id)
+                  ? prev
+                  : [...prev, {
+                    id: ++idRef.current,
+                    source: "steer",
+                    text: steer.text,
+                    steer_id: steer.id,
+                    run_id: steer.run_id,
+                    status: "queued",
+                  }]);
+              }
+              return applied.result;
+            }}
+            onFollowUpSteer={(text: string) => {
+              window.dispatchEvent(new CustomEvent("sy:rail-set-input", { detail: { text, focus: true } }));
+            }}
           />
         ) : (
         <Shell
@@ -3004,6 +3119,36 @@ export default function App() {
               onPopOutTerminal={onPopOutTerminal}
               onPopInTerminalTab={onPopInTerminalTab}
               onJumpToTab={setActiveTab}
+              runProgress={runStrip.snap}
+              runSteers={runStrip.steers}
+              filesOpen={runStrip.filesOpen}
+              onToggleProgressFiles={() => setRunStrip((s) => reduceStrip(s, { type: "toggle_files" }))}
+              onStopRun={() => requestStop(fetch, focusedThreadRef.current)}
+              onSteerRun={async (text: string) => {
+                const tid = focusedThreadRef.current;
+                const applied = await requestSteer(
+                  fetch, tid, text, focusedThreadRef.current,
+                  runStripRef.current.snap?.run_id ?? "",
+                );
+                if (applied.apply && applied.steer) {
+                  const steer = applied.steer;
+                  setRunStrip((prev) => reduceStrip(prev, { type: "steer", steer }));
+                  setEntries((prev) => prev.some((e) => e.source === "steer" && e.steer_id === steer.id)
+                    ? prev
+                    : [...prev, {
+                      id: ++idRef.current,
+                      source: "steer",
+                      text: steer.text,
+                      steer_id: steer.id,
+                      run_id: steer.run_id,
+                      status: "queued",
+                    }]);
+                }
+                return applied.result;
+              }}
+              onFollowUpSteer={(text: string) => {
+                window.dispatchEvent(new CustomEvent("sy:rail-set-input", { detail: { text, focus: true } }));
+              }}
             />
           }
         />
@@ -3190,6 +3335,15 @@ function hydrateEvents(rows: RailEvent[]): RailEntry[] {
         id, source: "reasoning",
         text: String(p.text ?? r.summary),
         run_id: r.run_id ?? undefined,
+      });
+    } else if (r.kind === "run_steer") {
+      const p = (r.payload ?? {}) as Record<string, unknown>;
+      out.push({
+        id, source: "steer",
+        text: r.summary,
+        steer_id: String(p.id ?? r.ref_id ?? id),
+        run_id: r.run_id ?? "",
+        status: p.status === "queued" ? "queued" : p.status === "not_delivered" ? "not_delivered" : "delivered",
       });
     } else {
       // workspace_switch / file_edit / curation / slash / sql / nav / …

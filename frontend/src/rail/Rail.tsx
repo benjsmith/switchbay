@@ -17,6 +17,9 @@ import ThreadShareButton from "./ThreadShareButton";
 import { SHARED_KILL_CONFIRM, needsSharedKillConfirm } from "../lib/threadHistory";
 import { SessionBadge } from "../layout/LeakageControls";
 import { submitWikiHealthDecision } from "./wikiHealthDecide";
+import RunProgressStrip from "./RunProgressStrip";
+import type { RunProgressSnap, SteerMsg } from "./runProgress";
+import { steerBadge } from "./runProgress";
 import {
   PendingImageChips,
   clearPendingImages,
@@ -142,6 +145,14 @@ export type RailEntry =
     }
   | {
       id: number;
+      source: "steer";
+      text: string;
+      steer_id: string;
+      run_id: string;
+      status: "queued" | "delivered" | "not_delivered";
+    }
+  | {
+      id: number;
       source: "local_models_check";
       message: string;
       state: "pending" | "checking" | "dismissed";
@@ -214,6 +225,13 @@ type Props = {
   /** Full-height single-column embed (Zen docked Chat). */
   embedded?: boolean;
   onFloat?: () => void;
+  runProgress?: RunProgressSnap | null;
+  runSteers?: SteerMsg[];
+  filesOpen?: boolean;
+  onToggleProgressFiles?: () => void;
+  onStopRun?: () => Promise<{ ok: true } | { ok: false; error: string }> | void;
+  onSteerRun?: (text: string) => Promise<{ ok: true } | { ok: false; error: string }> | void;
+  onFollowUpSteer?: (text: string) => void;
 };
 
 type ThreadInfo = {
@@ -559,6 +577,8 @@ export default function Rail({
   focusedThread, focusedThreadKind, onSwitchThread, onNewThread,
   termWs, poppedOutTab, onPopOutTerminal, onPopInTerminalTab, onJumpToTab,
   embedded = false, onFloat,
+  runProgress = null, runSteers = [], filesOpen = false,
+  onToggleProgressFiles, onStopRun, onSteerRun, onFollowUpSteer,
 }: Props) {
   const [input, setInput] = useComposerDraft();
   const orch = useOrchestrationControl();
@@ -936,6 +956,17 @@ export default function Rail({
         onSwitchThread={onSwitchThread}
         onNewThread={onNewThread}
       />
+      {focusedThreadKind !== "interactive-pty" && (
+        <RunProgressStrip
+          snap={runProgress}
+          steers={runSteers}
+          filesOpen={filesOpen}
+          onToggleFiles={() => onToggleProgressFiles?.()}
+          onStop={() => onStopRun?.()}
+          onSteer={(text) => onSteerRun?.(text)}
+          onFollowUp={(text) => onFollowUpSteer?.(text)}
+        />
+      )}
       {focusedThreadKind === "interactive-pty" && focusedThread ? (
         // A shell thread's surface IS the terminal — no transcript, no
         // composer (type in the xterm). Keyed by thread so switching
@@ -1083,6 +1114,15 @@ export default function Rail({
           }
           if (e.source === "reasoning") {
             return <ReasoningRow key={e.id} text={e.text} />;
+          }
+          if (e.source === "steer") {
+            return (
+              <div key={e.id} className="sy-rail-entry" data-kind="steer">
+                <span className="sy-rail-prefix" data-kind="steer">↪</span>
+                <span className="sy-rail-text">{e.text}</span>
+                <span className="sy-rail-steer-badge">{steerBadge(e.status)}</span>
+              </div>
+            );
           }
           if (e.source === "tool") {
             const isInternal =
@@ -2601,6 +2641,7 @@ function prefixFor(source: RailEntry["source"]): string {
   if (source === "assistant") return "‹";
   if (source === "tool") return "⚙";
   if (source === "reasoning") return "💭";
+  if (source === "steer") return "↪";
   return "»";
 }
 

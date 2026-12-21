@@ -17,6 +17,8 @@ import logging
 import uuid
 from aiohttp import web
 from switchbay import conversations
+from switchbay import run_children
+from switchbay import run_progress
 from switchbay import terminals
 
 from switchbay.httpapi._ns import _daemon_ns
@@ -141,9 +143,12 @@ async def handle_run_steer(request: web.Request) -> web.Response:
         body = await request.json()
     except json.JSONDecodeError:
         return web.json_response({"error": "invalid json"}, status=400)
-    text = str(body.get("text") or "").strip()
-    if not text:
-        return web.json_response({"error": "text required"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "json object required"}, status=400)
+    try:
+        text = run_progress.normalize_steer_text(body.get("text"))
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=400)
     app = request.app
     ws_path = _run_workspace(app, run_id)
     if ws_path is None:
@@ -160,6 +165,29 @@ async def handle_run_steer(request: web.Request) -> web.Response:
         return web.json_response(
             {"error": "run has no thread on record"}, status=404,
         )
+    live = (app.get("runs") or {}).get(run_id)
+    tracker = run_progress.get(app, run_id)
+    if (
+        live is not None
+        and live.get("status") in _daemon_ns._ORCH_BUSY_STATUSES
+        and tracker is not None
+        and tracker.state not in run_progress.TERMINAL
+    ):
+        try:
+            item = run_progress.queue_steer_for_run(app, run_id, text)
+        except LookupError as e:
+            return web.json_response({"error": str(e)}, status=409)
+        await run_progress.emit_steer(app, item)
+        await run_progress.publish(app, run_id, force=True)
+        return web.json_response({
+            "ok": True,
+            "queued": True,
+            "id": item.id,
+            "run_id": run_id,
+            "thread_id": thread_id,
+            "status": "queued",
+            "label": "Queued for next step",
+        })
     new_run = f"run-{uuid.uuid4().hex[:8]}"
     steer_cmd, steer_tmpl = _run_palette(app, run_id)
     task = asyncio.create_task(_daemon_ns._dispatch_chat(
@@ -179,20 +207,39 @@ async def handle_run_steer(request: web.Request) -> web.Response:
         "workspace": str(ws_path),
     })
 
-async def handle_run_cancel(request: web.Request) -> web.Response:
-    """Cancel a run by id. The asyncio.Task gets `.cancel()`'d; the
-    dispatch's CancelledError handler broadcasts a RUN_ERROR and
-    the finally block deregisters from `runs`. Returns ok=true even
-    when the run had already ended (idempotent from the UI's view)."""
-    runs: dict[str, dict[str, Any]] = request.app.get("runs") or {}
-    run_id = request.match_info.get("run_id", "").strip()
+async def cancel_run(app: web.Application, run_id: str) -> dict[str, Any]:
+    """Shared Stop path for HTTP and WebSocket.
+
+    Idempotent: a second call while cancel cleanup is in flight does
+    not cancel the task again (that would interrupt shielded cleanup).
+    """
+    runs: dict[str, dict[str, Any]] = app.get("runs") or {}
     rec = runs.get(run_id)
     if rec is None:
-        return web.json_response({"ok": True, "note": "already finished"})
+        return {"ok": True, "note": "already finished"}
+    if rec.get("cancel_started"):
+        return {"ok": True, "note": "already stopping"}
     rec["user_cancel"] = True
+    rec["cancel_started"] = True
+    run_children.mark_cancelled(run_id)
+    await run_children.kill_run_async(run_id)
     parent_id = rec.get("parent_run_id")
     if parent_id and runs.get(parent_id):
         runs[parent_id]["user_cancel"] = True
+        run_children.mark_cancelled(str(parent_id))
+        await run_children.kill_run_async(str(parent_id))
+    for child_id, child in list(runs.items()):
+        if str(child.get("parent_run_id") or "") == run_id:
+            child["user_cancel"] = True
+            child["cancel_started"] = True
+            run_children.mark_cancelled(str(child_id))
+            await run_children.kill_run_async(str(child_id))
+            child_task = child.get("task")
+            if child_task is not None and not child_task.done():
+                try:
+                    child_task.cancel()
+                except Exception:  # noqa: BLE001
+                    pass
     ws_raw = rec.get("workspace")
     if ws_raw:
         from switchbay import kernel as sbk
@@ -203,19 +250,117 @@ async def handle_run_cancel(request: web.Request) -> web.Response:
         except Exception:  # noqa: BLE001
             log.exception("desk quiet on cancel failed")
     task = rec.get("task")
-    if task is not None:
+    if task is not None and not task.done():
         try:
             task.cancel()
         except Exception:  # noqa: BLE001
             pass
-    # PTY-thread runs have no asyncio task — kill the shell instead;
-    # its on_exit callback closes the AG-UI run + registry entry.
     sid = rec.get("pty_session")
     if sid:
-        s = (request.app.get("terminals") or {}).get(sid)
+        s = (app.get("terminals") or {}).get(sid)
         if s is not None:
             terminals.kill(s)
-    return web.json_response({"ok": True})
+    return {"ok": True}
+
+
+async def handle_run_cancel(request: web.Request) -> web.Response:
+    """Cancel a run by id. The asyncio.Task gets `.cancel()`'d; the
+    dispatch's CancelledError handler broadcasts a RUN_ERROR and
+    the finally block deregisters from `runs`. Returns ok=true even
+    when the run had already ended (idempotent from the UI's view)."""
+    run_id = request.match_info.get("run_id", "").strip()
+    result = await cancel_run(request.app, run_id)
+    return web.json_response(result)
+
+
+def _thread_id_from_request(request: web.Request) -> str:
+    return str(request.match_info.get("thread_id") or "").strip()
+
+
+def _workspace_of(request: web.Request) -> Path | None:
+    ws = request.app.get("workspace")
+    return Path(ws) if ws else None
+
+
+def _thread_owned(request: web.Request, thread_id: str) -> bool:
+    workspace = _workspace_of(request)
+    if workspace is None or not thread_id:
+        return False
+    return conversations.thread_exists(workspace, thread_id)
+
+
+def _run_owned(rec: dict[str, Any], thread_id: str, workspace: Path | None) -> bool:
+    if str(rec.get("thread_id") or "") != thread_id:
+        return False
+    if workspace is None:
+        return True
+    rec_ws = rec.get("workspace")
+    if not rec_ws:
+        return True
+    try:
+        return Path(str(rec_ws)).resolve() == workspace.resolve()
+    except OSError:
+        return str(rec_ws) == str(workspace)
+
+
+async def handle_thread_run_stop(request: web.Request) -> web.Response:
+    """Stop the active run on a thread. Same cancel path as the dashboard."""
+    thread_id = _thread_id_from_request(request)
+    if not thread_id:
+        return web.json_response({"error": "thread_id required"}, status=400)
+    if not _thread_owned(request, thread_id):
+        return web.json_response({"error": "thread not in this workspace"}, status=409)
+    rec = run_progress.active_run_for_thread(request.app, thread_id)
+    if rec is None or not _run_owned(rec, thread_id, _workspace_of(request)):
+        return web.json_response({"error": "no active run on this thread"}, status=409)
+    run_id = str(rec.get("run_id") or "")
+    result = await cancel_run(request.app, run_id)
+    return web.json_response(result)
+
+
+async def handle_thread_run_steer(request: web.Request) -> web.Response:
+    """Queue a one-line steer for the active run on this thread.
+
+    Empty text is 400. No live run is 409. Delivery is between tool
+    calls; the UI sees Queued for next step, then Delivered.
+    """
+    thread_id = _thread_id_from_request(request)
+    if not thread_id:
+        return web.json_response({"error": "thread_id required"}, status=400)
+    if not _thread_owned(request, thread_id):
+        return web.json_response({"error": "thread not in this workspace"}, status=409)
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "invalid json"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "json object required"}, status=400)
+    try:
+        text = run_progress.normalize_steer_text(body.get("text"))
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=400)
+    rec = run_progress.steerable_run_for_thread(
+        request.app, thread_id, workspace=_workspace_of(request),
+    )
+    if rec is None or not _run_owned(rec, thread_id, _workspace_of(request)):
+        return web.json_response({"error": "no steerable run on this thread"}, status=409)
+    run_id = str(rec.get("run_id") or "")
+    try:
+        item = run_progress.queue_steer(request.app, thread_id, text)
+    except LookupError as e:
+        return web.json_response({"error": str(e)}, status=409)
+    await run_progress.emit_steer(request.app, item)
+    await run_progress.publish(request.app, run_id, force=True)
+    return web.json_response({
+        "ok": True,
+        "queued": True,
+        "id": item.id,
+        "run_id": run_id,
+        "thread_id": thread_id,
+        "status": "queued",
+        "label": "Queued for next step",
+        "text": text,
+    })
 
 def _cancel_ce_runs(
     app: web.Application, action: str | tuple[str, ...] = "curate",
