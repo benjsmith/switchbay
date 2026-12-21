@@ -86,6 +86,8 @@ async def test_audit_log_records_all_six_lifecycle_events(tmp_path: Path) -> Non
         assert "env" not in row
         assert secret not in json.dumps(row)
         assert "API_TOKEN" in row["env_keys"]
+        assert row["resolved"] is True
+        assert isinstance(row["fingerprint"], str) and len(row["fingerprint"]) == 64
     declared = next(row for row in rows if row["event"] == "declared" and row["server_id"] == "web")
     assert declared["thread_id"] == "thread-1"
     approved_row = next(row for row in rows if row["event"] == "approved")
@@ -137,3 +139,103 @@ def test_audit_log_is_append_only_and_forwards_to_a_sink(tmp_path: Path) -> None
     assert path == preview_audit.audit_path()
     assert path.parent.name == "preview"
     assert path.name == "audit.jsonl"
+
+
+def _block_audit_file() -> Path:
+    path = preview_audit.audit_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.mkdir()
+    return path
+
+
+def test_enterprise_audit_failure_does_not_record_approval(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    monkeypatch.setenv("SWITCHBAY_PROFILE", "enterprise")
+    from switchbay import admin_policy
+    admin_policy.reset_cache()
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "package.json").write_text(
+        json.dumps({"name": "app", "scripts": {"dev": "vite"}}),
+        encoding="utf-8",
+    )
+    entry = {"id": "web", "command": ["npm", "run", "dev"], "cwd": "."}
+    blocked = _block_audit_file()
+    try:
+        with pytest.raises(preview_audit.PreviewAuditError):
+            preview_approval.record_approval(ws, entry, "allow_always")
+    finally:
+        blocked.rmdir()
+    assert not preview_approval.approvals_path(ws).exists()
+
+
+def test_open_audit_failure_still_records_approval(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("SWITCHBAY_PROFILE", "open")
+    from switchbay import admin_policy
+    admin_policy.reset_cache()
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "package.json").write_text(
+        json.dumps({"name": "app", "scripts": {"dev": "vite"}}),
+        encoding="utf-8",
+    )
+    entry = {"id": "web", "command": ["npm", "run", "dev"], "cwd": "."}
+    blocked = _block_audit_file()
+    try:
+        decision = preview_approval.record_approval(ws, entry, "allow_always", actor="user")
+    finally:
+        blocked.rmdir()
+    assert decision.status == "approved"
+    store = json.loads(preview_approval.approvals_path(ws).read_text(encoding="utf-8"))
+    assert store["servers"]["web"]["actor"] == "user"
+
+
+_HTTP_SERVER = """\
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"ok"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, fmt, *args):
+        return
+
+ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler).serve_forever()
+"""
+
+
+@pytest.mark.asyncio
+async def test_supervisor_stop_writes_stopped_audit(tmp_path: Path) -> None:
+    import sys
+    from switchbay.preview_supervisor import PreviewSupervisor
+    from switchbay.preview_types import PreviewServerSpec
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "server.py").write_text(_HTTP_SERVER, encoding="utf-8")
+    spec = PreviewServerSpec.from_mapping({
+        "id": "web",
+        "command": [sys.executable, "server.py"],
+        "cwd": ".",
+        "ready_path": "/",
+        "start_timeout_seconds": 8,
+    })
+    supervisor = PreviewSupervisor()
+    try:
+        started = await supervisor.start(ws, spec)
+        assert started.state.value == "running"
+        await supervisor.stop(ws, "web")
+    finally:
+        await supervisor.stop_all()
+    stopped = [row for row in preview_audit.read_events() if row["event"] == "stopped"]
+    assert len(stopped) == 1
+    assert stopped[0]["server_id"] == "web"
+    assert stopped[0]["actor"] == "local"
+    assert stopped[0]["resolved"] is True

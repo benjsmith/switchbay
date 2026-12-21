@@ -110,6 +110,26 @@ async def test_daemon_mints_token_and_preview_exchanges_it(
             )
             assert replay.status == 403
             assert "sb_preview_session=" not in _set_cookie(replay)
+
+            fresh = preview_origin_auth.mint(
+                workspace=ws,
+                origin=f"http://{host}:{port}",
+                actor="local",
+            )
+            head = await session.head(
+                f"http://127.0.0.1:{port}/_sb/_auth",
+                params={"token": fresh.token},
+                headers={"Host": f"{host}:{port}"},
+                allow_redirects=False,
+            )
+            assert head.status == 405
+            still_good = await session.get(
+                f"http://127.0.0.1:{port}/_sb/_auth",
+                params={"token": fresh.token},
+                headers={"Host": f"{host}:{port}"},
+                allow_redirects=False,
+            )
+            assert still_good.status == 303
     finally:
         await proxy.stop()
 
@@ -244,6 +264,51 @@ async def test_daemon_rejects_preview_cookie_and_preview_rejects_daemon_cookie(
             assert allowed.status == 503
     finally:
         await proxy.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.asyncio
+async def test_invalid_signing_key_returns_403(tmp_path: Path) -> None:
+    from switchbay import statedir
+
+    ws = _workspace(tmp_path)
+    proxy, host, port = await _start_proxy(ws)
+    try:
+        minted = preview_origin_auth.mint(
+            workspace=ws,
+            origin=f"http://{host}:{port}",
+            actor="local",
+        )
+        key = statedir.state_root() / "preview" / "origin-auth.key"
+        key.write_bytes(b"short")
+        async with ClientSession() as session:
+            resp = await session.get(
+                f"http://127.0.0.1:{port}/_sb/_auth",
+                params={"token": minted.token},
+                headers={"Host": f"{host}:{port}"},
+                allow_redirects=False,
+            )
+            assert resp.status == 403
+            assert "sb_preview_session=" not in _set_cookie(resp)
+    finally:
+        await proxy.stop()
+
+
+def test_used_origin_tokens_are_compacted(tmp_path: Path) -> None:
+    from switchbay import statedir
+
+    path = statedir.state_root() / "preview" / "used-origin-tokens.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        '{"jti":"expired","exp":1}\n{"jti":"live","exp":9999999999}\n',
+        encoding="utf-8",
+    )
+    assert preview_origin_auth._consume("fresh", 9999999999) is True
+    text = path.read_text(encoding="utf-8")
+    assert "expired" not in text
+    assert "live" in text
+    assert "fresh" in text
+    assert preview_origin_auth._consume("live", 9999999999) is False
 
 
 @pytest.mark.asyncio

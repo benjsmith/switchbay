@@ -139,7 +139,7 @@ async def handle_preview_approve(request: web.Request) -> web.Response:
         )
     try:
         result = preview_approval.record_approval(
-            workspace, entry, decision, actor="local",  # type: ignore[arg-type]
+            workspace, entry, decision, actor="user",  # type: ignore[arg-type]
         )
     except preview_approval.PreviewApprovalError as exc:
         return web.json_response({"error": str(exc)}, status=400)

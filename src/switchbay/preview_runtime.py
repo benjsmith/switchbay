@@ -268,6 +268,8 @@ class PreviewRuntime:
         self, workspace: Path, entry: dict[str, Any], *, record: bool = True,
     ) -> dict[str, Any]:
         self.remember_workspace(workspace)
+        if record:
+            self._audit_lifecycle(workspace, entry, "started")
         if entry.get("static_dir") and not entry.get("command"):
             await self._start_static(workspace, entry)
         else:
@@ -276,14 +278,15 @@ class PreviewRuntime:
         if preview_approval.check_approval(workspace, entry).status == "approved":
             preview_approval.consume_once_approval(workspace, entry)
         self.remember_workspace(workspace)
-        if record:
-            self._audit_lifecycle(workspace, entry, "started")
         return self.snapshot_server(workspace, entry)
 
     async def stop_server(
         self, workspace: Path, entry: dict[str, Any], *, record: bool = True,
     ) -> dict[str, Any]:
         key = (workspace_key_for(workspace), str(entry["id"]))
+        static = self._static.get(key)
+        if record and static is not None:
+            self._audit_lifecycle(workspace, entry, "stopped")
         static = self._static.pop(key, None)
         if static is not None:
             await static.stop()
@@ -292,17 +295,19 @@ class PreviewRuntime:
         else:
             await self.supervisor.stop(workspace, str(entry["id"]))
         self.remember_workspace(workspace)
-        if record:
-            self._audit_lifecycle(workspace, entry, "stopped")
         return self.snapshot_server(workspace, entry)
 
     async def restart_server(
         self, workspace: Path, entry: dict[str, Any],
     ) -> dict[str, Any]:
-        await self.stop_server(workspace, entry, record=False)
-        result = await self.start_server(workspace, entry, record=False)
         self._audit_lifecycle(workspace, entry, "restarted")
-        return result
+        server_id = str(entry["id"])
+        self.supervisor.suppress_stop_audit(workspace, server_id)
+        try:
+            await self.stop_server(workspace, entry, record=False)
+            return await self.start_server(workspace, entry, record=False)
+        finally:
+            self.supervisor.clear_stop_audit_suppression(workspace, server_id)
 
     def _audit_lifecycle(
         self, workspace: Path, entry: dict[str, Any], event: str,
@@ -398,11 +403,25 @@ class PreviewRuntime:
         items = list(self._static.items())
         self._static.clear()
         for key, server in items:
+            workspace = self._workspace_for_key(key[0])
+            if workspace is not None:
+                entry = self.server_entry(workspace, key[1])
+                if entry is not None:
+                    try:
+                        self._audit_lifecycle(workspace, entry, "stopped")
+                    except Exception:  # noqa: BLE001 — shutdown must still stop
+                        log.exception("static preview stop audit failed for %s", key)
             try:
                 await server.stop()
             except Exception:  # noqa: BLE001
                 log.exception("static preview stop failed for %s", key)
             self._static_state[key] = "stopped"
+
+    def _workspace_for_key(self, key: str) -> Path | None:
+        for path in list(self._workspaces.values()):
+            if workspace_key_for(path) == key:
+                return path
+        return None
 
     def _candidate_workspaces(self) -> list[Path]:
         out: list[Path] = []

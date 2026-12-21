@@ -98,7 +98,7 @@ The enterprise profile applies `preview` to Live Preview commands. The open prof
 | `preview.allowed_commands` | `[]` |
 | `preview.denied_commands` | `[]` |
 
-Each command rule has `argv`, `cwd` (default `.`), and optional `static_dir`. An allow rule also pins `script_hashes` from the same resolver user approvals use. A changed script no longer matches that allow rule. A deny rule matches argv and cwd; when it also sets `script_hashes`, those hashes must match. Precedence is deny, then allow, then `allow_user_approvals`, then the user's own approval. When `allow_user_approvals` is false, a command that is not on the allow list is denied. Environment values are not part of a rule.
+Each command rule has `argv`, `cwd` (default `.`), and optional `static_dir`. An allow rule also pins `script_hashes` from the same resolver user approvals use, plus `env_hash`, `env_files` (`path` and `sha256`), and `permissions_policy`. An omitted env pin matches only a command with no env. A raw `env` map in the rule is hashed and the values are dropped. A changed script, an extra env key, a changed env file, or a changed permissions policy no longer matches that allow rule. A deny rule matches argv and cwd; when it also sets `script_hashes`, those hashes must match. An argv change can miss a deny rule, so set `allow_user_approvals` to false when the allow list must be the only way to start a command. Precedence is deny, then allow, then `allow_user_approvals`, then the user's own approval. When `allow_user_approvals` is false, a command that is not on the allow list is denied.
 
 A baked `preview` block can only be tightened by an overlay: `allow_user_approvals` can turn off, deny rules are added, and allow rules can only be removed.
 

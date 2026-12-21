@@ -212,6 +212,21 @@ def record_approval(
         raise PreviewApprovalError("server entry requires an id")
 
     snapshot = _snapshot_of(resolved)
+    from . import preview_audit
+    event = "denied" if decision == "deny" else "approved"
+    policy_decision = {
+        "allow_once": "user_allow_once",
+        "allow_always": "user_allow_always",
+        "deny": "user_deny",
+    }[decision]
+    preview_audit.record_server_event(
+        workspace,
+        server_entry,
+        event,
+        actor="local",
+        policy_decision=policy_decision,
+        reason=policy_decision,
+    )
     with preview_lock.lock_for(workspace):
         store = _read_store(workspace)
         servers = store.setdefault("servers", {})
@@ -245,18 +260,7 @@ def record_approval(
             }
             once_map.pop(server_id, None)
         _write_store(workspace, store)
-    result = check_approval(workspace, server_entry)
-    from . import preview_audit
-    event = "approved" if result.status == "approved" else "denied"
-    preview_audit.record_server_event(
-        workspace,
-        server_entry,
-        event,
-        actor=actor,
-        policy_decision=result.policy_decision,
-        reason=result.reason,
-    )
-    return result
+    return check_approval(workspace, server_entry)
 
 
 def consume_once_approval(workspace: Path, server_entry: dict[str, Any]) -> bool:

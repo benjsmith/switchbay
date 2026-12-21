@@ -26,6 +26,7 @@ that tree is user-writable and the daemon *does* write there.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -269,8 +270,45 @@ def _preview_defaults() -> dict[str, Any]:
     }
 
 
+def _env_hash(env: dict[str, str]) -> str:
+    blob = json.dumps(env, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()
+
+
+def _parse_env_files(raw: Any) -> list[dict[str, str]] | None:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        return None
+    out: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            return None
+        path = item.get("path")
+        digest = item.get("sha256")
+        if not isinstance(path, str) or not path.strip():
+            return None
+        if not isinstance(digest, str) or not digest.strip():
+            return None
+        out.append({"path": path.strip(), "sha256": digest.strip()})
+    return out
+
+
+def _parse_str_map(raw: Any) -> dict[str, str] | None:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, str] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            return None
+        out[key] = value
+    return dict(sorted(out.items()))
+
+
 def _parse_preview_rule(raw: Any) -> dict[str, Any] | None:
-    """Parse one preview command rule. Env values are dropped."""
+    """Parse one preview command rule. Raw env values are hashed, then dropped."""
     if not isinstance(raw, dict):
         return None
     argv = raw.get("argv")
@@ -297,11 +335,30 @@ def _parse_preview_rule(raw: Any) -> dict[str, Any] | None:
             if not isinstance(key, str) or not isinstance(value, str):
                 return None
             hashes[key] = value
+    env_hash = raw.get("env_hash")
+    if isinstance(env_hash, str) and env_hash.strip():
+        pinned_env = env_hash.strip()
+    elif "env" in raw:
+        env_map = _parse_str_map(raw.get("env"))
+        if env_map is None:
+            return None
+        pinned_env = _env_hash(env_map)
+    else:
+        pinned_env = _env_hash({})
+    env_files = _parse_env_files(raw.get("env_files"))
+    if env_files is None:
+        return None
+    permissions = _parse_str_map(raw.get("permissions_policy"))
+    if permissions is None:
+        return None
     return {
         "argv": list(argv),
         "cwd": cwd.strip(),
         "script_hashes": hashes,
         "static_dir": static_text,
+        "env_hash": pinned_env,
+        "env_files": env_files,
+        "permissions_policy": permissions,
     }
 
 
@@ -342,6 +399,9 @@ def _rule_key(rule: dict[str, Any]) -> str:
             "cwd": rule.get("cwd"),
             "script_hashes": rule.get("script_hashes"),
             "static_dir": rule.get("static_dir"),
+            "env_hash": rule.get("env_hash"),
+            "env_files": rule.get("env_files"),
+            "permissions_policy": rule.get("permissions_policy"),
         },
         sort_keys=True,
         separators=(",", ":"),

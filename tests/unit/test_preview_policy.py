@@ -91,6 +91,66 @@ def test_org_allowlist_invalidated_when_script_hash_changes(
     assert decision.policy_decision != "org_allow"
 
 
+def test_org_allow_rejects_undeclared_env_env_files_and_permissions(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    monkeypatch.setenv("SWITCHBAY_PROFILE", "enterprise")
+    ws = _ws(tmp_path)
+    (ws / ".env").write_text("TOKEN=from-file\n", encoding="utf-8")
+    entry = _entry()
+    _write_policy(
+        tmp_path,
+        {
+            "allow_user_approvals": True,
+            "allowed_commands": [_allow_rule(ws, entry)],
+            "denied_commands": [],
+        },
+        monkeypatch,
+    )
+    assert preview_approval.check_approval(ws, entry).policy_decision == "org_allow"
+
+    with_env = _entry(env={"NODE_OPTIONS": "--require ./evil.js"})
+    env_decision = preview_approval.check_approval(ws, with_env)
+    assert env_decision.status != "approved"
+    assert env_decision.policy_decision != "org_allow"
+
+    with_file = _entry(env_files=[".env"])
+    file_decision = preview_approval.check_approval(ws, with_file)
+    assert file_decision.status != "approved"
+    assert file_decision.policy_decision != "org_allow"
+
+    with_policy = _entry(permissions_policy={"camera": "*"})
+    policy_decision = preview_approval.check_approval(ws, with_policy)
+    assert policy_decision.status != "approved"
+    assert policy_decision.policy_decision != "org_allow"
+
+
+def test_org_allow_matches_pinned_env_hash(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("SWITCHBAY_PROFILE", "enterprise")
+    ws = _ws(tmp_path)
+    entry = _entry(env={"NODE_ENV": "development"})
+    resolved = preview_approval.resolve_command(ws, entry)
+    rule = _allow_rule(ws, entry)
+    rule["env"] = {"NODE_ENV": "development"}
+    _write_policy(
+        tmp_path,
+        {
+            "allow_user_approvals": True,
+            "allowed_commands": [rule],
+            "denied_commands": [],
+        },
+        monkeypatch,
+    )
+    decision = preview_approval.check_approval(ws, entry)
+    assert decision.status == "approved"
+    assert decision.policy_decision == "org_allow"
+    assert decision.fingerprint == resolved.fingerprint
+    changed = preview_approval.check_approval(
+        ws, _entry(env={"NODE_ENV": "production"}),
+    )
+    assert changed.policy_decision != "org_allow"
+
+
 def test_org_allow_rule_without_script_hashes_does_not_match(
     tmp_path: Path, monkeypatch,
 ) -> None:

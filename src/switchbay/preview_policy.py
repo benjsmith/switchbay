@@ -8,14 +8,18 @@ workspace approval store:
 
 The open profile ignores these rules and keeps the existing per-user
 approval behavior. Allow rules match the exact argv, resolved cwd,
-static directory, and script hashes produced by ``preview_approval``.
-A changed script hash no longer matches an allow rule. Deny rules match
-argv, cwd, and static directory; when a deny rule also pins
-``script_hashes``, those hashes must match too.
+static directory, script hashes, env hash, env-file hashes, and
+permissions policy produced by ``preview_approval``. An omitted env,
+env-file list, or permissions policy matches only the empty value.
+A changed script hash or an undeclared env value no longer matches an
+allow rule. Deny rules match argv, cwd, and static directory; when a
+deny rule also pins ``script_hashes``, those hashes must match too.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -105,7 +109,15 @@ def _rule_matches(
     if kind == "allow":
         if not isinstance(hashes, dict):
             return False
-        return _hash_map(hashes) == dict(resolved.script_hashes)
+        if _hash_map(hashes) != dict(resolved.script_hashes):
+            return False
+        if str(rule.get("env_hash") or "") != _env_hash(resolved.env):
+            return False
+        if list(rule.get("env_files") or []) != list(resolved.env_files):
+            return False
+        if dict(rule.get("permissions_policy") or {}) != dict(resolved.permissions_policy):
+            return False
+        return True
     if hashes is None:
         return True
     if not isinstance(hashes, dict):
@@ -126,3 +138,8 @@ def _resolved_cwd(workspace: Path, cwd: str) -> str | None:
 
 def _hash_map(raw: dict[str, Any]) -> dict[str, str]:
     return {str(key): str(value) for key, value in raw.items()}
+
+
+def _env_hash(env: dict[str, str]) -> str:
+    blob = json.dumps(dict(env), sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()

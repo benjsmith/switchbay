@@ -32,6 +32,10 @@ AUDIT_EVENTS = frozenset({
     "stopped",
 })
 
+
+class PreviewAuditError(OSError):
+    """Raised when an enterprise preview audit write fails."""
+
 _lock = threading.Lock()
 _sinks: list[Callable[[dict[str, Any]], None]] = []
 
@@ -62,8 +66,14 @@ def record_server_event(
     thread_id: str | None = None,
     policy_decision: str | None = None,
     reason: str | None = None,
-) -> dict[str, Any]:
-    """Append one preview command lifecycle event."""
+) -> dict[str, Any] | None:
+    """Append one preview command lifecycle event.
+
+    Call this before the matching side effect. Under the enterprise
+    profile a failed write raises ``PreviewAuditError`` so the caller
+    can refuse the effect. Under the open profile the failure is logged
+    and the caller continues.
+    """
     if event not in AUDIT_EVENTS:
         raise ValueError(f"unknown preview audit event: {event!r}")
     facts = _safe_facts(workspace, entry)
@@ -75,13 +85,22 @@ def record_server_event(
         "argv": facts["argv"],
         "cwd": facts["cwd"],
         "script_hashes": facts["script_hashes"],
+        "fingerprint": facts["fingerprint"],
+        "resolved": facts["resolved"],
         "env_keys": facts["env_keys"],
         "actor": (actor or "local").strip() or "local",
         "thread_id": thread_id if thread_id is not None else facts["thread_id"],
         "policy_decision": policy_decision,
         "reason": reason if reason is not None else policy_decision,
     }
-    _append(row)
+    try:
+        _append(row)
+    except OSError as exc:
+        from . import admin_policy
+        if admin_policy.profile() == "enterprise":
+            raise PreviewAuditError(f"preview audit write failed: {exc}") from exc
+        log.warning("preview audit write failed: %s", exc)
+        return None
     _notify(row)
     return row
 
@@ -110,6 +129,8 @@ def _safe_facts(workspace: Path, entry: dict[str, Any]) -> dict[str, Any]:
     cwd = str(entry.get("cwd") or ".")
     hashes: dict[str, str] = {}
     env_keys = _env_keys(entry)
+    fingerprint = ""
+    resolved_ok = False
     try:
         from . import preview_approval
         resolved = preview_approval.resolve_command(workspace, entry)
@@ -117,12 +138,16 @@ def _safe_facts(workspace: Path, entry: dict[str, Any]) -> dict[str, Any]:
         cwd = resolved.cwd
         hashes = dict(resolved.script_hashes)
         env_keys = sorted(resolved.env)
+        fingerprint = resolved.fingerprint
+        resolved_ok = True
     except Exception:  # noqa: BLE001 — audit must not depend on a resolvable command
         log.info("preview audit could not resolve command for %s", entry.get("id"))
     return {
         "argv": argv,
         "cwd": cwd,
         "script_hashes": hashes,
+        "fingerprint": fingerprint,
+        "resolved": resolved_ok,
         "env_keys": env_keys,
         "thread_id": _thread_id(entry),
     }

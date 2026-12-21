@@ -280,7 +280,7 @@ async def handle_exchange(
     parsed_port: int | None,
 ) -> web.Response:
     """Validate a token, set the preview cookie, and redirect without it."""
-    if request.method not in {"GET", "HEAD"}:
+    if request.method != "GET":
         return web.Response(status=405, text="Method Not Allowed")
     if request_has_daemon_cookie(request):
         return web.Response(status=403, text="Forbidden")
@@ -386,7 +386,11 @@ def _unsign(token: str) -> dict[str, Any] | None:
         signature = _unb64(sig_text)
     except (ValueError, binascii.Error):
         return None
-    expected = hmac.new(_signing_key(), body, hashlib.sha256).digest()
+    try:
+        key = _signing_key()
+    except (PreviewOriginAuthError, OSError):
+        return None
+    expected = hmac.new(key, body, hashlib.sha256).digest()
     if not hmac.compare_digest(signature, expected):
         return None
     try:
@@ -408,7 +412,10 @@ def _unb64(text: str) -> bytes:
 def _signing_key() -> bytes:
     path = statedir.state_root() / "preview" / "origin-auth.key"
     if path.is_file():
-        data = path.read_bytes()
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            raise PreviewOriginAuthError("origin auth key is unreadable") from exc
         if len(data) == _KEY_BYTES:
             return data
         raise PreviewOriginAuthError("origin auth key is invalid")
@@ -443,27 +450,20 @@ def _consume(jti: str, exp: int) -> bool:
     secure.owner_dir(path.parent)
     now = int(_now())
     with _lock:
-        if jti in _live_jtis(path, now):
+        live = _live_rows(path, now)
+        if any(row["jti"] == jti for row in live):
+            _rewrite_used(path, live)
             return False
-        line = json.dumps({"jti": jti, "exp": int(exp)}, sort_keys=True) + "\n"
-        flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY
-        fd = os.open(path, flags, 0o600)
-        try:
-            os.write(fd, line.encode("utf-8"))
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        try:
-            path.chmod(0o600)
-        except OSError:
-            pass
+        live.append({"jti": jti, "exp": int(exp)})
+        _rewrite_used(path, live)
         return True
 
 
-def _live_jtis(path: Path, now: int) -> set[str]:
+def _live_rows(path: Path, now: int) -> list[dict[str, Any]]:
     if not path.is_file():
-        return set()
-    live: set[str] = set()
+        return []
+    live: list[dict[str, Any]] = []
+    seen: set[str] = set()
     for line in path.read_text(encoding="utf-8").splitlines():
         text = line.strip()
         if not text:
@@ -479,6 +479,26 @@ def _live_jtis(path: Path, now: int) -> set[str]:
             exp = int(row.get("exp") or 0)
         except (TypeError, ValueError):
             continue
-        if isinstance(jti, str) and jti and exp > now:
-            live.add(jti)
+        if isinstance(jti, str) and jti and exp > now and jti not in seen:
+            seen.add(jti)
+            live.append({"jti": jti, "exp": exp})
     return live
+
+
+def _rewrite_used(path: Path, rows: list[dict[str, Any]]) -> None:
+    """Replace the used-token file with the still-live rows."""
+    tmp = path.with_name(path.name + ".tmp")
+    payload = "".join(
+        json.dumps(row, sort_keys=True) + "\n" for row in rows
+    )
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, payload.encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(tmp, path)
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
