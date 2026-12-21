@@ -435,6 +435,9 @@ class PreviewSupervisor:
         return runtime
 
     async def _persist_record(self, live: LiveServer) -> None:
+        # Read when the task runs, not when it was scheduled. stop may
+        # already have cleared runtime, and start_time is filled only
+        # just before this task is created.
         runtime = live.runtime
         if runtime is None:
             return
@@ -450,36 +453,30 @@ class PreviewSupervisor:
             await asyncio.to_thread(upsert_record, record)
 
     async def _finish_persist(self, live: LiveServer) -> None:
-        """Wait for the registry write without dropping it on cancellation."""
+        """Join the registry write. A cancel waits for it, then re-raises."""
         runtime = live.runtime
-        task = None if runtime is None else runtime.persist_task
-        if task is None:
+        if runtime is None or runtime.persist_task is None:
             return
+        task = runtime.persist_task
         runtime.persist_task = None
         me = asyncio.current_task()
-        saw_cancel = False
+        cancelled = 0
         while not task.done():
             if me is not None:
                 while me.cancelling():
                     me.uncancel()
-                    saw_cancel = True
+                    cancelled += 1
             try:
                 await asyncio.shield(task)
             except asyncio.CancelledError:
-                saw_cancel = True
-                continue
-        error: BaseException | None = None
-        if not task.cancelled():
-            error = task.exception()
-        if saw_cancel:
-            if error is not None:
-                log.error(
-                    "preview registry write failed during cancellation: %s",
-                    error,
-                )
-            raise asyncio.CancelledError
-        if error is not None:
+                cancelled += 1
+        error = None if task.cancelled() else task.exception()
+        if error is not None and not cancelled:
             raise error
+        if error is not None:
+            log.error("preview registry write failed during cancellation: %s", error)
+        if cancelled:
+            raise asyncio.CancelledError
 
     async def _start_locked(self, live: LiveServer) -> None:
         live.state = ServerState.STARTING

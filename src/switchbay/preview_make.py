@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -9,10 +10,26 @@ MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
 
 
 def find_makefile(cwd: Path) -> Path | None:
+    """Return the makefile GNU make would read, with its on-disk name.
+
+    ``(cwd / "makefile").is_file()`` is true on case-insensitive APFS when
+    the file is ``Makefile``. The path then keeps the probed spelling, and
+    approval hashes ``makefile`` instead of ``Makefile``. Directory entries
+    expose the real casing; GNU make still prefers GNUmakefile, then
+    makefile, then Makefile.
+    """
+    try:
+        names = {
+            entry.name: Path(entry.path)
+            for entry in os.scandir(cwd)
+            if entry.is_file()
+        }
+    except OSError:
+        return None
     for name in MAKEFILES:
-        path = cwd / name
-        if path.is_file():
-            return path
+        found = names.get(name)
+        if found is not None:
+            return found
     return None
 
 
