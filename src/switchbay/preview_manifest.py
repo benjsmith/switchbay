@@ -187,6 +187,11 @@ def _declare_entry(
         raw = _load_local_raw(workspace)
         raw[list_key] = _upsert_raw_list(raw.get(list_key), parsed)
         _write_local_raw(workspace, raw)
+    if kind == "server":
+        from . import preview_audit
+        preview_audit.record_server_event(
+            workspace, parsed, "declared", actor="local",
+        )
     return parsed
 
 

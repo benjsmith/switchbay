@@ -222,6 +222,8 @@ class PreviewRuntime:
             "resolvable": approval.resolvable,
             "allow_always_permitted": approval.allow_always_permitted,
             "fingerprint": approval.fingerprint,
+            "policy_decision": approval.policy_decision,
+            "policy_reason": approval.reason,
         }
 
     async def start(self, app: web.Application | None = None) -> int:
@@ -263,7 +265,7 @@ class PreviewRuntime:
             log.exception("preview idle timeout refresh failed")
 
     async def start_server(
-        self, workspace: Path, entry: dict[str, Any],
+        self, workspace: Path, entry: dict[str, Any], *, record: bool = True,
     ) -> dict[str, Any]:
         self.remember_workspace(workspace)
         if entry.get("static_dir") and not entry.get("command"):
@@ -274,10 +276,12 @@ class PreviewRuntime:
         if preview_approval.check_approval(workspace, entry).status == "approved":
             preview_approval.consume_once_approval(workspace, entry)
         self.remember_workspace(workspace)
+        if record:
+            self._audit_lifecycle(workspace, entry, "started")
         return self.snapshot_server(workspace, entry)
 
     async def stop_server(
-        self, workspace: Path, entry: dict[str, Any],
+        self, workspace: Path, entry: dict[str, Any], *, record: bool = True,
     ) -> dict[str, Any]:
         key = (workspace_key_for(workspace), str(entry["id"]))
         static = self._static.pop(key, None)
@@ -288,13 +292,31 @@ class PreviewRuntime:
         else:
             await self.supervisor.stop(workspace, str(entry["id"]))
         self.remember_workspace(workspace)
+        if record:
+            self._audit_lifecycle(workspace, entry, "stopped")
         return self.snapshot_server(workspace, entry)
 
     async def restart_server(
         self, workspace: Path, entry: dict[str, Any],
     ) -> dict[str, Any]:
-        await self.stop_server(workspace, entry)
-        return await self.start_server(workspace, entry)
+        await self.stop_server(workspace, entry, record=False)
+        result = await self.start_server(workspace, entry, record=False)
+        self._audit_lifecycle(workspace, entry, "restarted")
+        return result
+
+    def _audit_lifecycle(
+        self, workspace: Path, entry: dict[str, Any], event: str,
+    ) -> None:
+        from . import preview_audit
+        approval = preview_approval.check_approval(workspace, entry)
+        preview_audit.record_server_event(
+            workspace,
+            entry,
+            event,
+            actor="local",
+            policy_decision=approval.policy_decision,
+            reason=approval.reason,
+        )
 
     def log_tail(
         self, workspace: Path, server_id: str, lines: int = 200,

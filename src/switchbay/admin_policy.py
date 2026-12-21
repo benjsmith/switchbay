@@ -261,6 +261,156 @@ def _parse_thread_sync(raw: Any) -> dict[str, Any]:
     }
 
 
+def _preview_defaults() -> dict[str, Any]:
+    return {
+        "allow_user_approvals": True,
+        "allowed_commands": [],
+        "denied_commands": [],
+    }
+
+
+def _parse_preview_rule(raw: Any) -> dict[str, Any] | None:
+    """Parse one preview command rule. Env values are dropped."""
+    if not isinstance(raw, dict):
+        return None
+    argv = raw.get("argv")
+    if argv is None:
+        argv = raw.get("command")
+    if not isinstance(argv, list) or not all(isinstance(part, str) for part in argv):
+        return None
+    static_dir = raw.get("static_dir")
+    static_text = static_dir.strip() if isinstance(static_dir, str) and static_dir.strip() else None
+    if not argv and static_text is None:
+        return None
+    cwd = raw.get("cwd", ".")
+    if not isinstance(cwd, str) or not cwd.strip():
+        return None
+    hashes: dict[str, str] | None
+    if "script_hashes" not in raw or raw.get("script_hashes") is None:
+        hashes = None
+    else:
+        raw_hashes = raw.get("script_hashes")
+        if not isinstance(raw_hashes, dict):
+            return None
+        hashes = {}
+        for key, value in raw_hashes.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                return None
+            hashes[key] = value
+    return {
+        "argv": list(argv),
+        "cwd": cwd.strip(),
+        "script_hashes": hashes,
+        "static_dir": static_text,
+    }
+
+
+def _parse_preview_rules(raw: Any) -> list[dict[str, Any]]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        log.warning("admin policy preview commands must be a list")
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        parsed = _parse_preview_rule(item)
+        if parsed is None:
+            log.warning("admin policy preview command ignored")
+            continue
+        out.append(parsed)
+    return out
+
+
+def _parse_preview(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return _preview_defaults()
+    allow = raw.get("allow_user_approvals", True)
+    if not isinstance(allow, bool):
+        log.warning("admin policy preview.allow_user_approvals must be a boolean")
+        allow = False
+    return {
+        "allow_user_approvals": allow,
+        "allowed_commands": _parse_preview_rules(raw.get("allowed_commands")),
+        "denied_commands": _parse_preview_rules(raw.get("denied_commands")),
+    }
+
+
+def _rule_key(rule: dict[str, Any]) -> str:
+    return json.dumps(
+        {
+            "argv": rule.get("argv"),
+            "cwd": rule.get("cwd"),
+            "script_hashes": rule.get("script_hashes"),
+            "static_dir": rule.get("static_dir"),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def _union_rules(
+    left: list[dict[str, Any]],
+    right: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for rule in list(left) + list(right):
+        key = _rule_key(rule)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(rule)
+    return out
+
+
+def _intersect_rules(
+    baked: list[dict[str, Any]],
+    overlay: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    allowed = {_rule_key(rule) for rule in overlay}
+    return [rule for rule in baked if _rule_key(rule) in allowed]
+
+
+def _resolve_preview(
+    baked_data: dict[str, Any],
+    overlay: dict[str, Any],
+    *,
+    tighten: bool,
+) -> dict[str, Any]:
+    """Resolve org preview command rules.
+
+    A missing section keeps the default: user approvals allowed, and
+    empty allow and deny lists. When a baked file locks the install,
+    an overlay may only tighten a baked ``preview`` block.
+    """
+    baked_has = isinstance(baked_data.get("preview"), dict)
+    over_has = isinstance(overlay.get("preview"), dict)
+    baked = _parse_preview(baked_data.get("preview")) if baked_has else None
+    over = _parse_preview(overlay.get("preview")) if over_has else None
+    if baked is None and over is None:
+        return _preview_defaults()
+    if baked is None:
+        return over if over is not None else _preview_defaults()
+    if over is None:
+        return baked
+    if not tighten:
+        return over
+    allow = bool(baked["allow_user_approvals"])
+    raw_over = overlay.get("preview") if isinstance(overlay.get("preview"), dict) else {}
+    if "allow_user_approvals" in raw_over:
+        allow = bool(baked["allow_user_approvals"] and over["allow_user_approvals"])
+    denied = _union_rules(baked["denied_commands"], over["denied_commands"])
+    if "allowed_commands" in raw_over:
+        allowed = _intersect_rules(baked["allowed_commands"], over["allowed_commands"])
+    else:
+        allowed = list(baked["allowed_commands"])
+    return {
+        "allow_user_approvals": allow,
+        "allowed_commands": allowed,
+        "denied_commands": denied,
+    }
+
+
 def _resolve_thread_sync(baked_data: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
     """Locked policy wins. Otherwise the overlay replaces the baked block."""
     baked = baked_data.get("thread_sync") if isinstance(baked_data.get("thread_sync"), dict) else None
@@ -406,6 +556,7 @@ def load(*, force: bool = False) -> dict[str, Any]:
         "allow_profile_override": allow_override,
         "tighten": tighten,
         "thread_sync": _resolve_thread_sync(baked_data, overlay),
+        "preview": _resolve_preview(baked_data, overlay, tighten=tighten),
         **federation,
     }
     _cache, _cache_key = resolved, key
@@ -420,6 +571,18 @@ def reset_cache() -> None:
 
 def profile() -> str:
     return str(load()["profile"])
+
+
+def preview_commands() -> dict[str, Any]:
+    """Org preview command rules. Applied only under the enterprise profile."""
+    data = load().get("preview")
+    if not isinstance(data, dict):
+        return _preview_defaults()
+    return {
+        "allow_user_approvals": bool(data.get("allow_user_approvals", True)),
+        "allowed_commands": list(data.get("allowed_commands") or []),
+        "denied_commands": list(data.get("denied_commands") or []),
+    }
 
 
 def feature_enabled(name: str) -> bool:

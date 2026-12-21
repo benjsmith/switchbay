@@ -17,6 +17,8 @@ from . import (
     preview_approval, preview_detect, preview_errors, preview_manifest, protocol,
 )
 from .httpapi.sheets import _workspace_from_request
+from .preview_labels import DEFAULT_PREVIEW_PORT, preview_label_for_workspace
+from .preview_origin_auth import PreviewOriginAuthError, mint
 from .preview_runtime import runtime_of
 from .preview_types import DEFAULT_LOG_TAIL_LINES
 
@@ -29,6 +31,7 @@ def register_preview_routes(app: web.Application) -> None:
     app.router.add_post("/api/preview/detect", handle_preview_detect)
     app.router.add_post("/api/preview/declare", handle_preview_declare)
     app.router.add_post("/api/preview/approve", handle_preview_approve)
+    app.router.add_post("/api/preview/origin-token", handle_preview_origin_token)
     app.router.add_post("/api/preview/start", handle_preview_start)
     app.router.add_post("/api/preview/stop", handle_preview_stop)
     app.router.add_post("/api/preview/restart", handle_preview_restart)
@@ -136,7 +139,7 @@ async def handle_preview_approve(request: web.Request) -> web.Response:
         )
     try:
         result = preview_approval.record_approval(
-            workspace, entry, decision, actor="user",  # type: ignore[arg-type]
+            workspace, entry, decision, actor="local",  # type: ignore[arg-type]
         )
     except preview_approval.PreviewApprovalError as exc:
         return web.json_response({"error": str(exc)}, status=400)
@@ -146,6 +149,51 @@ async def handle_preview_approve(request: web.Request) -> web.Response:
         **result.as_dict(),
         "server": runtime.snapshot_server(workspace, entry),
     })
+
+
+async def handle_preview_origin_token(request: web.Request) -> web.Response:
+    """Mint a short-lived token bound to one preview origin and workspace.
+
+    The daemon origin guard is the local session. The actor is ``local``
+    when the request carries no authenticated identity. A preview
+    session cookie is rejected by daemon middleware before this runs.
+    """
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    workspace = _workspace_from_request(request, body)
+    if isinstance(workspace, web.Response):
+        return workspace
+    origin = str(body.get("origin") or "").strip()
+    if not origin:
+        port = DEFAULT_PREVIEW_PORT
+        try:
+            port = runtime_of(request.app).bound_port
+        except RuntimeError:
+            port = DEFAULT_PREVIEW_PORT
+        label = preview_label_for_workspace(workspace)
+        origin = f"http://{label}.localhost:{port}"
+    path = str(body.get("path") or "/")
+    ttl_raw = body.get("ttl_seconds")
+    ttl: int | None
+    if ttl_raw is None:
+        ttl = None
+    else:
+        try:
+            ttl = int(ttl_raw)
+        except (TypeError, ValueError):
+            return web.json_response({"error": "ttl_seconds must be an integer"}, status=400)
+    try:
+        minted = mint(
+            workspace=workspace,
+            origin=origin,
+            actor="local",
+            path=path,
+            ttl_seconds=ttl,
+        )
+    except PreviewOriginAuthError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    return web.json_response({"ok": True, **minted.as_dict()})
 
 
 async def handle_preview_start(request: web.Request) -> web.Response:
@@ -249,6 +297,16 @@ async def _start_or_restart(
         return web.json_response({"error": "preview server not found"}, status=404)
     approval = preview_approval.check_approval(workspace, entry)
     if approval.status in {"needs_approval", "denied"}:
+        if approval.status == "denied":
+            from . import preview_audit
+            preview_audit.record_server_event(
+                workspace,
+                entry,
+                "denied",
+                actor="local",
+                policy_decision=approval.policy_decision,
+                reason=approval.reason,
+            )
         snapshot = runtime.snapshot_server(workspace, entry)
         return web.json_response(
             {
@@ -257,6 +315,8 @@ async def _start_or_restart(
                 "changes": list(approval.changes),
                 "resolved_scripts": dict(approval.resolved_scripts),
                 "fingerprint": approval.fingerprint,
+                "policy_decision": approval.policy_decision,
+                "reason": approval.reason,
                 "server": snapshot,
             },
             status=403,
