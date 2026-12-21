@@ -5932,6 +5932,108 @@ a.sy-source-cite { color: var(--accent-text); }
   font-size: var(--fs-sm);
 }
 
+.sy-unbound-panel {
+  max-width: 560px;
+  margin: 48px auto 0;
+  padding: 24px;
+  background: var(--bg-soft);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  color: var(--text-muted);
+}
+.sy-unbound-panel h2 {
+  margin: 0 0 6px;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+}
+.sy-unbound-kicker {
+  margin: 0 0 8px;
+  font-size: var(--fs-sm);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.sy-unbound-panel code {
+  font-family: var(--font-mono);
+  background: var(--bg-elev);
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: var(--fs-sm);
+}
+.sy-unbound-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+}
+.sy-unbound-bind-file {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sy-unbound-bind-file label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+.sy-unbound-bind-file input {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+}
+.sy-unbound-actions button {
+  align-self: flex-start;
+  font: inherit;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  color: var(--text);
+  cursor: pointer;
+}
+.sy-unbound-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.sy-unbound-label {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  margin-bottom: 6px;
+}
+.sy-unbound-servers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sy-unbound-note,
+.sy-unbound-error {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.sy-unbound-error { color: var(--danger, #c0392b); }
+.sy-unbound-remove { color: var(--danger, #c0392b); }
+.sy-custom-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--bg);
+}
+.sy-custom-file {
+  margin: 0;
+  padding: 16px;
+  height: 100%;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  white-space: pre-wrap;
+}
+
 /* ── Rail ────────────────────────────────────────────────────────── */
 .sy-rail {
   display: flex;

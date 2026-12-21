@@ -24,6 +24,7 @@ from switchbay import modestore
 from switchbay import packstore
 from switchbay import protocol
 from switchbay import statedir
+from switchbay import tab_targets
 from switchbay import tabstore
 
 from switchbay.httpapi._ns import _daemon_ns
@@ -294,7 +295,7 @@ def _compose_mode(workspace: Path) -> dict[str, Any]:
             tid = str(t.get("id") or "")
             if tid and not tabstore.is_enabled(workspace, tid):
                 continue
-        tabs.append(t)
+        tabs.append(tab_targets.annotate_tab(workspace, t))
     # Self-heal: when the default tab set grows a new core tab, splice
     # it into the composed list at its canonical position so existing
     # mode.json files don't need a manual migration. Skip if the user
