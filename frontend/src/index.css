@@ -10184,3 +10184,102 @@ body.sy-embed-hosting {
 }
 .sy-invoke-wrap:hover .sy-invoke-tip,
 .sy-invoke-wrap:focus-within .sy-invoke-tip { display: block; }
+
+/* ── In-thread live run progress strip ───────────────────────────── */
+.sy-run-strip {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-elev);
+  padding: 6px 10px 7px;
+  font-size: var(--fs-xs);
+  color: var(--text);
+}
+.sy-run-strip--live { background: color-mix(in srgb, var(--bg-elev) 82%, var(--accent, #6aa9ff) 18%); }
+.sy-run-strip--stopped { opacity: 0.92; }
+.sy-run-strip--failed { border-bottom-color: var(--danger, #c45); }
+.sy-run-strip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sy-run-strip-state {
+  flex-shrink: 0;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.sy-run-strip-step {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sy-run-strip-elapsed,
+.sy-run-strip-tools {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.sy-run-strip-files,
+.sy-run-strip-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  background: var(--bg-soft);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 1px 7px;
+  font: inherit;
+  cursor: pointer;
+}
+.sy-run-strip-btn--stop { color: var(--danger, #c45); }
+.sy-run-strip-filelist,
+.sy-run-strip-steers {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.sy-run-strip-filelist li,
+.sy-run-strip-steer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 0;
+}
+.sy-run-strip-filemore { color: var(--text-muted); }
+.sy-run-strip-steer {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.sy-run-strip-steer input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+}
+.sy-run-strip-steer-text { flex: 1; min-width: 0; }
+.sy-run-strip-badge {
+  flex-shrink: 0;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 6px;
+}
+.sy-run-strip-badge--delivered { color: var(--text); }
+.sy-rail-steer-badge {
+  margin-left: 8px;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}

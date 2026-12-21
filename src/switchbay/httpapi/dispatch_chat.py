@@ -31,6 +31,8 @@ from switchbay import permissions
 from switchbay import proposals
 from switchbay import protocol
 from switchbay import reports
+from switchbay import run_children
+from switchbay import run_progress
 from switchbay import tool_calls
 from switchbay import tools
 from switchbay import ui_focus
@@ -343,6 +345,14 @@ async def _dispatch_chat(
     if run_id in runs:
         runs[run_id]["thread_id"] = thread_id
     _daemon_ns._remember_run_thread(app, run_id, thread_id)
+    progress = run_progress.start(
+        app,
+        thread_id=thread_id,
+        run_id=run_id,
+        workspace=workspace,
+        step=(input_excerpt or text or "Working")[:120],
+    )
+    await progress.publish(force=True)
     session_id = sessions.get(thread_id)
     # Await this one: working_set must see the just-typed user turn.
     if record_user:
@@ -580,8 +590,25 @@ async def _dispatch_chat(
     # `turns_cap` is only the last-resort safety backstop; callers may raise it
     # further but never below the backstop.
     turns_cap = max(max_turns or 0, _daemon_ns._AGENT_SAFETY_BACKSTOP)
+    async def _inject_steers() -> bool:
+        """Deliver queued Steer messages at a safe point between tools."""
+        delivered = await run_progress.take_and_deliver(app, run_id)
+        if not delivered:
+            return False
+        for item in delivered:
+            body = item.text
+            messages.append({"role": "user", "content": body})
+            _daemon_ns._append_event(
+                app, workspace, thread_id, "run_steer", body,
+                source="user", actor="user",
+                payload={"id": item.id, "status": "delivered"},
+                ref_id=item.id, run_id=run_id,
+            )
+        return True
+
     try:
         for turn in range(turns_cap):
+            await _inject_steers()
             req = llmgateway.ChatRequest(
                 messages=messages,
                 model=model,
@@ -664,6 +691,9 @@ async def _dispatch_chat(
                             # user better signal that progress is being
                             # made on prose-heavy turns.
                             runs[run_id]["activity"] = current_text[-120:].lstrip()
+                            await run_progress.note_step(
+                                app, run_id, current_text[-120:].lstrip() or "Writing",
+                            )
                     elif isinstance(ev, llmgateway.ReasoningChunk):
                         # Private chain-of-thought — accumulate; flushed as a
                         # collapsible block at the segment boundary. Keep the
@@ -692,6 +722,13 @@ async def _dispatch_chat(
                                 f"⚙ {ev.name}({_daemon_ns._summarise_input(ev.input)})"
                             )
                             runs[run_id]["current_tool"] = ev.name
+                        await run_progress.note_tool(
+                            app, run_id, str(ev.name),
+                            ev.input if isinstance(ev.input, dict) else {},
+                            summary=(
+                                f"{ev.name}({_daemon_ns._summarise_input(ev.input)})"
+                            ),
+                        )
                         if msg_id is not None:
                             # Close the open assistant message at the tool
                             # boundary — the next prose gets a fresh id.
@@ -742,6 +779,11 @@ async def _dispatch_chat(
                         # learn about them otherwise. Surface a hint.
                         if ev.name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
                             await _daemon_ns._broadcast(app, protocol.files_changed())
+                            await run_progress.note_tool_result(
+                                app, run_id, str(ev.name),
+                                ev.input if isinstance(ev.input, dict) else {},
+                                None,
+                            )
                             # Wiki edits also need a graph rebuild — schedule
                             # one in the background so the model's next turn
                             # doesn't block on it. A wiki-page write is also
@@ -822,6 +864,13 @@ async def _dispatch_chat(
                 usage_out += output_tokens
 
             if stop_reason != "tool_use":
+                if await _inject_steers():
+                    said = [b for b in assistant_blocks if b.get("type") == "text"]
+                    messages.append({
+                        "role": "assistant",
+                        "content": said or [{"type": "text", "text": current_text or "(working)"}],
+                    })
+                    continue
                 # Resolve any provider-internal tool_uses (e.g. claude-code
                 # running its own Bash/Read/ToolSearch). We never see a
                 # structured tool_result for those — the CLI handles them
@@ -996,24 +1045,28 @@ async def _dispatch_chat(
                         "propose_wiki_page", "propose_page_edit",
                     ) and (local_rung is None or local_rung.force_scaffold):
                         tinput = {**tinput, "scaffold": True}
-                    if permissions.needs_web_consent(tname, tinput):
-                        verdict, reason = await permissions.mediate_protected_call(
-                            workspace=workspace, tool=tname, tool_input=tinput,
-                            provider=str(pid or "switchbay"),
-                            run_id=run_id, thread_id=thread_id,
-                            broadcast=lambda msg: _daemon_ns._broadcast(app, msg),
-                        )
-                        if verdict != "approve":
-                            output = {"ok": False, "error": reason}
+                    with run_children.bind_run(run_id):
+                        if permissions.needs_web_consent(tname, tinput):
+                            verdict, reason = await permissions.mediate_protected_call(
+                                workspace=workspace, tool=tname, tool_input=tinput,
+                                provider=str(pid or "switchbay"),
+                                run_id=run_id, thread_id=thread_id,
+                                broadcast=lambda msg: _daemon_ns._broadcast(app, msg),
+                            )
+                            if verdict != "approve":
+                                output = {"ok": False, "error": reason}
+                            else:
+                                output = await asyncio.to_thread(
+                                    tools.execute, tname, workspace, tinput,
+                                    consent=permissions.trusted_consent(),
+                                )
                         else:
                             output = await asyncio.to_thread(
                                 tools.execute, tname, workspace, tinput,
-                                consent=permissions.trusted_consent(),
                             )
-                    else:
-                        output = await asyncio.to_thread(
-                            tools.execute, tname, workspace, tinput,
-                        )
+                    await run_progress.note_tool_result(
+                        app, run_id, tname, tinput, output,
+                    )
                     if isinstance(output, dict) and output.get("needs_dialog"):
                         await _daemon_ns._broadcast(app, protocol.custom({
                             "type": "public_write",
@@ -1132,6 +1185,7 @@ async def _dispatch_chat(
                     await _say(progress_review.stop_status(runlog, workspace, decision))
                     break
             messages.append({"role": "user", "content": tool_results})
+            await _inject_steers()
             if is_local_model and local_rung is not None:
                 messages = rail_default.clip_messages_to_budget(
                     system_prompt, tools_for_provider or [],
@@ -1165,9 +1219,11 @@ async def _dispatch_chat(
                     "completing — stopped to avoid a runaway", thread_id,
                 ),
             )
+            await run_progress.finish(app, run_id, "failed")
             return run_id
 
         _end_this_turn()
+        await run_progress.finish(app, run_id, "done")
         await _daemon_ns._broadcast(app, protocol.run_finished(thread_id, run_id, *final_done))
         # First micro-edit calibration card (non-blocking rail card).
         try:
@@ -1237,10 +1293,26 @@ async def _dispatch_chat(
         # User-initiated cancel via the Agent Dashboard's kill button.
         # Re-raise after broadcasting so the task actually terminates.
         _end_this_turn()
+        run_children.kill_run(run_id)
+        rec = (app.get("runs") or {}).get(run_id) or {}
+        stopped = bool(rec.get("user_cancel"))
+        await run_progress.finish(app, run_id, "stopped" if stopped else "failed")
+        if stopped:
+            await _daemon_ns._append_event_wait(
+                app, workspace, thread_id, "notice", "Run stopped",
+                source="system", actor="user",
+                payload={"run_id": run_id, "stopped": True},
+                run_id=run_id,
+            )
+            await _daemon_ns._broadcast(app, protocol.notice(
+                "Run stopped", kind="chat",
+                workspace=str(workspace), run_id=run_id, thread_id=thread_id,
+            ))
         await _daemon_ns._broadcast(app, protocol.run_error(run_id, "cancelled", "run cancelled", thread_id))
         raise
     except llmgateway.ProviderError as e:
         _end_this_turn()
+        await run_progress.finish(app, run_id, "failed")
         await _daemon_ns._broadcast(app, protocol.run_error(run_id, e.code, str(e), thread_id))
         # If this looks transient/capacity/billing and another provider is
         # keyed, offer a one-click retry (audit #12).
@@ -1254,6 +1326,7 @@ async def _dispatch_chat(
     except Exception as e:  # noqa: BLE001
         log.exception("chat stream crashed")
         _end_this_turn()
+        await run_progress.finish(app, run_id, "failed")
         await _daemon_ns._broadcast(app, protocol.run_error(run_id, "server", str(e), thread_id))
     finally:
         thread_modes.unbind_turn(turn_token)

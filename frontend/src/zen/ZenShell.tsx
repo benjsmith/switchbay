@@ -74,6 +74,12 @@ type Props = {
   onReset: () => void;
   otherPerms?: Extract<RailEntry, { source: "permission" }>[];
   pinnedAction?: { text: string; label: string; command: string } | null;
+  runProgress?: import("../rail/runProgress").RunProgressSnap | null;
+  runSteers?: import("../rail/runProgress").SteerMsg[];
+  filesOpen?: boolean;
+  onToggleProgressFiles?: () => void;
+  onStopRun?: () => void;
+  onSteerRun?: (text: string) => Promise<void> | void;
 };
 
 export default function ZenShell({
@@ -84,6 +90,8 @@ export default function ZenShell({
   hasMoreHistory, loadingOlder, onLoadOlder,
   onOpenSettings, onOpenHelp,
   onReset, otherPerms, pinnedAction,
+  runProgress = null, runSteers = [], filesOpen = false,
+  onToggleProgressFiles, onStopRun, onSteerRun,
 }: Props) {
   // ── Divider ────────────────────────────────────────────────────
   const [split, setSplit] = useState(readSplit);
@@ -177,6 +185,12 @@ export default function ZenShell({
       termWs={termWs}
       embedded
       onFloat={floatChat}
+      runProgress={runProgress}
+      runSteers={runSteers}
+      filesOpen={filesOpen}
+      onToggleProgressFiles={onToggleProgressFiles}
+      onStopRun={onStopRun}
+      onSteerRun={onSteerRun}
     />
   );
 
@@ -204,6 +218,12 @@ export default function ZenShell({
       docked={chatDocked}
       onDock={dockChat}
       onFloat={floatChat}
+      runProgress={runProgress}
+      runSteers={runSteers}
+      filesOpen={filesOpen}
+      onToggleProgressFiles={onToggleProgressFiles}
+      onStopRun={onStopRun}
+      onSteerRun={onSteerRun}
     />
   );
 

@@ -1,0 +1,200 @@
+/** In-thread live progress strip: snapshot reducer, elapsed clock, steer badges. */
+
+export const RUN_PROGRESS_STATES = [
+  "running",
+  "steering",
+  "stopped",
+  "done",
+  "failed",
+] as const;
+
+export type RunProgressStateName = (typeof RUN_PROGRESS_STATES)[number];
+
+export type RunProgressSnap = {
+  type?: "run_progress";
+  thread_id: string;
+  run_id: string;
+  state: RunProgressStateName;
+  step: string;
+  started_at: string;
+  files_touched: string[];
+  files_touched_count?: number;
+  tool_calls: number;
+  ended_at?: string;
+  elapsed_s?: number;
+};
+
+export type SteerDelivery = "queued" | "delivered";
+
+export type SteerMsg = {
+  id: string;
+  thread_id: string;
+  run_id: string;
+  text: string;
+  status: SteerDelivery;
+};
+
+export type StripState = {
+  threadId: string | null;
+  snap: RunProgressSnap | null;
+  steers: SteerMsg[];
+  filesOpen: boolean;
+};
+
+export type StripAction =
+  | { type: "hydrate"; threadId: string | null; snap: RunProgressSnap | null; steers?: SteerMsg[] }
+  | { type: "progress"; snap: RunProgressSnap }
+  | { type: "steer"; steer: SteerMsg }
+  | { type: "toggle_files" }
+  | { type: "clear" };
+
+export const EMPTY_STRIP: StripState = {
+  threadId: null,
+  snap: null,
+  steers: [],
+  filesOpen: false,
+};
+
+export function isProgressState(value: unknown): value is RunProgressStateName {
+  return typeof value === "string"
+    && (RUN_PROGRESS_STATES as readonly string[]).includes(value);
+}
+
+export function isActiveState(state: RunProgressStateName | null | undefined): boolean {
+  return state === "running" || state === "steering";
+}
+
+export function parseProgress(raw: unknown): RunProgressSnap | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  if (!isProgressState(o.state)) return null;
+  const thread_id = String(o.thread_id ?? "");
+  const run_id = String(o.run_id ?? "");
+  if (!thread_id || !run_id) return null;
+  const files = Array.isArray(o.files_touched)
+    ? o.files_touched.map((p) => String(p)).filter(Boolean)
+    : [];
+  const count = typeof o.files_touched_count === "number"
+    ? o.files_touched_count
+    : files.length;
+  return {
+    type: "run_progress",
+    thread_id,
+    run_id,
+    state: o.state,
+    step: String(o.step ?? ""),
+    started_at: String(o.started_at ?? ""),
+    files_touched: files,
+    files_touched_count: count,
+    tool_calls: Number(o.tool_calls) || 0,
+    ended_at: o.ended_at != null ? String(o.ended_at) : undefined,
+    elapsed_s: typeof o.elapsed_s === "number" ? o.elapsed_s : undefined,
+  };
+}
+
+export function parseSteer(raw: unknown): SteerMsg | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const id = String(o.id ?? "");
+  const text = String(o.text ?? "");
+  const thread_id = String(o.thread_id ?? "");
+  const run_id = String(o.run_id ?? "");
+  const status = o.status === "delivered" ? "delivered" : o.status === "queued" ? "queued" : null;
+  if (!id || !text || !thread_id || !run_id || !status) return null;
+  return { id, thread_id, run_id, text, status };
+}
+
+export function steerBadge(status: SteerDelivery): string {
+  return status === "delivered" ? "Delivered" : "Queued for next step";
+}
+
+export function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export function elapsedMs(
+  snap: RunProgressSnap,
+  nowMs: number,
+): number {
+  const start = Date.parse(snap.started_at);
+  if (!Number.isFinite(start)) return 0;
+  if (!isActiveState(snap.state)) {
+    if (typeof snap.elapsed_s === "number") return Math.max(0, snap.elapsed_s * 1000);
+    if (snap.ended_at) {
+      const end = Date.parse(snap.ended_at);
+      if (Number.isFinite(end)) return Math.max(0, end - start);
+    }
+  }
+  return Math.max(0, nowMs - start);
+}
+
+export function filesTouchedCount(snap: RunProgressSnap): number {
+  if (typeof snap.files_touched_count === "number") return snap.files_touched_count;
+  return snap.files_touched.length;
+}
+
+function upsertSteer(list: SteerMsg[], next: SteerMsg): SteerMsg[] {
+  const i = list.findIndex((s) => s.id === next.id);
+  if (i < 0) return [...list, next];
+  const copy = list.slice();
+  // Delivery only moves forward: queued → delivered.
+  const prev = copy[i]!;
+  copy[i] = {
+    ...prev,
+    ...next,
+    status: prev.status === "delivered" ? "delivered" : next.status,
+  };
+  return copy;
+}
+
+export function reduceStrip(state: StripState, action: StripAction): StripState {
+  switch (action.type) {
+    case "clear":
+      return { ...EMPTY_STRIP };
+    case "hydrate": {
+      const snap = action.snap && action.threadId && action.snap.thread_id === action.threadId
+        ? action.snap
+        : null;
+      const steers = (action.steers ?? []).filter(
+        (s) => !action.threadId || s.thread_id === action.threadId,
+      );
+      return {
+        threadId: action.threadId,
+        snap,
+        steers,
+        filesOpen: false,
+      };
+    }
+    case "progress": {
+      if (state.threadId && action.snap.thread_id !== state.threadId) return state;
+      return {
+        ...state,
+        threadId: state.threadId ?? action.snap.thread_id,
+        snap: action.snap,
+      };
+    }
+    case "steer": {
+      if (state.threadId && action.steer.thread_id !== state.threadId) return state;
+      return {
+        ...state,
+        threadId: state.threadId ?? action.steer.thread_id,
+        steers: upsertSteer(state.steers, action.steer),
+      };
+    }
+    case "toggle_files":
+      return { ...state, filesOpen: !state.filesOpen };
+    default:
+      return state;
+  }
+}
+
+export function stripVisible(snap: RunProgressSnap | null): boolean {
+  return snap != null;
+}

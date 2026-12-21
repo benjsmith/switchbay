@@ -313,6 +313,30 @@ export type Nav = {
  *  Triggers the Browser file-tree re-fetch and a graph re-fetch. */
 export type FilesChanged = { type: "files_changed" };
 
+export type RunProgressMsg = {
+  type: "run_progress";
+  thread_id: string;
+  run_id: string;
+  state: "running" | "steering" | "stopped" | "done" | "failed";
+  step: string;
+  started_at: string;
+  files_touched: string[];
+  files_touched_count?: number;
+  tool_calls: number;
+  ended_at?: string;
+  elapsed_s?: number;
+};
+
+export type RunSteerMsg = {
+  type: "run_steer";
+  id: string;
+  thread_id: string;
+  run_id: string;
+  text: string;
+  status: "queued" | "delivered";
+  label?: string;
+};
+
 /** Background graph cache sync progress (daemon enrich / rebuild). */
 export type GraphProgress = {
   type: "graph_progress";
@@ -753,6 +777,8 @@ export type ServerMessage =
   | StepFinished
   | Nav
   | FilesChanged
+  | RunProgressMsg
+  | RunSteerMsg
   | GraphProgress
   | OpenReport
   | OpenIntro
