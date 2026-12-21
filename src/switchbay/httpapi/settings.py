@@ -155,7 +155,9 @@ async def handle_settings_post(request: web.Request) -> web.Response:
                 status=400,
             )
         try:
-            orchestration_policy.set_denied_models_scope(workspace, raw_scope)
+            orchestration_policy.set_denied_models_scope(
+                workspace, "local" if raw_scope == "local" else "global",
+            )
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
     if "orchestration_denied_models" in body:
@@ -384,8 +386,9 @@ async def handle_orchestration_models_post(request: web.Request) -> web.Response
 
     def _apply() -> dict:
         if "scope" in body:
+            raw_scope = str(body.get("scope") or "").strip().lower()
             orchestration_policy.set_denied_models_scope(
-                workspace, str(body.get("scope") or "").strip().lower(),
+                workspace, "local" if raw_scope == "local" else "global",
             )
         if "denied" in body:
             raw = body.get("denied")
@@ -396,17 +399,7 @@ async def handle_orchestration_models_post(request: web.Request) -> web.Response
         elif "provider" in body:
             pid = str(body.get("provider") or "").strip()
             if body.get("allowed"):
-                catalog = orchestration_policy.list_orchestrator_catalog(
-                    workspace=workspace,
-                )
-                denied = [
-                    str(row.get("key") or "")
-                    for row in catalog
-                    if str(row.get("provider") or "") != pid
-                    and not row.get("allowed")
-                    and row.get("key")
-                ]
-                orchestration_policy.set_denied_models(denied, workspace=workspace)
+                orchestration_policy.allow_provider(pid, workspace=workspace)
             else:
                 orchestration_policy.deny_provider(pid, workspace=workspace)
         elif "key" in body:

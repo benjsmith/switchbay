@@ -848,7 +848,7 @@ def get_denied_models_scope(workspace: Path | None = None) -> DeniedModelsScope:
 
 
 def set_denied_models_scope(
-    workspace: Path, scope: DeniedModelsScope | str,
+    workspace: Path, scope: DeniedModelsScope,
 ) -> DeniedModelsScope:
     """Switch this workspace between the global list and a local override.
 
@@ -959,6 +959,26 @@ def deny_provider(provider_id: str, workspace: Path | None = None) -> list[str]:
             if key and key != keep_key:
                 denied.add(key)
         return set_denied_models(sorted(denied), workspace=workspace)
+
+
+def allow_provider(provider_id: str, workspace: Path | None = None) -> list[str]:
+    """Re-check every catalog row for one provider.
+
+    Other providers keep their current allow/deny state. The catalog
+    read, the denied-list compute, and the write all run under the
+    allowlist lock so a concurrent edit is not lost.
+    """
+    pid = str(provider_id or "").strip()
+    with _DENIED_MODELS_LOCK:
+        catalog = list_orchestrator_catalog(workspace=workspace)
+        denied = [
+            str(row.get("key") or "")
+            for row in catalog
+            if str(row.get("provider") or "") != pid
+            and not row.get("allowed")
+            and row.get("key")
+        ]
+        return set_denied_models(denied, workspace=workspace)
 
 
 def list_orchestrator_catalog(

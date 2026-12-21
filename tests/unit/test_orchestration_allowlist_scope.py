@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -217,3 +219,68 @@ async def test_settings_and_models_api_share_scope(tmp_path: Path, monkeypatch):
         assert r.status == 400
         r = await client.post("/api/orchestration/models", json={"scope": "desk"})
         assert r.status == 400
+
+
+def _install_slow_catalog(monkeypatch, keys: list[str]) -> None:
+    catalog = (
+        [{"key": key, "provider": "prov", "allowed": True} for key in keys]
+        + [{"key": "keep/last", "provider": "keep", "allowed": True}]
+    )
+    real_get = policy.get_denied_models
+
+    def _slow_get(workspace=None):
+        denied = real_get(workspace)
+        time.sleep(0.02)
+        return denied
+
+    def _catalog(*, workspace=None, **_k):
+        blocked = set(real_get(workspace))
+        return [{**row, "allowed": row["key"] not in blocked} for row in catalog]
+
+    monkeypatch.setattr(policy, "get_denied_models", _slow_get)
+    monkeypatch.setattr(policy, "list_orchestrator_catalog", _catalog)
+
+
+def _deny_keys_concurrently(keys: list[str], workspace: Path | None) -> None:
+    barrier = threading.Barrier(len(keys))
+    errors: list[BaseException] = []
+
+    def _deny(key: str) -> None:
+        try:
+            barrier.wait(timeout=5)
+            policy.set_model_allowed(key, False, workspace=workspace)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_deny, args=(key,)) for key in keys]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+    assert errors == []
+
+
+def test_concurrent_denies_keep_every_key_global(monkeypatch):
+    keys = [f"prov/m{i}" for i in range(8)]
+    policy.set_denied_models([])
+    _install_slow_catalog(monkeypatch, keys)
+    _deny_keys_concurrently(keys, None)
+    denied = set(policy.get_denied_models())
+    assert set(keys) <= denied
+    assert "keep/last" not in denied
+
+
+def test_concurrent_denies_keep_every_key_local(tmp_path: Path, monkeypatch):
+    keys = [f"prov/m{i}" for i in range(8)]
+    ws = tmp_path / "local"
+    ws.mkdir()
+    policy.set_denied_models([])
+    policy.set_denied_models_scope(ws, "local")
+    _install_slow_catalog(monkeypatch, keys)
+    _deny_keys_concurrently(keys, ws)
+    denied = set(policy.get_denied_models(ws))
+    assert set(keys) <= denied
+    assert "keep/last" not in denied
+    assert policy.get_denied_models_scope(ws) == "local"
+    assert policy.get_denied_models() == []
