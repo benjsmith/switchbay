@@ -10,7 +10,10 @@ type Props = {
   server: PreviewServerRow;
   busy?: boolean;
   editable?: boolean;
-  onDecision: (decision: "allow_once" | "allow_always" | "deny") => Promise<void> | void;
+  onDecision: (
+    decision: "allow_once" | "allow_always" | "deny",
+    edits: { commandText: string; cwd: string },
+  ) => Promise<void> | void;
   onEdit?: (next: { command: string[]; cwd: string }) => Promise<void> | void;
 };
 
@@ -97,7 +100,7 @@ export default function PreviewApprovalCard({
           type="button"
           className="sy-confirm-btn sy-confirm-btn--primary"
           disabled={busy}
-          onClick={() => void onDecision("allow_once")}
+          onClick={() => void onDecision("allow_once", { commandText, cwd })}
         >
           Allow once
         </button>
@@ -106,7 +109,7 @@ export default function PreviewApprovalCard({
           className="sy-confirm-btn"
           disabled={busy || !alwaysOk}
           title={alwaysOk ? undefined : "Allow always is disabled when the script cannot be resolved"}
-          onClick={() => void onDecision("allow_always")}
+          onClick={() => void onDecision("allow_always", { commandText, cwd })}
         >
           Allow always
         </button>
@@ -114,7 +117,7 @@ export default function PreviewApprovalCard({
           type="button"
           className="sy-confirm-btn"
           disabled={busy}
-          onClick={() => void onDecision("deny")}
+          onClick={() => void onDecision("deny", { commandText, cwd })}
         >
           Deny
         </button>

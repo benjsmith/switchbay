@@ -8,6 +8,7 @@ import {
 } from "../../lib/overview";
 import {
   openLivePreviewFromOverview,
+  queuePreviewFocus,
   type PreviewServerRow,
 } from "../../lib/livePreview";
 import { refreshEmbedSettings } from "../embed/useProxiedSkillEmbeds";
@@ -138,8 +139,8 @@ export default function OverviewTab() {
   };
 
   const openPreviewServer = async (serverId: string, start: boolean) => {
+    queuePreviewFocus({ serverId });
     switchToKindRef.current("live-preview");
-    window.dispatchEvent(new CustomEvent("sy:preview-open", { detail: { serverId } }));
     if (!start) return;
     try {
       await fetch("/api/preview/start", {

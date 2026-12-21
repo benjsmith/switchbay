@@ -91,14 +91,11 @@ class PreviewRuntime:
         self.daemon_port = int(daemon_port)
         self.supervisor = PreviewSupervisor()
         self.resolver = LivePreviewResolver(self)
+        self._workspaces: dict[str, Path] = {}
         self.proxy = PreviewProxy(
             self.resolver,
-            PreviewProxyConfig(
-                port=self.preview_port,
-                daemon_port=self.daemon_port,
-            ),
+            self._proxy_config(),
         )
-        self._workspaces: dict[str, Path] = {}
         self._static: dict[tuple[str, str], StaticPreviewServer] = {}
         self._static_state: dict[tuple[str, str], str] = {}
         self._static_error: dict[tuple[str, str], str] = {}
@@ -109,6 +106,13 @@ class PreviewRuntime:
         if self.proxy.bound_port:
             return int(self.proxy.bound_port)
         return self.preview_port or DEFAULT_PREVIEW_PORT
+
+    def _proxy_config(self) -> PreviewProxyConfig:
+        return PreviewProxyConfig(
+            port=self.preview_port,
+            daemon_port=self.daemon_port,
+            workspace_lookup=self.workspace_for_label,
+        )
 
     def remember_workspace(self, workspace: Path) -> str:
         resolved = Path(workspace).expanduser()
@@ -216,6 +220,7 @@ class PreviewRuntime:
             "ready_path": entry.get("ready_path") or "/",
             "resolvable": approval.resolvable,
             "allow_always_permitted": approval.allow_always_permitted,
+            "fingerprint": approval.fingerprint,
         }
 
     async def start(self, app: web.Application | None = None) -> int:
@@ -225,10 +230,7 @@ class PreviewRuntime:
             daemon_port = app.get("daemon_port")
             if isinstance(daemon_port, int) and daemon_port > 0:
                 self.daemon_port = daemon_port
-                self.proxy.config = PreviewProxyConfig(
-                    port=self.preview_port,
-                    daemon_port=self.daemon_port,
-                )
+                self.proxy.config = self._proxy_config()
                 self.proxy.app[CONFIG_KEY] = self.proxy.config
             workspace = app.get("workspace")
             if workspace is not None:

@@ -3,21 +3,21 @@ import {
   PREVIEW_SANDBOX,
   approvalNeeded,
   candidateToServer,
+  commandLine,
+  peekPreviewFocus,
   previewBadgeState,
   previewFrameUrl,
   showPreviewIframe,
+  submitPreviewApproval,
+  subscribePreviewFocus,
+  takePreviewFocus,
   type PreviewDetectCandidate,
+  type PreviewFocus,
   type PreviewServerRow,
   type PreviewServersBody,
 } from "../../lib/livePreview";
 import PreviewApprovalCard from "./PreviewApprovalCard";
 
-
-type FocusDetail = {
-  serverId?: string | null;
-  candidate?: PreviewDetectCandidate | null;
-  blank?: boolean;
-};
 
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   try {
@@ -43,6 +43,9 @@ export default function LivePreviewTab({
   const [blankForm, setBlankForm] = useState(false);
   const [commandText, setCommandText] = useState("");
   const [cwd, setCwd] = useState(".");
+  const [bridgeOn, setBridgeOn] = useState(false);
+  const [errorCount, setErrorCount] = useState(0);
+  const [latestErrorText, setLatestErrorText] = useState("");
 
   const reload = useCallback(async () => {
     try {
@@ -77,30 +80,58 @@ export default function LivePreviewTab({
     return () => window.clearInterval(timer);
   }, [reload]);
 
-  useEffect(() => {
-    const onFocus = (event: Event) => {
-      const detail = (event as CustomEvent<FocusDetail>).detail || {};
-      if (detail.serverId) setSelectedId(detail.serverId);
-      if (detail.candidate) {
-        const server = candidateToServer(detail.candidate);
-        if (server) {
-          setDraft({
-            ...server,
-            state: "not_approved",
-            approval_status: "needs_approval",
-            declared_by: { kind: "user" },
-          });
-          setBlankForm(false);
-        }
+  const applyFocus = useCallback((detail: PreviewFocus | null) => {
+    if (!detail) return;
+    if (detail.serverId) setSelectedId(detail.serverId);
+    if (detail.candidate) {
+      const server = candidateToServer(detail.candidate);
+      if (server) {
+        setDraft({
+          ...server,
+          state: "not_approved",
+          approval_status: "needs_approval",
+          declared_by: { kind: "user" },
+        });
+        setBlankForm(false);
+        setCommandText(commandLine(server.command));
+        setCwd(server.cwd);
       }
-      if (detail.blank) {
-        setBlankForm(true);
-        setDraft(null);
-      }
-    };
-    window.addEventListener("sy:preview-open", onFocus);
-    return () => window.removeEventListener("sy:preview-open", onFocus);
+    }
+    if (detail.blank) {
+      setBlankForm(true);
+      setDraft(null);
+    }
+    takePreviewFocus();
   }, []);
+
+  useEffect(() => {
+    applyFocus(peekPreviewFocus());
+    return subscribePreviewFocus(applyFocus);
+  }, [applyFocus]);
+
+  const reloadErrors = useCallback(async () => {
+    try {
+      const r = await fetch("/api/preview/errors");
+      const payload = await readJson(r);
+      setBridgeOn(payload.enabled === true);
+      const count = Number(payload.count || 0);
+      setErrorCount(Number.isFinite(count) ? count : 0);
+      const rows = Array.isArray(payload.errors) ? payload.errors : [];
+      const first = rows[0] as { message?: string; kind?: string } | undefined;
+      if (first) {
+        const kind = first.kind || "error";
+        setLatestErrorText(`Live Preview ${kind}: ${first.message || "Preview error"}`);
+      } else {
+        setLatestErrorText("");
+      }
+    } catch {
+      setBridgeOn(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reloadErrors();
+  }, [reloadErrors, reloadKey]);
 
   const servers = Array.isArray(body?.servers) ? body!.servers! : [];
   const selected = useMemo(() => {
@@ -153,31 +184,59 @@ export default function LivePreviewTab({
     }
   };
 
-  const decide = async (decision: "allow_once" | "allow_always" | "deny") => {
+  const reloadServer = async (id: string): Promise<PreviewServerRow | null> => {
+    const r = await fetch("/api/preview/servers");
+    const payload = await readJson(r) as PreviewServersBody;
+    const rows = Array.isArray(payload.servers) ? payload.servers : [];
+    setBody(payload);
+    return rows.find((row) => row.id === id) ?? null;
+  };
+
+  const decide = async (
+    decision: "allow_once" | "allow_always" | "deny",
+    edits?: { commandText: string; cwd: string },
+  ) => {
     if (!selected) return;
     setBusy(true);
     setError(null);
     try {
+      let current = selected;
       if (draft && !servers.some((row) => row.id === draft.id)) {
         await declareDraft({
           id: draft.id,
           title: draft.title,
-          cwd: draft.cwd,
-          command: draft.command,
+          cwd: edits?.cwd || draft.cwd,
+          command: edits
+            ? edits.commandText.trim().split(/\s+/).filter(Boolean)
+            : draft.command,
           static_dir: draft.static_dir,
           default: true,
         });
+        current = (await reloadServer(draft.id)) || current;
       }
-      const { r, data } = await post("/api/preview/approve", {
-        server_id: selected.id,
+      const result = await submitPreviewApproval({
+        server: current,
         decision,
+        commandText: edits?.commandText ?? commandLine(current.command),
+        cwd: edits?.cwd ?? (current.cwd || "."),
+        post: async (path, payload) => {
+          const { r, data } = await post(path, payload);
+          return { status: r.status, body: data };
+        },
+        reloadServer,
       });
-      if (!r.ok) {
-        setError(String(data.error || r.status));
+      if (result.status === 409) {
+        const server = result.body.server as PreviewServerRow | undefined;
+        if (server) setDraft(server);
+        setError("The preview command changed. Review the updated card.");
+        return;
+      }
+      if (result.status >= 400) {
+        setError(String(result.body.error || result.status));
         return;
       }
       setDraft(null);
-      if (decision !== "deny") await startSelected(selected.id);
+      if (decision !== "deny") await startSelected(current.id);
       else await reload();
     } catch (e) {
       setError(String(e));
@@ -264,6 +323,24 @@ export default function LivePreviewTab({
     if (url) window.open(url, "switchbay-preview", "noopener");
   };
 
+  const toggleBridge = async () => {
+    setBusy(true);
+    try {
+      const { r, data } = await post("/api/preview/errors/toggle", { enabled: !bridgeOn });
+      if (!r.ok) setError(String(data.error || r.status));
+      else setBridgeOn(data.enabled === true);
+      await reloadErrors();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendErrorToThread = () => {
+    if (!latestErrorText) return;
+    const text = `[untrusted preview]\n${latestErrorText}\n[/untrusted preview]`;
+    window.dispatchEvent(new CustomEvent("sy:send-user-input", { detail: { text } }));
+  };
+
   const share = async () => {
     setBusy(true);
     try {
@@ -346,6 +423,24 @@ export default function LivePreviewTab({
         <button type="button" disabled={busy} onClick={() => void share()}>
           Share with team
         </button>
+        <button
+          type="button"
+          aria-pressed={bridgeOn}
+          disabled={busy}
+          onClick={() => void toggleBridge()}
+        >
+          Error bridge {bridgeOn ? "on" : "off"}
+        </button>
+        <span className="sy-live-preview-badge" aria-label="Preview error count">
+          {errorCount}
+        </span>
+        <button
+          type="button"
+          disabled={!bridgeOn || errorCount < 1}
+          onClick={sendErrorToThread}
+        >
+          Send error to thread
+        </button>
       </div>
       {error && <p className="sy-overview-error">{error}</p>}
       {issues.length > 0 && (
@@ -357,6 +452,7 @@ export default function LivePreviewTab({
       )}
       {needsApproval && selected && (
         <PreviewApprovalCard
+          key={`${selected.id}:${selected.fingerprint || ""}:${commandLine(selected.command)}:${selected.cwd || "."}`}
           server={selected}
           busy={busy}
           editable

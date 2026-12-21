@@ -13,7 +13,9 @@ from typing import Any
 
 from aiohttp import web
 
-from . import preview_approval, preview_detect, preview_manifest, protocol
+from . import (
+    preview_approval, preview_detect, preview_errors, preview_manifest, protocol,
+)
 from .httpapi.sheets import _workspace_from_request
 from .preview_runtime import runtime_of
 from .preview_types import DEFAULT_LOG_TAIL_LINES
@@ -32,6 +34,9 @@ def register_preview_routes(app: web.Application) -> None:
     app.router.add_post("/api/preview/restart", handle_preview_restart)
     app.router.add_post("/api/preview/open", handle_preview_open)
     app.router.add_post("/api/preview/share", handle_preview_share)
+    app.router.add_get("/api/preview/errors", handle_preview_errors)
+    app.router.add_post("/api/preview/errors/toggle", handle_preview_errors_toggle)
+    app.router.add_delete("/api/preview/errors", handle_preview_errors_clear)
 
 
 async def handle_preview_servers(request: web.Request) -> web.Response:
@@ -109,6 +114,26 @@ async def handle_preview_approve(request: web.Request) -> web.Response:
     entry = runtime.server_entry(workspace, server_id)
     if entry is None:
         return web.json_response({"error": "preview server not found"}, status=404)
+    expected = str(body.get("expected_fingerprint") or "").strip()
+    if not expected:
+        return web.json_response(
+            {"error": "expected_fingerprint required"}, status=400,
+        )
+    current = preview_approval.check_approval(workspace, entry)
+    if expected != current.fingerprint:
+        snapshot = runtime.snapshot_server(workspace, entry)
+        return web.json_response(
+            {
+                "error": "preview command changed",
+                "fingerprint": current.fingerprint,
+                "needs_approval": True,
+                "status": current.status,
+                "changes": list(current.changes),
+                "resolved_scripts": dict(current.resolved_scripts),
+                "server": snapshot,
+            },
+            status=409,
+        )
     try:
         result = preview_approval.record_approval(
             workspace, entry, decision, actor="user",  # type: ignore[arg-type]
@@ -231,6 +256,7 @@ async def _start_or_restart(
                 "status": approval.status,
                 "changes": list(approval.changes),
                 "resolved_scripts": dict(approval.resolved_scripts),
+                "fingerprint": approval.fingerprint,
                 "server": snapshot,
             },
             status=403,
@@ -259,6 +285,47 @@ async def _json_body(request: web.Request) -> dict[str, Any] | web.Response:
             return web.json_response({"error": "invalid json"}, status=400)
         return body
     return {}
+
+
+async def handle_preview_errors(request: web.Request) -> web.Response:
+    workspace = _workspace_from_request(request)
+    if isinstance(workspace, web.Response):
+        return workspace
+    kind = str(request.query.get("kind") or "").strip() or None
+    try:
+        limit = int(request.query.get("limit") or 50)
+    except ValueError:
+        limit = 50
+    listed = preview_errors.list_preview_errors(workspace, limit=limit, kind=kind)
+    return web.json_response({
+        "enabled": preview_errors.is_error_bridge_enabled(workspace),
+        **listed,
+    })
+
+
+async def handle_preview_errors_toggle(request: web.Request) -> web.Response:
+    body = await _json_body(request)
+    if isinstance(body, web.Response):
+        return body
+    workspace = _workspace_from_request(request, body)
+    if isinstance(workspace, web.Response):
+        return workspace
+    enabled = body.get("enabled")
+    if not isinstance(enabled, bool):
+        return web.json_response({"error": "enabled must be a boolean"}, status=400)
+    preview_errors.set_error_bridge_enabled(workspace, enabled)
+    return web.json_response({
+        "ok": True,
+        "enabled": preview_errors.is_error_bridge_enabled(workspace),
+    })
+
+
+async def handle_preview_errors_clear(request: web.Request) -> web.Response:
+    workspace = _workspace_from_request(request)
+    if isinstance(workspace, web.Response):
+        return workspace
+    preview_errors.clear_preview_errors(workspace)
+    return web.json_response({"ok": True, "count": 0})
 
 
 def _default_url(runtime: Any, workspace: Path, default_id: str | None) -> str | None:

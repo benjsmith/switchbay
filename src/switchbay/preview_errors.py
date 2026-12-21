@@ -123,6 +123,14 @@ def attach_error_bridge_transform(
     return _combined
 
 
+def clear_preview_errors(workspace: Path) -> None:
+    """Drop captured preview errors for one workspace."""
+    path = errors_store_path(workspace)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with preview_lock.lock_for(workspace):
+        atomicio.write_json_atomic(path, {"errors": []})
+
+
 def list_preview_errors(
     workspace: Path,
     *,

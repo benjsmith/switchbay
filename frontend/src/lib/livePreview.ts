@@ -26,6 +26,7 @@ export type PreviewServerRow = {
   static_dir?: string | null;
   resolvable?: boolean;
   allow_always_permitted?: boolean;
+  fingerprint?: string;
 };
 
 export type PreviewDetectCandidate = {
@@ -58,7 +59,7 @@ export function previewFrameUrl(
 export function previewBadgeState(server: PreviewServerRow | null | undefined): string {
   const state = String(server?.state || "stopped");
   if (state === "not_approved" || server?.approval_status === "denied") {
-    return server?.approval_status === "denied" ? "not_approved" : "not_approved";
+    return "not_approved";
   }
   if (["stopped", "starting", "running", "failed", "not_approved"].includes(state)) {
     return state;
@@ -158,6 +159,112 @@ export function previewCustomTabBinding(
   return { bound: true, server, reason: null };
 }
 
+export type PreviewFocus = {
+  serverId?: string | null;
+  candidate?: PreviewDetectCandidate | null;
+  blank?: boolean;
+};
+
+let pendingFocus: PreviewFocus | null = null;
+const focusListeners = new Set<(focus: PreviewFocus | null) => void>();
+
+export function queuePreviewFocus(focus: PreviewFocus): void {
+  pendingFocus = focus;
+  for (const listener of focusListeners) listener(pendingFocus);
+}
+
+export function peekPreviewFocus(): PreviewFocus | null {
+  return pendingFocus;
+}
+
+export function takePreviewFocus(): PreviewFocus | null {
+  const current = pendingFocus;
+  pendingFocus = null;
+  return current;
+}
+
+export function subscribePreviewFocus(
+  listener: (focus: PreviewFocus | null) => void,
+): () => void {
+  focusListeners.add(listener);
+  return () => {
+    focusListeners.delete(listener);
+  };
+}
+
+export function resetPreviewFocus(): void {
+  pendingFocus = null;
+  focusListeners.clear();
+}
+
+export function commandLine(command: string[] | undefined): string {
+  return (command || []).join(" ");
+}
+
+export function editedCommand(text: string): string[] {
+  return text.trim().split(/\s+/).filter(Boolean);
+}
+
+export function approvalEditsDiffer(
+  server: PreviewServerRow,
+  commandText: string,
+  cwd: string,
+): boolean {
+  return commandLine(server.command) !== commandText.trim()
+    || (server.cwd || ".") !== (cwd.trim() || ".");
+}
+
+export type PreviewPostResult = {
+  status: number;
+  body: Record<string, unknown>;
+};
+
+export async function submitPreviewApproval(args: {
+  server: PreviewServerRow;
+  decision: "allow_once" | "allow_always" | "deny";
+  commandText: string;
+  cwd: string;
+  post: (path: string, body: Record<string, unknown>) => Promise<PreviewPostResult>;
+  reloadServer: (id: string) => Promise<PreviewServerRow | null>;
+}): Promise<PreviewPostResult & { server: PreviewServerRow }> {
+  let server = args.server;
+  if (approvalEditsDiffer(server, args.commandText, args.cwd)) {
+    const command = editedCommand(args.commandText);
+    const declared = await args.post("/api/preview/declare", {
+      server: {
+        id: server.id,
+        title: server.title || server.id,
+        cwd: args.cwd.trim() || ".",
+        command: command.length > 0 ? command : server.command,
+        static_dir: server.static_dir ?? undefined,
+        default: Boolean(server.default),
+      },
+    });
+    if (declared.status >= 400) {
+      return { ...declared, server };
+    }
+    const refreshed = await args.reloadServer(server.id);
+    if (!refreshed?.fingerprint) {
+      return {
+        status: 409,
+        body: { error: "fingerprint missing after edit", server: refreshed },
+        server: refreshed || server,
+      };
+    }
+    server = refreshed;
+  }
+  const approved = await args.post("/api/preview/approve", {
+    server_id: server.id,
+    decision: args.decision,
+    expected_fingerprint: server.fingerprint,
+  });
+  const next = approved.body.server;
+  return {
+    ...approved,
+    server: next && typeof next === "object" ? next as PreviewServerRow : server,
+  };
+}
+
 export async function openLivePreviewFromOverview(
   switchToKind: (kind: string) => boolean,
 ): Promise<void> {
@@ -165,16 +272,14 @@ export async function openLivePreviewFromOverview(
   const body = await listed.json().catch(() => ({})) as PreviewServersBody;
   const servers = Array.isArray(body.servers) ? body.servers : [];
   const plan = startPreviewPlan(servers);
-  switchToKind("live-preview");
   if (plan.kind === "start_default" && plan.serverId) {
+    queuePreviewFocus({ serverId: plan.serverId });
+    switchToKind("live-preview");
     await fetch("/api/preview/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ server_id: plan.serverId }),
     });
-    window.dispatchEvent(new CustomEvent("sy:preview-open", {
-      detail: { serverId: plan.serverId },
-    }));
     return;
   }
   const detected = await fetch("/api/preview/detect", {
@@ -185,10 +290,9 @@ export async function openLivePreviewFromOverview(
   const detectBody = await detected.json().catch(() => null) as
     | PreviewDetectCandidate
     | null;
-  window.dispatchEvent(new CustomEvent("sy:preview-open", {
-    detail: {
-      candidate: detectBody,
-      blank: !detectBody,
-    },
-  }));
+  queuePreviewFocus({
+    candidate: detectBody,
+    blank: !detectBody,
+  });
+  switchToKind("live-preview");
 }
