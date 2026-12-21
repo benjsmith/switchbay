@@ -5,6 +5,8 @@ import type { TerminalWsApi } from "../rail/PtyThreadSurface";
 import PtyThreadSurface from "../rail/PtyThreadSurface";
 import PlaceholderTab from "../center/PlaceholderTab";
 import { lookupTabKind, onRegistryChange } from "../center/tabRegistry";
+import CustomTab from "../center/CustomTab";
+import { isCustomTab } from "../center/customTabTarget";
 import TabErrorBoundary from "../center/TabErrorBoundary";
 import ZenBrowserTab from "./ZenBrowserTab";
 import { ZEN_SYNTHETIC, isZenSynthetic } from "./surfaces";
@@ -120,6 +122,16 @@ export default function ZenSurfaceHost({
       );
     }
     if (!activeTab) return <PlaceholderTab tab={null} comingInStep={undefined} />;
+    if (isCustomTab(activeTab)) {
+      return (
+        <CustomTab
+          tab={activeTab}
+          graphData={graphData}
+          graphError={graphError}
+          termWs={termWs}
+        />
+      );
+    }
     const entry = lookupTabKind(activeTab.kind);
     if (!entry) return <PlaceholderTab tab={activeTab} comingInStep={undefined} />;
     const Comp = entry.component;

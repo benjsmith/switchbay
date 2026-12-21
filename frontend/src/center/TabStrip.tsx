@@ -6,6 +6,8 @@ import type { TerminalWsApi } from "../rail/PtyThreadSurface";
 import PlaceholderTab from "./PlaceholderTab";
 import TabErrorBoundary from "./TabErrorBoundary";
 import { isBareKind, lookupTabKind, onRegistryChange } from "./tabRegistry";
+import CustomTab from "./CustomTab";
+import { isCustomTab } from "./customTabTarget";
 
 type Props = {
   tabs: TabSpec[];
@@ -34,6 +36,11 @@ function renderTab(
   graphError: string | null,
   termWs: TerminalWsApi | null,
 ) {
+  if (isCustomTab(tab)) {
+    return (
+      <CustomTab tab={tab} graphData={graphData} graphError={graphError} termWs={termWs} />
+    );
+  }
   const entry = lookupTabKind(tab.kind);
   if (entry) {
     const Comp = entry.component;
@@ -304,7 +311,7 @@ export default function TabStrip({
       )}
       <div
         className={
-          "sy-tab-content" + (active && isBareKind(active.kind) ? " sy-tab-content--bare" : "")
+          "sy-tab-content" + (active && (isBareKind(active.kind) || isCustomTab(active)) ? " sy-tab-content--bare" : "")
         }
         role="tabpanel"
       >

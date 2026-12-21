@@ -445,6 +445,10 @@ from .httpapi.verbs_tabs import (
     handle_tab_vault_doc_remove,
     handle_tab_pin,
     handle_tab_unpin,
+    handle_custom_tabs_list,
+    handle_custom_tab_add,
+    handle_custom_tab_bind,
+    handle_custom_tab_remove,
     handle_shell_detect,
     handle_rail_events,
     handle_llm_reset,
@@ -1657,6 +1661,10 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/tabs/vault-doc/remove", handle_tab_vault_doc_remove)
     app.router.add_post("/api/tabs/pin", handle_tab_pin)
     app.router.add_post("/api/tabs/unpin", handle_tab_unpin)
+    app.router.add_get("/api/tabs/custom", handle_custom_tabs_list)
+    app.router.add_post("/api/tabs/custom", handle_custom_tab_add)
+    app.router.add_post("/api/tabs/custom/bind", handle_custom_tab_bind)
+    app.router.add_post("/api/tabs/custom/remove", handle_custom_tab_remove)
     app.router.add_get("/ws", handle_ws)
     # Phase 4a: same-origin reverse proxy for CE (:8766) and okstratr
     # (:8767). Must register BEFORE the SPA catch-all.

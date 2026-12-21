@@ -24,6 +24,20 @@ export type TabSpec = {
    *  while this thread is focused — it hides on switch and reappears
    *  with its thread. Absent = workspace-wide. */
   thread?: string;
+  /** Custom-tab binding. Absent on legacy unbound custom tabs. */
+  target?: CustomTabTarget;
+  /** Daemon-computed resolution for custom tabs. */
+  target_status?: CustomTabTargetStatus;
+};
+export type CustomTabTarget =
+  | { type: "preview"; server: string }
+  | { type: "file"; path: string }
+  | { type: "report"; slug: string };
+export type CustomTabTargetStatus = {
+  state: "unbound" | "broken" | "bound";
+  reason?: string;
+  title?: string;
+  target?: CustomTabTarget;
 };
 export type Mode = {
   name: string;

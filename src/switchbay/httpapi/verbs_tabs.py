@@ -16,6 +16,7 @@ from aiohttp import web
 from switchbay import commands
 from switchbay import conversations
 from switchbay import modestore
+from switchbay import tab_targets
 from switchbay import tabstore
 from switchbay import verbs
 
@@ -287,10 +288,7 @@ async def handle_tab_pin(request: web.Request) -> web.Response:
     try:
         tab = await asyncio.to_thread(modestore.pin_core_tab, workspace, tab_id)
     except modestore.ModeFileUnreadable as exc:
-        return web.json_response(
-            {"error": "mode.json unreadable", "path": str(exc.path)},
-            status=409,
-        )
+        return _mode_unreadable(exc)
     if tab is None:
         return web.json_response({"error": "unknown core tab"}, status=400)
     await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
@@ -310,14 +308,109 @@ async def handle_tab_unpin(request: web.Request) -> web.Response:
     try:
         ok = await asyncio.to_thread(modestore.unpin_core_tab, workspace, tab_id)
     except modestore.ModeFileUnreadable as exc:
-        return web.json_response(
-            {"error": "mode.json unreadable", "path": str(exc.path)},
-            status=409,
-        )
+        return _mode_unreadable(exc)
     if not ok:
         return web.json_response({"error": "tab is not pinned"}, status=400)
     await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
     return web.json_response({"ok": True, "id": tab_id})
+
+
+def _mode_unreadable(exc: modestore.ModeFileUnreadable) -> web.Response:
+    return web.json_response(
+        {"error": "mode.json unreadable", "path": str(exc.path)},
+        status=409,
+    )
+
+
+async def handle_custom_tabs_list(request: web.Request) -> web.Response:
+    """List custom tabs with target resolution and declared preview servers."""
+    workspace: Path = request.app["workspace"]
+    tabs = await asyncio.to_thread(tabstore.list_custom_tabs, workspace)
+    servers = await asyncio.to_thread(tab_targets.list_preview_servers, workspace)
+    tab_id = str(request.query.get("id") or "").strip()
+    if tab_id:
+        tabs = [t for t in tabs if str(t.get("id") or "") == tab_id]
+        if not tabs:
+            return web.json_response({"error": "no such custom tab"}, status=404)
+    return web.json_response({"tabs": tabs, "preview_servers": servers})
+
+
+async def handle_custom_tab_add(request: web.Request) -> web.Response:
+    """Create a custom tab. Body: {title, target?}."""
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "invalid json"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "invalid json"}, status=400)
+    title = str(body.get("title") or "").strip()
+    if not title:
+        return web.json_response({"error": "title required"}, status=400)
+    target = body.get("target") if "target" in body else None
+    workspace: Path = request.app["workspace"]
+    try:
+        tab = await asyncio.to_thread(
+            tabstore.add_custom_tab, workspace, title, target,
+        )
+    except modestore.ModeFileUnreadable as exc:
+        return _mode_unreadable(exc)
+    except tab_targets.TargetValidationError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
+    return web.json_response({"ok": True, "tab": tab})
+
+
+async def handle_custom_tab_bind(request: web.Request) -> web.Response:
+    """Rebind a custom tab's target. Body: {tab_id, target}."""
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "invalid json"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "invalid json"}, status=400)
+    tab_id = str(body.get("tab_id") or body.get("id") or "").strip()
+    if not tab_id:
+        return web.json_response({"error": "tab_id required"}, status=400)
+    if "target" not in body:
+        return web.json_response({"error": "target required"}, status=400)
+    workspace: Path = request.app["workspace"]
+    try:
+        tab = await asyncio.to_thread(
+            tabstore.bind_custom_tab_target, workspace, tab_id, body.get("target"),
+        )
+    except modestore.ModeFileUnreadable as exc:
+        return _mode_unreadable(exc)
+    except tab_targets.TargetValidationError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    if tab is None:
+        return web.json_response({"error": "no such custom tab"}, status=404)
+    await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
+    status = await asyncio.to_thread(tab_targets.resolve_target, workspace, tab)
+    return web.json_response({"ok": True, "tab": tab, "target_status": status})
+
+
+async def handle_custom_tab_remove(request: web.Request) -> web.Response:
+    """Remove a custom tab. Body: {tab_id}."""
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "invalid json"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "invalid json"}, status=400)
+    tab_id = str(body.get("tab_id") or body.get("id") or "").strip()
+    if not tab_id:
+        return web.json_response({"error": "tab_id required"}, status=400)
+    workspace: Path = request.app["workspace"]
+    try:
+        removed = await asyncio.to_thread(
+            tabstore.remove_custom_tab, workspace, tab_id,
+        )
+    except modestore.ModeFileUnreadable as exc:
+        return _mode_unreadable(exc)
+    if not removed:
+        return web.json_response({"error": "no such custom tab"}, status=404)
+    await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
+    return web.json_response({"ok": True, "removed": tab_id})
 
 
 async def handle_shell_detect(request: web.Request) -> web.Response:

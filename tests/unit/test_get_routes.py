@@ -106,6 +106,7 @@ READ = {
     "/api/threads/{thread_id}/share/attachments/{blob_id}",
     "/api/threads/{thread_id}/share/audit",
     "/api/thread-sync/status",
+    "/api/tabs/custom",
     "/api/tools", "/api/tree", "/api/ui/focus", "/api/user-tabs",
     "/api/verbs", "/api/voice/models", "/api/walkthrough/status", "/api/watch-folders",
     "/api/web-policy", "/api/worksheets", "/api/worksheets/snapshot",

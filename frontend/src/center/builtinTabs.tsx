@@ -4,6 +4,7 @@ import { registerTabKind, type TabComponent } from "./tabRegistry";
 import ProxiedSkillPanel from "../widgets/embed/ProxiedSkillPanel";
 import CeGraphSurface from "../widgets/embed/CeGraphSurface";
 import { useProxiedSkillEmbeds } from "../widgets/embed/useProxiedSkillEmbeds";
+import CustomTab from "./CustomTab";
 
 /**
  * Wire each built-in tab kind into the registry. Called once from
@@ -120,4 +121,7 @@ export function registerBuiltinTabs(): void {
   // Popped-out terminals (user tabs created by the rail's ⇱ button;
   // never in DEFAULT_MODE). Needs the full ctx for termWs.
   registerTabKind("terminal", TerminalTab, { bare: true });
+  registerTabKind("custom", ((ctx) => <CustomTab {...ctx} />) as TabComponent, {
+    bare: true,
+  });
 }

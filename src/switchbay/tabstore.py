@@ -733,6 +733,150 @@ def remove_terminal_tabs(
     return list(result or [])
 
 
+# ── Custom tabs (typed target contract) ────────────────────────────
+# Custom tabs bind to a preview server, a workspace file, or a
+# report. Mutations go through modestore.update() so a corrupt
+# mode.json is never overwritten. Legacy tabs without ``target``
+# stay in place and load unbound.
+
+
+def _custom_tab_id(title: str, taken: set[str]) -> str:
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", (title or "custom").strip()).strip("-.")
+    slug = (slug or "custom")[:48]
+    base = f"custom-{slug}"
+    if base not in taken:
+        return base
+    n = 2
+    cand = f"{base}-{n}"
+    while cand in taken:
+        n += 1
+        cand = f"{base}-{n}"
+    return cand
+
+
+def list_custom_tabs(workspace: Path) -> list[dict[str, Any]]:
+    """Custom tabs from mode.json, including unbound legacy rows."""
+    from . import tab_targets
+
+    mode = modestore.load(workspace)
+    out: list[dict[str, Any]] = []
+    for t in mode.get("tabs") or []:
+        if not isinstance(t, dict) or not tab_targets.is_custom_tab(t):
+            continue
+        tid = str(t.get("id") or "")
+        if not tid:
+            continue
+        row = dict(t)
+        row["target_status"] = tab_targets.resolve_target(workspace, t)
+        out.append(row)
+    return out
+
+
+def add_custom_tab(
+    workspace: Path,
+    title: str,
+    target: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Append a custom tab. ``target`` is optional (unbound if omitted).
+
+    Raises ``modestore.ModeFileUnreadable`` when mode.json is corrupt
+    and ``tab_targets.TargetValidationError`` for a bad target.
+    """
+    from . import tab_targets
+
+    parsed = tab_targets.parse_target(target) if target is not None else None
+    label = (title or "Custom").strip()[:48] or "Custom"
+
+    def mutate(data: dict[str, Any]):
+        tabs = data.setdefault("tabs", [])
+        if not isinstance(tabs, list):
+            data["tabs"] = []
+            tabs = data["tabs"]
+        taken = {str(t.get("id")) for t in tabs if isinstance(t, dict)}
+        tab: dict[str, Any] = {
+            "id": _custom_tab_id(label, taken),
+            "title": label,
+            "kind": tab_targets.CUSTOM_TAB_KIND,
+            "source": "user",
+            "payload": {},
+        }
+        if parsed is not None:
+            tab["target"] = parsed
+        tabs.append(tab)
+        return tab
+
+    return modestore.update(workspace, mutate, create=True)
+
+
+def bind_custom_tab_target(
+    workspace: Path, tab_id: str, target: Any,
+) -> dict[str, Any] | None:
+    """Rebind a custom tab's ``target``. None when the tab is missing
+    or is not a custom tab. Raises on corrupt mode.json or bad input."""
+    from . import tab_targets
+
+    parsed = tab_targets.parse_target(target)
+    tid = str(tab_id or "").strip()
+    if not tid:
+        return None
+
+    def mutate(data: dict[str, Any]):
+        tabs = data.get("tabs") if isinstance(data, dict) else None
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(None)
+        for t in tabs:
+            if not isinstance(t, dict) or str(t.get("id") or "") != tid:
+                continue
+            if not tab_targets.is_custom_tab(t):
+                return modestore.SkipWrite(None)
+            t["target"] = parsed
+            if str(t.get("kind") or "") != tab_targets.CUSTOM_TAB_KIND:
+                t["kind"] = tab_targets.CUSTOM_TAB_KIND
+            t["source"] = t.get("source") or "user"
+            return dict(t)
+        return modestore.SkipWrite(None)
+
+    result = modestore.update(workspace, mutate, create=False)
+    if result is modestore.MISSING:
+        return None
+    return result
+
+
+def remove_custom_tab(workspace: Path, tab_id: str) -> bool:
+    """Drop one custom tab. False when missing or not custom."""
+    from . import tab_targets
+
+    tid = str(tab_id or "").strip()
+    if not tid:
+        return False
+
+    def mutate(data: dict[str, Any]):
+        tabs = data.get("tabs") if isinstance(data, dict) else None
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(False)
+        kept: list[Any] = []
+        removed = False
+        for t in tabs:
+            match = (
+                isinstance(t, dict)
+                and str(t.get("id") or "") == tid
+                and tab_targets.is_custom_tab(t)
+            )
+            if match:
+                removed = True
+            else:
+                kept.append(t)
+        if not removed:
+            return modestore.SkipWrite(False)
+        data["tabs"] = kept
+        return True
+
+    result = modestore.update(workspace, mutate, create=False)
+    if result is modestore.MISSING:
+        return False
+    return bool(result)
+
+
 # ── Listing ────────────────────────────────────────────────────────
 
 
@@ -764,11 +908,14 @@ def list_user_tabs(workspace: Path) -> list[dict[str, Any]]:
         tid = str(t.get("id") or "")
         if not tid:
             continue
-        out.append({
+        row = {
             "id": tid,
             "title": str(t.get("title") or ""),
             "kind": str(t.get("kind") or ""),
             "description": _describe(t),
             "enabled": is_enabled(workspace, tid),
-        })
+        }
+        if "target" in t:
+            row["target"] = t.get("target")
+        out.append(row)
     return out
