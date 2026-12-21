@@ -682,6 +682,15 @@ class PreviewSupervisor:
             "env_files": list(live.spec.env_files),
         }
         try:
+            from . import preview_manifest
+            loaded = preview_manifest.load_preview_manifest(live.workspace)
+            for row in loaded.servers:
+                if row.get("id") == live.spec.id:
+                    entry = row
+                    break
+        except Exception:  # noqa: BLE001 — fall back to the supervised spec
+            log.info("preview stop audit could not reload manifest for %s", live.spec.id)
+        try:
             from . import preview_audit
             preview_audit.record_server_event(
                 live.workspace, entry, "stopped", actor="local",

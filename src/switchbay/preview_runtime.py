@@ -286,7 +286,10 @@ class PreviewRuntime:
         key = (workspace_key_for(workspace), str(entry["id"]))
         static = self._static.get(key)
         if record and static is not None:
-            self._audit_lifecycle(workspace, entry, "stopped")
+            try:
+                self._audit_lifecycle(workspace, entry, "stopped")
+            except Exception:  # noqa: BLE001 — a stop must still proceed
+                log.exception("static preview stop audit failed for %s", entry.get("id"))
         static = self._static.pop(key, None)
         if static is not None:
             await static.stop()

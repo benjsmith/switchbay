@@ -47,6 +47,10 @@ SESSION_TTL_SECONDS = 600
 
 _KEY_BYTES = 32
 _lock = threading.Lock()
+# Windows opens os.open() in text mode unless O_BINARY is set. A random
+# key byte of 0x0A would otherwise be written as CRLF and fail the
+# 32-byte length check on the next read.
+_O_BINARY = getattr(os, "O_BINARY", 0)
 
 
 class PreviewOriginAuthError(ValueError):
@@ -388,7 +392,11 @@ def _unsign(token: str) -> dict[str, Any] | None:
         return None
     try:
         key = _signing_key()
-    except (PreviewOriginAuthError, OSError):
+    except PreviewOriginAuthError as exc:
+        log.warning("preview origin auth key rejected: %s", exc)
+        return None
+    except OSError as exc:
+        log.warning("preview origin auth key unreadable: %s", exc)
         return None
     expected = hmac.new(key, body, hashlib.sha256).digest()
     if not hmac.compare_digest(signature, expected):
@@ -421,7 +429,7 @@ def _signing_key() -> bytes:
         raise PreviewOriginAuthError("origin auth key is invalid")
     secure.owner_dir(path.parent)
     data = secrets.token_bytes(_KEY_BYTES)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY
     try:
         fd = os.open(path, flags, 0o600)
     except FileExistsError:
@@ -491,7 +499,7 @@ def _rewrite_used(path: Path, rows: list[dict[str, Any]]) -> None:
     payload = "".join(
         json.dumps(row, sort_keys=True) + "\n" for row in rows
     )
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _O_BINARY, 0o600)
     try:
         os.write(fd, payload.encode("utf-8"))
         os.fsync(fd)

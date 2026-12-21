@@ -266,7 +266,18 @@ async def test_daemon_rejects_preview_cookie_and_preview_rejects_daemon_cookie(
         await proxy.stop()
 
 
-@pytest.mark.asyncio
+def test_signing_key_keeps_newline_bytes(monkeypatch) -> None:
+    from switchbay import statedir
+
+    key = b"\n" + b"k" * 31
+    monkeypatch.setattr(preview_origin_auth.secrets, "token_bytes", lambda _n: key)
+    path = statedir.state_root() / "preview" / "origin-auth.key"
+    assert not path.exists()
+    assert preview_origin_auth._signing_key() == key
+    assert path.read_bytes() == key
+    assert preview_origin_auth._signing_key() == key
+
+
 @pytest.mark.asyncio
 async def test_invalid_signing_key_returns_403(tmp_path: Path) -> None:
     from switchbay import statedir
