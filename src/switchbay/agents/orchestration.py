@@ -3874,7 +3874,7 @@ def _pick_available_provider(
 ) -> tuple[Any, str | None] | None:
     """First cooling-free provider from preferred → default → roster.
 
-    Current workspace model allowlists apply to checkpointed chiefs
+    The current Auto-mode allowlist applies to checkpointed chiefs
     and worker/continuation fallbacks, not just a fresh plan.
     """
     from . import orchestration_health as health

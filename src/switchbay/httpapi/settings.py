@@ -54,6 +54,7 @@ async def handle_settings_get(request: web.Request) -> web.Response:
         "media": media,
         "orchestration_preference": orchestration_policy.get_preference(),
         "orchestration_denied_models": orchestration_policy.get_denied_models(workspace),
+        "orchestration_denied_models_scope": orchestration_policy.get_denied_models_scope(workspace),
         **_daemon_ns._desk_live_view(workspace),
         "proxied_skill_embeds": app_settings.get_proxied_skill_embeds(),
         # The Graph tab is CE's viewer through /embed/ce. Without a CE
@@ -144,6 +145,19 @@ async def handle_settings_post(request: web.Request) -> web.Response:
             )
         try:
             app_settings.set_voice_silence_incomplete_ms(raw)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+    if "orchestration_denied_models_scope" in body:
+        raw_scope = str(body.get("orchestration_denied_models_scope") or "").strip().lower()
+        if raw_scope not in ("global", "local"):
+            return web.json_response(
+                {"error": "orchestration_denied_models_scope must be global or local"},
+                status=400,
+            )
+        try:
+            orchestration_policy.set_denied_models_scope(
+                workspace, "local" if raw_scope == "local" else "global",
+            )
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
     if "orchestration_denied_models" in body:
@@ -320,6 +334,7 @@ async def handle_orchestration_models_get(request: web.Request) -> web.Response:
                 workspace=workspace,
             ),
             "denied": orchestration_policy.get_denied_models(workspace),
+            "scope": orchestration_policy.get_denied_models_scope(workspace),
             "preference": orchestration_policy.get_preference(),
             "workspace": str(workspace),
         }
@@ -327,11 +342,13 @@ async def handle_orchestration_models_get(request: web.Request) -> web.Response:
     return web.json_response(await asyncio.to_thread(_payload))
 
 async def handle_orchestration_models_post(request: web.Request) -> web.Response:
-    """Update the chief-of-staff model allowlist for the active workspace.
+    """Update the Auto-mode model allowlist.
 
     Body: ``{key, allowed}`` toggles one catalog row,
     ``{provider, allowed: false}`` unchecks that provider,
-    or ``{denied: ["provider/model", ...]}`` replaces the denylist.
+    ``{denied: ["provider/model", ...]}`` replaces the denylist,
+    or ``{scope: "global"|"local"}`` switches inheritance.
+    Edits write the global list unless this workspace has a local override.
     """
     try:
         body = await request.json()
@@ -352,13 +369,27 @@ async def handle_orchestration_models_post(request: web.Request) -> web.Response
         key = str(body.get("key") or "").strip()
         if not key:
             return web.json_response({"error": "key required"}, status=400)
+    elif "scope" in body:
+        pass
     else:
         return web.json_response(
-            {"error": "expected {key, allowed}, {provider, allowed}, or {denied}"},
+            {"error": "expected {key, allowed}, {provider, allowed}, {denied}, or {scope}"},
             status=400,
         )
+    if "scope" in body:
+        raw_scope = str(body.get("scope") or "").strip().lower()
+        if raw_scope not in ("global", "local"):
+            return web.json_response(
+                {"error": "scope must be global or local"},
+                status=400,
+            )
 
     def _apply() -> dict:
+        if "scope" in body:
+            raw_scope = str(body.get("scope") or "").strip().lower()
+            orchestration_policy.set_denied_models_scope(
+                workspace, "local" if raw_scope == "local" else "global",
+            )
         if "denied" in body:
             raw = body.get("denied")
             orchestration_policy.set_denied_models(
@@ -368,20 +399,10 @@ async def handle_orchestration_models_post(request: web.Request) -> web.Response
         elif "provider" in body:
             pid = str(body.get("provider") or "").strip()
             if body.get("allowed"):
-                catalog = orchestration_policy.list_orchestrator_catalog(
-                    workspace=workspace,
-                )
-                denied = [
-                    str(row.get("key") or "")
-                    for row in catalog
-                    if str(row.get("provider") or "") != pid
-                    and not row.get("allowed")
-                    and row.get("key")
-                ]
-                orchestration_policy.set_denied_models(denied, workspace=workspace)
+                orchestration_policy.allow_provider(pid, workspace=workspace)
             else:
                 orchestration_policy.deny_provider(pid, workspace=workspace)
-        else:
+        elif "key" in body:
             orchestration_policy.set_model_allowed(
                 str(body.get("key") or "").strip(),
                 bool(body.get("allowed")),
@@ -393,6 +414,7 @@ async def handle_orchestration_models_post(request: web.Request) -> web.Response
                 workspace=workspace,
             ),
             "denied": orchestration_policy.get_denied_models(workspace),
+            "scope": orchestration_policy.get_denied_models_scope(workspace),
             "preference": orchestration_policy.get_preference(),
             "workspace": str(workspace),
         }

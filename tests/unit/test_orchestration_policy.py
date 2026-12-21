@@ -387,7 +387,7 @@ def test_pick_chief_pair_honors_local_picker(tmp_path, monkeypatch):
     assert model == "qwen2.5-7b-instruct"
 
 
-def test_denied_models_are_per_workspace(tmp_path, monkeypatch):
+def test_denied_models_are_global_by_default(tmp_path, monkeypatch):
     store: dict = {"orchestration_denied_models": ["global/old"]}
     monkeypatch.setattr("switchbay.app_settings.load", lambda: dict(store))
     monkeypatch.setattr(
@@ -397,14 +397,13 @@ def test_denied_models_are_per_workspace(tmp_path, monkeypatch):
     a = tmp_path / "a"
     b = tmp_path / "b"
     assert policy.get_denied_models(a) == ["global/old"]
+    assert policy.get_denied_models_scope(a) == "global"
     policy.set_denied_models(["github_copilot/gpt-4o"], workspace=a)
     assert policy.get_denied_models(a) == ["github_copilot/gpt-4o"]
-    assert policy.get_denied_models(b) == ["global/old"]
-    policy.set_denied_models(["mlx/qwen"], workspace=b)
-    assert policy.get_denied_models(a) == ["github_copilot/gpt-4o"]
-    assert policy.get_denied_models(b) == ["mlx/qwen"]
+    assert policy.get_denied_models(b) == ["github_copilot/gpt-4o"]
+    assert store["orchestration_denied_models"] == ["github_copilot/gpt-4o"]
     orch = a / ".workbench" / "state" / "orchestration.json"
-    assert orch.is_file()
+    assert not orch.is_file()
 
 
 def test_deny_provider_keeps_last(monkeypatch):

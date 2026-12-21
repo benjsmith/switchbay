@@ -3900,13 +3900,26 @@ a.sy-source-cite { color: var(--accent-text); }
   border-radius: 6px;
   padding: 10px 12px;
 }
-.sy-orch-models h4 {
+.sy-orch-models-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin: 0 0 4px;
+}
+.sy-orch-models h4 {
+  margin: 0;
   font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-muted);
+}
+.sy-orch-models-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 .sy-orch-models-hint {
   margin: 0 0 8px;

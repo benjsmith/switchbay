@@ -333,7 +333,7 @@ test("agent space renders chief, pulses board, and drill-in", async ({ page }) =
 
   await expect(page.getByRole("heading", { name: "Recently finished" })).toHaveCount(0);
   const models = page.locator(".sy-orch-models");
-  await expect(models.getByRole("heading", { name: "Chief of staff models" })).toBeVisible();
+  await expect(models.getByRole("heading", { name: "Auto-mode models" })).toBeVisible();
   await expect(models.getByText("GitHub Copilot")).toBeVisible();
   const gpt = models.getByRole("checkbox", { name: "gpt-5.4" });
   await expect(gpt).toBeChecked();

@@ -7,6 +7,7 @@ import { getFocusedThreadId } from "../lib/focusedThread";
 import { ExclusionRules, PresidioSetting } from "./LeakageControls";
 import LocalVoicePanel from "./LocalVoicePanel";
 import ThreadSyncSettings from "./ThreadSyncSettings";
+import OrchModelAllowlist from "../widgets/agents/OrchModelAllowlist";
 
 type ProviderInfo = {
   auth_flow?: string;
@@ -507,6 +508,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           <UserTabsPanel open={open} />
           <PermissionsPanel open={open} />
           <OrchestrationPolicyPanel open={open} />
+          <AutoModelAllowlistPanel open={open} />
           <h2 className="sy-settings-group" id="sy-settings-workspace">Workspace</h2>
           <WorkspacesHomePanel open={open} />
           <CuratorPanel open={open} />
@@ -4613,6 +4615,19 @@ function OrchestrationPolicyPanel({ open }: { open: boolean }) {
           {status.msg}
         </p>
       )}
+    </section>
+  );
+}
+
+function AutoModelAllowlistPanel({ open }: { open: boolean }) {
+  if (!open) return null;
+  return (
+    <section className="sy-settings-packs">
+      <h3 className="sy-settings-h3">Auto-mode models</h3>
+      <p className="sy-settings-blurb">
+        Checked models are the ones Auto may hire.
+      </p>
+      <OrchModelAllowlist heading="Allowlist" showScopeToggle />
     </section>
   );
 }
