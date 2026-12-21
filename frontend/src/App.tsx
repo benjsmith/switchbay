@@ -52,6 +52,7 @@ import "./palette.css";    // theme vars + wiki-type palette + shared markdown v
 import { refreshEmbedSettings, useCeGraph } from "./widgets/embed/useProxiedSkillEmbeds";
 import { dropWikiHealthEntries, shouldFetchWikiHealthPending, wikiIsOff } from "./lib/wikiMode";
 import { defaultLandingTabId } from "./lib/overview";
+import { queuePreviewFocus } from "./lib/livePreview";
 import { resetCeEmbedSession } from "./widgets/embed/ceEmbedSession";
 import type { GraphData } from "./lib/graphTypes";
 import Walkthrough, { maybeAutoStartWalkthrough } from "./walkthrough/Walkthrough";
@@ -1419,6 +1420,10 @@ export default function App() {
             }];
           });
         }
+      } else if (msg.type === "preview_open") {
+        const previewMsg = msg as unknown as { server_id?: string | null };
+        queuePreviewFocus({ serverId: previewMsg.server_id ?? null });
+        switchToKindRef.current?.("live-preview");
       } else if (msg.type === "files_changed") {
         setFilesVersion((v) => v + 1);
         // Proxied Graph/Agents panels listen for this to soft-refetch /embed/*.
@@ -2483,6 +2488,15 @@ export default function App() {
     socketRef.current?.send(payload);
     return true;
   };
+
+  useEffect(() => {
+    const onSend = (event: Event) => {
+      const text = String((event as CustomEvent<{ text?: string }>).detail?.text || "");
+      if (text.trim()) onSubmit(text, { n: 1 });
+    };
+    window.addEventListener("sy:send-user-input", onSend);
+    return () => window.removeEventListener("sy:send-user-input", onSend);
+  }, []);
 
   /** Drop displayed rail entries to match the daemon-side reset.
    *  The on-disk rail log is untouched — older turns stay searchable

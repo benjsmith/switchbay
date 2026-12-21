@@ -49,6 +49,7 @@ _RESERVED_USER_KINDS = frozenset({
     "vega",
     "sketch",
     "overview",
+    "live-preview",
     "projects",
     "agents",
     "schedules",
@@ -161,31 +162,15 @@ def resolve_workspace_file(workspace: Path, rel: str) -> Path | None:
 
 
 def list_preview_servers(workspace: Path) -> list[dict[str, str]]:
-    """Declared preview servers from mode.json, if any.
+    """Declared preview servers from the local/team preview manifest."""
+    from . import preview_manifest
 
-    Live Preview origin/supervisor work will populate this list. Until
-    then an empty list is the honest default.
-    TODO: migrate this reader to preview.json in local state when the preview.json manifest lands.
-    """
-    mode = modestore.load(workspace)
-    raw = mode.get("preview_servers")
-    if not isinstance(raw, list):
-        preview = mode.get("preview")
-        if isinstance(preview, dict):
-            raw = preview.get("servers")
-    if not isinstance(raw, list):
-        return []
+    loaded = preview_manifest.load_preview_manifest(workspace)
     out: list[dict[str, str]] = []
     seen: set[str] = set()
-    for item in raw:
-        sid = ""
-        title = ""
-        if isinstance(item, str):
-            sid = item.strip()
-            title = sid
-        elif isinstance(item, dict):
-            sid = str(item.get("id") or item.get("server") or "").strip()
-            title = str(item.get("title") or item.get("name") or sid).strip()
+    for item in loaded.servers:
+        sid = str(item.get("id") or "").strip()
+        title = str(item.get("title") or sid).strip()
         if not sid or not _SERVER_ID_RE.match(sid) or sid in seen:
             continue
         seen.add(sid)

@@ -134,6 +134,10 @@ async def _activate(app: web.Application, new_path: Path) -> None:
         prev.cancel()
         app["workspace_hydrate_prev_task"] = prev
     app["workspace"] = new_path
+    runtime = app.get("preview_runtime")
+    setter = getattr(runtime, "set_active_workspace", None)
+    if callable(setter):
+        setter(new_path)
     app["workspace_hydrating"] = True
     _hydrate_ready_event(app).clear()
     # Keep the rail-history DB at the location the current setting

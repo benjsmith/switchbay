@@ -9,6 +9,8 @@ import {
   type PreviewServer,
 } from "./customTabTarget";
 import UnboundTargetPanel from "./UnboundTargetPanel";
+import LivePreviewTab from "../widgets/preview/LivePreviewTab";
+import { previewCustomTabBinding } from "../lib/livePreview";
 
 type CustomTabRow = {
   id: string;
@@ -244,17 +246,11 @@ export default function CustomTab({ tab }: TabContext) {
   }
 
   if (target?.type === "preview") {
-    return (
-      <div className="sy-unbound-panel">
-        <h2>{tab.title}</h2>
-        <p>
-          Bound to preview server <code>{target.server}</code>.
-        </p>
-        <p className="sy-unbound-note">
-          Live Preview will host this server once the preview origin is available.
-        </p>
-      </div>
-    );
+    const binding = previewCustomTabBinding(target.server, previewServers);
+    if (!binding.bound) {
+      return recoveryPanel("Broken target", binding.reason ?? undefined);
+    }
+    return <LivePreviewTab serverId={target.server} />;
   }
 
   return recoveryPanel();

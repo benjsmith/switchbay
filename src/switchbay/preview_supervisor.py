@@ -672,3 +672,7 @@ class PreviewSupervisor:
                 pass
             except Exception:  # noqa: BLE001
                 log.exception("preview workspace-grace task failed")
+
+
+# Contract alias used by daemon wiring docs and follow-up callers.
+PreviewServerSupervisor = PreviewSupervisor

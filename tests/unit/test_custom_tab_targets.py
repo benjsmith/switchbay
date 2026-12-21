@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from switchbay import daemon, modestore, tab_targets, tabstore
+from switchbay import daemon, modestore, preview_manifest, tab_targets, tabstore
 from switchbay.httpapi.workspace_files import _compose_mode
 
 
@@ -111,8 +111,13 @@ def test_resolve_bound_and_broken_targets(tmp_path: Path) -> None:
                 "target": {"type": "report", "slug": "absent"},
             },
         ],
-        preview_servers=[{"id": "game", "title": "Game"}],
     )
+    preview_manifest.declare_preview_server(ws, {
+        "id": "game",
+        "title": "Game",
+        "command": ["python", "-m", "http.server", "{port}"],
+        "cwd": ".",
+    })
     composed = {t["id"]: t for t in _compose_mode(ws)["tabs"] if isinstance(t, dict)}
     assert composed["file-tab"]["target_status"]["state"] == "bound"
     assert composed["missing-file"]["target_status"]["reason"] == "File not found: `dist/gone.html`"
@@ -120,14 +125,17 @@ def test_resolve_bound_and_broken_targets(tmp_path: Path) -> None:
     assert composed["report-tab"]["target_status"]["state"] == "bound"
     assert composed["missing-report"]["target_status"]["reason"] == "Report not found: `absent`"
 
+    missing = tmp_path / "missing-preview"
+    missing.mkdir()
+    (missing / "wiki").mkdir()
     _write_mode(
-        ws,
+        missing,
         [{
             "id": "preview-tab", "title": "Preview", "kind": "custom", "source": "user",
             "target": {"type": "preview", "server": "game"},
         }],
     )
-    status = tab_targets.resolve_target(ws, {
+    status = tab_targets.resolve_target(missing, {
         "id": "preview-tab", "title": "Preview", "kind": "custom",
         "target": {"type": "preview", "server": "game"},
     })

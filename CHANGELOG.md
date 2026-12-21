@@ -3,6 +3,34 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-21 — v0.41.0
+
+**Migration:** none. Live Preview reads a local `preview.json` in
+machine state. Existing workspaces gain a Live Preview tab.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Live Preview runs declared workspace servers in an isolated
+  origin.** The daemon starts a preview listener on
+  `127.0.0.1:8769` (`SWITCHBAY_PREVIEW_PORT`) beside `:8765`.
+  Each workspace is served at `http://<label>.localhost:8769/`.
+  Companion servers mount under `/_sb/<id>/`. Requests to the
+  daemon that carry a preview Origin are refused.
+- **Exact-command approval before a preview server starts.** The
+  Live Preview tab shows argv, cwd, env keys, resolved scripts,
+  who declared the command, and what changed on re-approval.
+  Allow once, Allow always, and Deny are explicit. Unapproved
+  starts do not spawn a process. Agents can declare servers and
+  custom tabs locally; they cannot start an unapproved command.
+- **Overview Start Preview launches or detects a server.** Declared
+  servers show live state with Start or Open. Manifest validation
+  warnings appear on Overview. Custom tabs bound to a preview
+  server render that Live Preview directly.
+
 ## 2026-12-21 — v0.40.0
 
 **Migration:** none. Existing wiki workspaces keep Graph (or Intro) as

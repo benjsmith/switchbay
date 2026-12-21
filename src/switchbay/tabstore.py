@@ -769,6 +769,26 @@ def list_custom_tabs(workspace: Path) -> list[dict[str, Any]]:
         row = dict(t)
         row["target_status"] = tab_targets.resolve_target(workspace, t)
         out.append(row)
+    from . import preview_manifest
+    seen = {str(row.get("id") or "") for row in out}
+    try:
+        declared_tabs = preview_manifest.load_preview_manifest(workspace).tabs
+    except Exception:  # noqa: BLE001
+        declared_tabs = []
+    for tab in declared_tabs:
+        tid = str(tab.get("id") or "")
+        if not tid or tid in seen:
+            continue
+        row = {
+            "id": tid,
+            "title": tab.get("title") or tid,
+            "kind": "custom",
+            "source": "user",
+            "target": tab.get("target"),
+        }
+        row["target_status"] = tab_targets.resolve_target(workspace, row)
+        out.append(row)
+        seen.add(tid)
     return out
 
 

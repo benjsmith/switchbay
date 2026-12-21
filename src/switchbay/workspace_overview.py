@@ -133,6 +133,34 @@ def active_runs_for(
     return out, titles_error
 
 
+def _preview_issues(workspace: Path) -> list[dict[str, Any]]:
+    from . import preview_manifest
+    loaded = preview_manifest.load_preview_manifest(workspace)
+    return [issue.as_dict() for issue in loaded.issues]
+
+
+def _preview_servers(workspace: Path, app: Any) -> list[dict[str, Any]]:
+    from . import preview_manifest
+    loaded = preview_manifest.load_preview_manifest(workspace)
+    runtime = None
+    if app is not None:
+        getter = getattr(app, "get", None)
+        if callable(getter):
+            runtime = getter("preview_runtime")
+    out: list[dict[str, Any]] = []
+    for entry in loaded.servers:
+        if runtime is not None and hasattr(runtime, "snapshot_server"):
+            out.append(runtime.snapshot_server(workspace, entry))
+        else:
+            out.append({
+                "id": entry["id"],
+                "title": entry.get("title") or entry["id"],
+                "default": loaded.default_server_id == entry["id"],
+                "state": "stopped",
+            })
+    return out
+
+
 def snapshot(
     workspace: Path,
     *,
@@ -157,7 +185,8 @@ def snapshot(
             "location": location,
         },
         "active_runs": runs,
-        "preview_servers": [],
+        "preview_servers": _preview_servers(path, app),
+        "preview_validation_issues": _preview_issues(path),
     }
     if titles_error:
         payload["titles_error"] = titles_error

@@ -847,7 +847,14 @@ export type ServerMessage =
   | PermissionResolved
   | OrchestrationHandoff
   | WebPolicyMsg
-  | ActPolicyMsg;
+  | ActPolicyMsg
+  | PreviewOpenMsg;
+
+export type PreviewOpenMsg = {
+  type: "preview_open";
+  workspace?: string;
+  server_id?: string | null;
+};
 export type ClientMessage = UserInput | SelectionSet;
 export type Listener = (msg: ServerMessage) => void;
 

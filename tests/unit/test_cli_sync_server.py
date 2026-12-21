@@ -124,14 +124,14 @@ def test_top_level_help_still_lists_sync_server(capsys):
 def test_serve_and_service_flags_still_parse(monkeypatch):
     seen: dict[str, object] = {}
 
-    def fake_run(*, workspace, host, port):
-        seen["serve"] = (str(workspace), host, port)
+    def fake_run(*, workspace, host, port, preview_port=None):
+        seen["serve"] = (str(workspace), host, port, preview_port)
         return 0
 
     monkeypatch.setattr("switchbay.daemon.run", fake_run)
     monkeypatch.setattr("switchbay.admin_policy.profile", lambda: "open")
     assert main(["serve", "--host", "127.0.0.1", "--port", "8765"]) == 0
-    assert seen["serve"][1:] == ("127.0.0.1", 8765)
+    assert seen["serve"][1:] == ("127.0.0.1", 8765, None)
 
     def fake_service(action, *, enterprise_user=False, skip_browser=False):
         seen["service"] = (action, enterprise_user, skip_browser)
