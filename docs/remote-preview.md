@@ -2,7 +2,8 @@
 
 Remote Live Preview is off until `SWITCHBAY_TAILSCALE_SERVE=1` and a
 MagicDNS host are set. Switch Bay then publishes two tailnet-only
-Tailscale Serve ports. Tailscale Funnel is refused.
+Tailscale Serve ports. If Tailscale Funnel is enabled on any port,
+Switch Bay refuses to publish either Serve port.
 
 | Surface | Default port | Forwards to |
 |---|---|---|
@@ -32,20 +33,34 @@ origin is separate from the UI origin, so a preview page cannot call
 the daemon as same-origin. It is not separate per workspace: a page
 under `/alpha/` can request `/beta/`.
 
-A root-absolute asset URL such as `/app.js` resolves at the preview
-origin root, outside `/<workspace>/`. Preview apps should build asset
-URLs from their base path. Switch Bay rewrites a root-absolute upstream
-`Location` header back under the workspace prefix, so `/login` becomes
-`/<workspace>/login` or `/<workspace>/_sb/<id>/login`.
+`{base_path}` and `SWITCHBAY_PREVIEW_BASE_PATH` are `/` for the default
+server and `/_sb/<id>/` for a companion. They do not include
+`/<workspace>/`. On the remote preview origin the public prefix is
+`/<workspace>` plus that base path.
+
+Example: workspace label `demo-abcd1234`, companion `docs`. The local
+base path is `/_sb/docs/`. The remote public prefix is
+`/demo-abcd1234/_sb/docs/`. An app that emits `/app.js` from
+`{base_path}` alone still requests `/app.js` on the remote origin, and
+that request misses the workspace. Root-absolute asset URLs are not
+rewritten. Switch Bay does rewrite a root-absolute upstream `Location`
+header, so `/login` becomes `/<workspace>/login` or
+`/<workspace>/_sb/<id>/login`. A redirect to another host, or a
+protocol-relative URL, is left unchanged.
 
 ## Who may open a remote preview
 
 A remote request is accepted only when Serve is active, the TCP peer is
 loopback, the Host matches the tailnet name and Serve port, and
-`Tailscale-User-Login` is present. Set `SWITCHBAY_TAILSCALE_USERS` to a
-comma-separated allowlist to restrict which logins are accepted. When
-that variable is empty, any non-empty tailnet login is accepted.
-`Tailscale-*` headers are removed before the request is forwarded to
-the preview app.
+`Tailscale-User-Login` is present. That loopback check matches local
+daemon access: Tailscale Serve connects to the listener from this
+machine. Any local process can also connect to loopback and send the
+tailnet Host and a login. That process can already reach the daemon and
+the preview listener directly.
+
+Set `SWITCHBAY_TAILSCALE_USERS` to a comma-separated allowlist to
+restrict which logins are accepted. When that variable is empty, any
+non-empty tailnet login is accepted. `Tailscale-*` headers are removed
+before the request is forwarded to the preview app.
 
 The preview listener port must be fixed. Port `0` cannot be published.

@@ -172,13 +172,24 @@ def copy_response_headers(
     return out
 
 
-def _rewrite_location(headers: CIMultiDict[str], prefix: str) -> None:
+def _rewrite_location(
+    headers: CIMultiDict[str],
+    prefix: str,
+    *,
+    upstream_base: str,
+    preview_origin: str,
+) -> None:
     if not prefix:
         return
     location = headers.get("Location")
     if not location:
         return
-    headers["Location"] = rewrite_remote_location(location, prefix)
+    headers["Location"] = rewrite_remote_location(
+        location,
+        prefix,
+        upstream_base=upstream_base,
+        preview_origin=preview_origin,
+    )
 
 
 def upstream_url(upstream_base: str, path: str, query: str) -> str:
@@ -251,7 +262,12 @@ async def proxy_http(
                 preview_host=preview_host,
                 permissions_policy=target.permissions_policy,
             )
-            _rewrite_location(resp_headers, location_prefix)
+            _rewrite_location(
+                resp_headers,
+                location_prefix,
+                upstream_base=upstream_base,
+                preview_origin=f"https://{preview_authority}",
+            )
             content_type = (upstream.headers.get("Content-Type") or "").split(";")[0]
             if (
                 transform is not None

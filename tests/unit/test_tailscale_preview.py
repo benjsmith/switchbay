@@ -455,6 +455,32 @@ def test_remote_location_rewrite_keeps_the_workspace_prefix():
     ) == f"/{LABEL}/_sb/telemetry/login"
     assert rewrite_remote_location(f"/{LABEL}/login", f"/{LABEL}") == f"/{LABEL}/login"
     assert rewrite_remote_location("login", f"/{LABEL}") == "login"
+    foreign = "https://accounts.google.com/o/oauth2/auth?x=1"
+    assert rewrite_remote_location(
+        foreign,
+        f"/{LABEL}",
+        upstream_base="http://127.0.0.1:5173",
+        preview_origin=PREVIEW,
+    ) == foreign
+    protocol_relative = "//cdn.example.com/a.js"
+    assert rewrite_remote_location(
+        protocol_relative,
+        f"/{LABEL}",
+        upstream_base="http://127.0.0.1:5173",
+        preview_origin=PREVIEW,
+    ) == protocol_relative
+    assert rewrite_remote_location(
+        "http://127.0.0.1:5173/login",
+        f"/{LABEL}",
+        upstream_base="http://127.0.0.1:5173",
+        preview_origin=PREVIEW,
+    ) == f"/{LABEL}/login"
+    assert rewrite_remote_location(
+        f"{PREVIEW}/login",
+        f"/{LABEL}",
+        upstream_base="http://127.0.0.1:5173",
+        preview_origin=PREVIEW,
+    ) == f"/{LABEL}/login"
 
 
 def test_runtime_surfaces_remote_preview_urls(tmp_path, monkeypatch):
@@ -518,6 +544,38 @@ async def test_daemon_refuses_remote_preview_origin(tmp_path, monkeypatch):
             headers={"Origin": "http://127.0.0.1:8765", "Host": "127.0.0.1"},
         )
         assert allowed.status == 200
+
+
+def test_daemon_shutdown_turns_serve_ports_off(tmp_path, monkeypatch):
+    from switchbay import daemon
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    config = TailscaleServeConfig(magic_dns_host=HOST, active=True)
+    seen: list[object] = []
+
+    monkeypatch.setattr(daemon.workspaces, "is_within_home", lambda _path: True)
+    monkeypatch.setattr(daemon.workspaces, "set_active_only", lambda _path: None)
+    monkeypatch.setattr(daemon.demo_workspace, "should_prefer", lambda _path: False)
+    monkeypatch.setattr(daemon.workspaces, "load", lambda: {})
+    monkeypatch.setattr(
+        "switchbay.tailscale_serve.activate_tailscale_serve",
+        lambda **_kwargs: config,
+    )
+    monkeypatch.setattr(daemon, "build_app", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(daemon.service, "write_daemon_pid", lambda: None)
+    monkeypatch.setattr(daemon.service, "clear_daemon_pid", lambda: None)
+    monkeypatch.setattr(daemon.web, "run_app", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        "switchbay.tailscale_serve.deactivate_tailscale_serve",
+        lambda cfg: seen.append(cfg),
+    )
+    monkeypatch.setattr("switchbay.daemonlog.configure", lambda: tmp_path / "daemon.log")
+    monkeypatch.setattr("switchbay.http.install_gates", lambda: None)
+    monkeypatch.setattr("switchbay.runtime.apply_to_environ", lambda: None)
+
+    assert daemon.run(workspace, host="127.0.0.1", port=8765) == 0
+    assert seen == [config]
 
 
 async def test_origin_guard_trusts_only_the_tailnet_ui_proxy(tmp_path, monkeypatch):
