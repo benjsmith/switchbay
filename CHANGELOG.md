@@ -3,6 +3,37 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-21 — v0.38.3
+
+**Migration:** none. Sharing stays off until you set a sync server
+URL, or until an admin file sets one.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Changed
+
+- **The Auto-mode model allowlist is global by default.** The list
+  is stored in global settings and applies to every workspace, so a
+  newly opened or registered workspace uses the same models instead
+  of starting from its own list. The allowlist box in Settings and
+  on the Agents dashboard has a Global / Local toggle at the top.
+  Hovering over it explains the two scopes. Local copies the current
+  list into an override for that workspace only; switching back to
+  Global removes the override and restores the shared list.
+  Workspaces that already stored their own list keep it as a local
+  override.
+
+### Fixed
+
+- **Concurrent allowlist changes no longer overwrite each other.**
+  Allowlist writes, including re-enabling a provider, are serialized
+  under one lock, so simultaneous changes all take effect. The
+  allowlist controls are disabled while a save is in progress, and a
+  failed save shows a short hint. An unknown scope is rejected
+  instead of clearing a local override.
+
 ## 2026-12-21 — v0.38.2
 
 **Migration:** none. Sharing stays off until you set a sync server
