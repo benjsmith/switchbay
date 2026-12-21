@@ -36,7 +36,8 @@ import { applyWebPolicy, bindWebPolicy, loadWebPolicy } from "./lib/webPolicy";
 import { setFocusedThreadId } from "./lib/focusedThread";
 import { SelectionProvider } from "./selection/SelectionContext";
 import "./palette.css";    // theme vars + wiki-type palette + shared markdown view
-import { useCeGraph } from "./widgets/embed/useProxiedSkillEmbeds";
+import { refreshEmbedSettings, useCeGraph } from "./widgets/embed/useProxiedSkillEmbeds";
+import { dropWikiHealthEntries, shouldFetchWikiHealthPending, wikiIsOff } from "./lib/wikiMode";
 import { resetCeEmbedSession } from "./widgets/embed/ceEmbedSession";
 import type { GraphData } from "./lib/graphTypes";
 import Walkthrough, { maybeAutoStartWalkthrough } from "./walkthrough/Walkthrough";
@@ -855,6 +856,7 @@ export default function App() {
           }
         }
         setMode(msg.mode);
+        void refreshEmbedSettings();
         setWorkspacesState(msg.workspaces);
         setActiveTab((cur) => cur ?? msg.mode.tabs[0]?.id ?? null);
         setSelectionLocal(msg.selection);   // restore persisted selection
@@ -866,12 +868,13 @@ export default function App() {
           setEntries([{ id: ++idRef.current, source: "system", text }]);
         } else {
           setEntries((prev) => {
+            const kept = dropWikiHealthEntries(prev, msg.mode);
             // Belt-and-braces: don't append another "connected …" line if
             // the previous entry was already an identical one (covers
             // sequential reconnects after a daemon restart).
-            const last = prev[prev.length - 1];
-            if (last && last.source === "system" && last.text === text) return prev;
-            return [...prev, { id: ++idRef.current, source: "system", text }];
+            const last = kept[kept.length - 1];
+            if (last && last.source === "system" && last.text === text) return kept;
+            return [...kept, { id: ++idRef.current, source: "system", text }];
           });
         }
         // First-install product tour (once per machine; /walkthrough re-runs).
@@ -2458,8 +2461,14 @@ export default function App() {
             ]);
           })
           .catch(() => { /* older daemon — no cards to re-offer */ });
-        void fetch("/api/wiki-health/pending")
+        void fetch("/api/mode")
           .then((r) => (r.ok ? r.json() : null))
+          .then((modeBody: Mode | null) => {
+            if (seq !== hydrateSeqRef.current) return null;
+            if (!shouldFetchWikiHealthPending(modeBody)) return null;
+            return fetch("/api/wiki-health/pending");
+          })
+          .then((r) => (r && r.ok ? r.json() : null))
           .then((b: { pending: WikiHealthReview[] } | null) => {
             if (!b || seq !== hydrateSeqRef.current) return;
             if (!Array.isArray(b.pending) || !b.pending.length) return;
@@ -2886,7 +2895,7 @@ export default function App() {
   // when the active workspace has no built wiki/graph, pin a one-click
   // "set up the wiki + run the curator" action in the rail.
   const noWikiAction =
-    graphError && /no wiki|viewer\.sh|build failed/i.test(graphError)
+    !wikiIsOff(mode) && graphError && /no wiki|viewer\.sh|build failed/i.test(graphError)
       ? {
           text: "No wiki is set up in this workspace yet.",
           label: "Set up wiki + run curator",

@@ -25,7 +25,13 @@ export type TabSpec = {
    *  with its thread. Absent = workspace-wide. */
   thread?: string;
 };
-export type Mode = { name: string; tabs: TabSpec[] };
+export type Mode = {
+  name: string;
+  tabs: TabSpec[];
+  workspace_kind?: "plain" | "wiki";
+  wiki?: { enabled: boolean };
+  unpinned_wiki_tabs?: TabSpec[];
+};
 
 // Selection layer (step C). Widen as more tab kinds land.
 export type SelectionPage = { kind: "page"; id: string; path: string };

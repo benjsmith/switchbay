@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,30 @@ from . import atomicio
 
 
 _STATE_FILE = "tabs-state.json"
+log = logging.getLogger(__name__)
+
+
+def _mutate_mode(
+    workspace: Path,
+    mutator,
+    *,
+    create: bool,
+    missing,
+):
+    """Run a mode.json mutation under modestore.update().
+
+    Unreadable files and a missing file with ``create=False`` return
+    ``missing`` so existing tabstore callers keep their None/False/[]
+    contracts.
+    """
+    try:
+        result = modestore.update(workspace, mutator, create=create)
+    except modestore.ModeFileUnreadable as exc:
+        log.warning("mode.json unreadable at %s", exc.path)
+        return missing
+    if result is modestore.MISSING:
+        return missing
+    return result
 
 
 # ── Core-id detection ──────────────────────────────────────────────
@@ -105,27 +130,22 @@ def set_thread_scope(
     """Scope a user tab to a thread, or back to workspace-wide with
     None. Edits mode.json in place. False when the tab is missing or
     isn't user-source."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    tabs = data.get("tabs") if isinstance(data, dict) else None
-    if not isinstance(tabs, list):
-        return False
-    for t in tabs:
-        if isinstance(t, dict) and str(t.get("id") or "") == tab_id:
-            if classify_source(t) != "user":
-                return False
-            if thread_id:
-                t["thread"] = thread_id
-            else:
-                t.pop("thread", None)
-            atomicio.write_json_atomic(path, data)
-            return True
-    return False
+    def mutate(data: dict[str, Any]):
+        tabs = data.get("tabs") if isinstance(data, dict) else None
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(False)
+        for t in tabs:
+            if isinstance(t, dict) and str(t.get("id") or "") == tab_id:
+                if classify_source(t) != "user":
+                    return modestore.SkipWrite(False)
+                if thread_id:
+                    t["thread"] = thread_id
+                else:
+                    t.pop("thread", None)
+                return True
+        return modestore.SkipWrite(False)
+
+    return bool(_mutate_mode(workspace, mutate, create=False, missing=False))
 
 
 def strip_thread_scopes(workspace: Path) -> int:
@@ -133,24 +153,20 @@ def strip_thread_scopes(workspace: Path) -> int:
     the wipe deletes all threads, and reverting tabs to workspace-wide
     beats orphaning them behind ids that can never focus again.
     Returns how many tabs were unscoped."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return 0
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return 0
-    tabs = data.get("tabs") if isinstance(data, dict) else None
-    if not isinstance(tabs, list):
-        return 0
-    n = 0
-    for t in tabs:
-        if isinstance(t, dict) and "thread" in t:
-            t.pop("thread", None)
-            n += 1
-    if n:
-        atomicio.write_json_atomic(path, data)
-    return n
+    def mutate(data: dict[str, Any]):
+        tabs = data.get("tabs") if isinstance(data, dict) else None
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(0)
+        n = 0
+        for t in tabs:
+            if isinstance(t, dict) and "thread" in t:
+                t.pop("thread", None)
+                n += 1
+        if not n:
+            return modestore.SkipWrite(0)
+        return n
+
+    return int(_mutate_mode(workspace, mutate, create=False, missing=0) or 0)
 
 
 # ── Terminal tabs (popped-out PTY threads) ─────────────────────────
@@ -192,85 +208,62 @@ def add_intro_tab(
     iframe. Idempotent. `pin_first` inserts it leftmost (used to greet
     on first install); `/intro` re-adds it (appended) after a close.
     Returns the tab dict, or None when mode.json is unreadable."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
-    if not isinstance(data, dict):
-        return None
-    tabs = data.setdefault("tabs", [])
-    if not isinstance(tabs, list):
-        return None
-    for t in tabs:
-        if isinstance(t, dict) and t.get("kind") == INTRO_TAB_KIND:
-            return t
-    tab = {"id": INTRO_TAB_ID, "title": "Intro", "kind": INTRO_TAB_KIND,
-           "source": "user", "payload": {}}
-    if pin_first:
-        tabs.insert(0, tab)
-    else:
-        tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
-    return tab
+    def mutate(data: dict[str, Any]):
+        tabs = data.setdefault("tabs", [])
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(None)
+        for t in tabs:
+            if isinstance(t, dict) and t.get("kind") == INTRO_TAB_KIND:
+                return modestore.SkipWrite(t)
+        tab = {"id": INTRO_TAB_ID, "title": "Intro", "kind": INTRO_TAB_KIND,
+               "source": "user", "payload": {}}
+        if pin_first:
+            tabs.insert(0, tab)
+        else:
+            tabs.append(tab)
+        return tab
+
+    return _mutate_mode(workspace, mutate, create=True, missing=None)
 
 
 def add_history_tab(workspace: Path) -> dict[str, Any] | None:
     """Ensure the transient History tab exists. Idempotent; appends."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
-    if not isinstance(data, dict):
-        return None
-    tabs = data.setdefault("tabs", [])
-    if not isinstance(tabs, list):
-        return None
-    for t in tabs:
-        if isinstance(t, dict) and t.get("kind") == HISTORY_TAB_KIND:
-            return t
-    tab = {
-        "id": HISTORY_TAB_ID,
-        "title": "History",
-        "kind": HISTORY_TAB_KIND,
-        "source": "user",
-        "payload": {},
-    }
-    tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
-    return tab
+    def mutate(data: dict[str, Any]):
+        tabs = data.setdefault("tabs", [])
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(None)
+        for t in tabs:
+            if isinstance(t, dict) and t.get("kind") == HISTORY_TAB_KIND:
+                return modestore.SkipWrite(t)
+        tab = {
+            "id": HISTORY_TAB_ID,
+            "title": "History",
+            "kind": HISTORY_TAB_KIND,
+            "source": "user",
+            "payload": {},
+        }
+        tabs.append(tab)
+        return tab
+
+    return _mutate_mode(workspace, mutate, create=True, missing=None)
 
 
 def remove_history_tab(workspace: Path) -> bool:
     """Drop the transient History tab from mode.json."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    tabs = data.get("tabs") if isinstance(data, dict) else None
-    if not isinstance(tabs, list):
-        return False
-    kept = [
-        t for t in tabs
-        if not (isinstance(t, dict) and t.get("kind") == HISTORY_TAB_KIND)
-    ]
-    if len(kept) == len(tabs):
-        return False
-    data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
-    return True
+    def mutate(data: dict[str, Any]):
+        tabs = data.get("tabs") if isinstance(data, dict) else None
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(False)
+        kept = [
+            t for t in tabs
+            if not (isinstance(t, dict) and t.get("kind") == HISTORY_TAB_KIND)
+        ]
+        if len(kept) == len(tabs):
+            return modestore.SkipWrite(False)
+        data["tabs"] = kept
+        return True
+
+    return bool(_mutate_mode(workspace, mutate, create=False, missing=False))
 
 
 def remove_intro_tab(workspace: Path) -> bool:
@@ -278,25 +271,20 @@ def remove_intro_tab(workspace: Path) -> bool:
     Returns True if a tab was removed. The global first-install marker
     stays set, so it won't reappear on the next boot — `/intro` is how
     you bring it back."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    tabs = data.get("tabs") if isinstance(data, dict) else None
-    if not isinstance(tabs, list):
-        return False
-    kept = [
-        t for t in tabs
-        if not (isinstance(t, dict) and t.get("kind") == INTRO_TAB_KIND)
-    ]
-    if len(kept) == len(tabs):
-        return False
-    data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
-    return True
+    def mutate(data: dict[str, Any]):
+        tabs = data.get("tabs") if isinstance(data, dict) else None
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(False)
+        kept = [
+            t for t in tabs
+            if not (isinstance(t, dict) and t.get("kind") == INTRO_TAB_KIND)
+        ]
+        if len(kept) == len(tabs):
+            return modestore.SkipWrite(False)
+        data["tabs"] = kept
+        return True
+
+    return bool(_mutate_mode(workspace, mutate, create=False, missing=False))
 
 
 def thrusters_tab_present(workspace: Path) -> bool:
@@ -312,108 +300,80 @@ def add_thrusters_tab(workspace: Path) -> dict[str, Any] | None:
     """Ensure the temporary Hopper tab exists (Settings easter egg).
     Idempotent; appends. Returns the tab dict, or None on unreadable
     mode.json."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
-    if not isinstance(data, dict):
-        return None
-    tabs = data.setdefault("tabs", [])
-    if not isinstance(tabs, list):
-        return None
-    for t in tabs:
-        if isinstance(t, dict) and t.get("kind") == THRUSTERS_TAB_KIND:
-            return t
-    # source "user" so it is closable/ephemeral; kind is filtered out of
-    # the Settings → User tabs list so the only on-ramp stays the egg.
-    tab = {
-        "id": THRUSTERS_TAB_ID,
-        "title": "Hopper",
-        "kind": THRUSTERS_TAB_KIND,
-        "source": "user",
-        "payload": {},
-    }
-    tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
-    return tab
+    def mutate(data: dict[str, Any]):
+        tabs = data.setdefault("tabs", [])
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(None)
+        for t in tabs:
+            if isinstance(t, dict) and t.get("kind") == THRUSTERS_TAB_KIND:
+                return modestore.SkipWrite(t)
+        # source "user" so it is closable/ephemeral; kind is filtered out of
+        # the Settings → User tabs list so the only on-ramp stays the egg.
+        tab = {
+            "id": THRUSTERS_TAB_ID,
+            "title": "Hopper",
+            "kind": THRUSTERS_TAB_KIND,
+            "source": "user",
+            "payload": {},
+        }
+        tabs.append(tab)
+        return tab
+
+    return _mutate_mode(workspace, mutate, create=True, missing=None)
 
 
 def remove_thrusters_tab(workspace: Path) -> bool:
     """Drop the Hopper easter-egg tab. Returns True if removed."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    tabs = data.get("tabs") if isinstance(data, dict) else None
-    if not isinstance(tabs, list):
-        return False
-    kept = [
-        t for t in tabs
-        if not (isinstance(t, dict) and t.get("kind") == THRUSTERS_TAB_KIND)
-    ]
-    if len(kept) == len(tabs):
-        return False
-    data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
-    return True
+    def mutate(data: dict[str, Any]):
+        tabs = data.get("tabs") if isinstance(data, dict) else None
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(False)
+        kept = [
+            t for t in tabs
+            if not (isinstance(t, dict) and t.get("kind") == THRUSTERS_TAB_KIND)
+        ]
+        if len(kept) == len(tabs):
+            return modestore.SkipWrite(False)
+        data["tabs"] = kept
+        return True
+
+    return bool(_mutate_mode(workspace, mutate, create=False, missing=False))
 
 
 def add_comms_tab(workspace: Path) -> dict[str, Any] | None:
     """Ensure the Comms review tab exists (email/Teams/Slack queue)."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
-    if not isinstance(data, dict):
-        return None
-    tabs = data.setdefault("tabs", [])
-    if not isinstance(tabs, list):
-        return None
-    for t in tabs:
-        if isinstance(t, dict) and t.get("kind") == COMMS_TAB_KIND:
-            return t
-    tab = {
-        "id": COMMS_TAB_ID, "title": "Comms", "kind": COMMS_TAB_KIND,
-        "source": "user", "payload": {},
-    }
-    tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
-    return tab
+    def mutate(data: dict[str, Any]):
+        tabs = data.setdefault("tabs", [])
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(None)
+        for t in tabs:
+            if isinstance(t, dict) and t.get("kind") == COMMS_TAB_KIND:
+                return modestore.SkipWrite(t)
+        tab = {
+            "id": COMMS_TAB_ID, "title": "Comms", "kind": COMMS_TAB_KIND,
+            "source": "user", "payload": {},
+        }
+        tabs.append(tab)
+        return tab
+
+    return _mutate_mode(workspace, mutate, create=True, missing=None)
 
 
 def remove_comms_tab(workspace: Path) -> bool:
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    tabs = data.get("tabs") if isinstance(data, dict) else None
-    if not isinstance(tabs, list):
-        return False
-    kept = [
-        t for t in tabs
-        if not (isinstance(t, dict) and t.get("kind") == COMMS_TAB_KIND)
-    ]
-    if len(kept) == len(tabs):
-        return False
-    data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
-    return True
+    def mutate(data: dict[str, Any]):
+        tabs = data.get("tabs") if isinstance(data, dict) else None
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(False)
+        kept = [
+            t for t in tabs
+            if not (isinstance(t, dict) and t.get("kind") == COMMS_TAB_KIND)
+        ]
+        if len(kept) == len(tabs):
+            return modestore.SkipWrite(False)
+        data["tabs"] = kept
+        return True
+
+    return bool(_mutate_mode(workspace, mutate, create=False, missing=False))
 
 
 def add_report_tab(workspace: Path) -> dict[str, Any] | None:
@@ -421,202 +381,150 @@ def add_report_tab(workspace: Path) -> dict[str, Any] | None:
     `create_report` output renders here). Idempotent — one tab hosts
     whatever report the latest `open_report` points at. Returns the tab
     dict, or None when mode.json is unreadable."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
-    if not isinstance(data, dict):
-        return None
-    tabs = data.setdefault("tabs", [])
-    if not isinstance(tabs, list):
-        return None
-    for t in tabs:
-        if isinstance(t, dict) and t.get("kind") == REPORT_TAB_KIND:
-            if t.get("title") != "Reviews":
-                t["title"] = "Reviews"
-                atomicio.write_json_atomic(path, data)
-            return t
-    tab = {"id": REPORT_TAB_ID, "title": "Reviews", "kind": REPORT_TAB_KIND,
-           "source": "user", "payload": {}}
-    tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
-    return tab
+    def mutate(data: dict[str, Any]):
+        tabs = data.setdefault("tabs", [])
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(None)
+        for t in tabs:
+            if isinstance(t, dict) and t.get("kind") == REPORT_TAB_KIND:
+                if t.get("title") != "Reviews":
+                    t["title"] = "Reviews"
+                    return t
+                return modestore.SkipWrite(t)
+        tab = {"id": REPORT_TAB_ID, "title": "Reviews", "kind": REPORT_TAB_KIND,
+               "source": "user", "payload": {}}
+        tabs.append(tab)
+        return tab
+
+    return _mutate_mode(workspace, mutate, create=True, missing=None)
 
 
 def remove_report_tab(workspace: Path) -> bool:
     """Drop the Reviews tab from mode.json (the tab's own ✕ close)."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    tabs = data.get("tabs") if isinstance(data, dict) else None
-    if not isinstance(tabs, list):
-        return False
-    kept = [
-        t for t in tabs
-        if not (isinstance(t, dict) and t.get("kind") == REPORT_TAB_KIND)
-    ]
-    if len(kept) == len(tabs):
-        return False
-    data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
-    return True
+    def mutate(data: dict[str, Any]):
+        tabs = data.get("tabs") if isinstance(data, dict) else None
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(False)
+        kept = [
+            t for t in tabs
+            if not (isinstance(t, dict) and t.get("kind") == REPORT_TAB_KIND)
+        ]
+        if len(kept) == len(tabs):
+            return modestore.SkipWrite(False)
+        data["tabs"] = kept
+        return True
+
+    return bool(_mutate_mode(workspace, mutate, create=False, missing=False))
 
 
 def add_html_deck_tab(workspace: Path) -> dict[str, Any] | None:
     """Ensure the reusable Slideshow tab exists (workspace
     ``slideshows/`` HTML presentations). Idempotent — one tab hosts
     whichever show the latest ``open_html_deck`` points at."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
-    if not isinstance(data, dict):
-        return None
-    tabs = data.setdefault("tabs", [])
-    if not isinstance(tabs, list):
-        return None
-    for t in tabs:
-        if isinstance(t, dict) and t.get("kind") == HTML_DECK_TAB_KIND:
-            return t
-    tab = {
-        "id": HTML_DECK_TAB_ID,
-        "title": "Slideshow",
-        "kind": HTML_DECK_TAB_KIND,
-        "source": "user",
-        "payload": {},
-    }
-    tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
-    return tab
+    def mutate(data: dict[str, Any]):
+        tabs = data.setdefault("tabs", [])
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(None)
+        for t in tabs:
+            if isinstance(t, dict) and t.get("kind") == HTML_DECK_TAB_KIND:
+                return modestore.SkipWrite(t)
+        tab = {
+            "id": HTML_DECK_TAB_ID,
+            "title": "Slideshow",
+            "kind": HTML_DECK_TAB_KIND,
+            "source": "user",
+            "payload": {},
+        }
+        tabs.append(tab)
+        return tab
+
+    return _mutate_mode(workspace, mutate, create=True, missing=None)
 
 
 def remove_html_deck_tab(workspace: Path) -> bool:
     """Drop the Slideshow tab from mode.json (the tab's own ✕ close).
     Returns True if a tab was removed. Reopen via `/slideshow <slug>`
     or a ``[[slideshow:…]]`` link."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    tabs = data.get("tabs") if isinstance(data, dict) else None
-    if not isinstance(tabs, list):
-        return False
-    kept = [
-        t for t in tabs
-        if not (isinstance(t, dict) and t.get("kind") == HTML_DECK_TAB_KIND)
-    ]
-    if len(kept) == len(tabs):
-        return False
-    data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
-    return True
+    def mutate(data: dict[str, Any]):
+        tabs = data.get("tabs") if isinstance(data, dict) else None
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(False)
+        kept = [
+            t for t in tabs
+            if not (isinstance(t, dict) and t.get("kind") == HTML_DECK_TAB_KIND)
+        ]
+        if len(kept) == len(tabs):
+            return modestore.SkipWrite(False)
+        data["tabs"] = kept
+        return True
+
+    return bool(_mutate_mode(workspace, mutate, create=False, missing=False))
 
 
 def add_report_doc_tab(workspace: Path) -> dict[str, Any] | None:
     """Ensure the durable report-doc viewer tab exists."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
-    if not isinstance(data, dict):
-        return None
-    tabs = data.setdefault("tabs", [])
-    if not isinstance(tabs, list):
-        return None
-    for t in tabs:
-        if isinstance(t, dict) and t.get("kind") == REPORT_DOC_TAB_KIND:
-            return t
-    tab = {
-        "id": REPORT_DOC_TAB_ID,
-        "title": "Report doc",
-        "kind": REPORT_DOC_TAB_KIND,
-        "source": "user",
-        "payload": {},
-    }
-    tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
-    return tab
+    def mutate(data: dict[str, Any]):
+        tabs = data.setdefault("tabs", [])
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(None)
+        for t in tabs:
+            if isinstance(t, dict) and t.get("kind") == REPORT_DOC_TAB_KIND:
+                return modestore.SkipWrite(t)
+        tab = {
+            "id": REPORT_DOC_TAB_ID,
+            "title": "Report doc",
+            "kind": REPORT_DOC_TAB_KIND,
+            "source": "user",
+            "payload": {},
+        }
+        tabs.append(tab)
+        return tab
+
+    return _mutate_mode(workspace, mutate, create=True, missing=None)
 
 
 def remove_report_doc_tab(workspace: Path) -> bool:
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    tabs = data.get("tabs") if isinstance(data, dict) else None
-    if not isinstance(tabs, list):
-        return False
-    kept = [
-        t for t in tabs
-        if not (isinstance(t, dict) and t.get("kind") == REPORT_DOC_TAB_KIND)
-    ]
-    if len(kept) == len(tabs):
-        return False
-    data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
-    return True
+    def mutate(data: dict[str, Any]):
+        tabs = data.get("tabs") if isinstance(data, dict) else None
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(False)
+        kept = [
+            t for t in tabs
+            if not (isinstance(t, dict) and t.get("kind") == REPORT_DOC_TAB_KIND)
+        ]
+        if len(kept) == len(tabs):
+            return modestore.SkipWrite(False)
+        data["tabs"] = kept
+        return True
+
+    return bool(_mutate_mode(workspace, mutate, create=False, missing=False))
 
 
 def add_library_tab(workspace: Path) -> dict[str, Any] | None:
     """Ensure Library tab exists (core in DEFAULT_MODE; idempotent add)."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
-    if not isinstance(data, dict):
-        return None
-    tabs = data.setdefault("tabs", [])
-    if not isinstance(tabs, list):
-        return None
-    for t in tabs:
-        if isinstance(t, dict) and t.get("kind") == LIBRARY_TAB_KIND:
-            return t
-    tab = {
-        "id": LIBRARY_TAB_ID,
-        "title": "Library",
-        "kind": LIBRARY_TAB_KIND,
-        "source": "core",
-        "payload": {},
-    }
-    # Insert before projects when present
-    idx = next(
-        (i for i, t in enumerate(tabs)
-         if isinstance(t, dict) and t.get("kind") == "projects"),
-        len(tabs),
-    )
-    tabs.insert(idx, tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
-    return tab
+    def mutate(data: dict[str, Any]):
+        tabs = data.setdefault("tabs", [])
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(None)
+        for t in tabs:
+            if isinstance(t, dict) and t.get("kind") == LIBRARY_TAB_KIND:
+                return modestore.SkipWrite(t)
+        tab = {
+            "id": LIBRARY_TAB_ID,
+            "title": "Library",
+            "kind": LIBRARY_TAB_KIND,
+            "source": "core",
+            "payload": {},
+        }
+        idx = next(
+            (i for i, t in enumerate(tabs)
+             if isinstance(t, dict) and t.get("kind") == "projects"),
+            len(tabs),
+        )
+        tabs.insert(idx, tab)
+        return tab
+
+    return _mutate_mode(workspace, mutate, create=True, missing=None)
 
 
 def add_terminal_tab(
@@ -625,42 +533,31 @@ def add_terminal_tab(
     """Add a user tab hosting a pty thread. Idempotent by thread —
     popping the same terminal out twice returns the existing tab.
     Returns the tab dict, or None when mode.json is unreadable."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        # Deep-copy DEFAULT_MODE — appending to a shallow copy's tabs
-        # list would mutate the shared default in-process.
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
-    if not isinstance(data, dict):
-        return None
-    tabs = data.setdefault("tabs", [])
-    if not isinstance(tabs, list):
-        return None
-    for t in tabs:
-        if (
-            isinstance(t, dict)
-            and t.get("kind") == TERMINAL_TAB_KIND
-            and (t.get("payload") or {}).get("thread_id") == thread_id
-        ):
-            return t
-    tab: dict[str, Any] = {
-        "id": f"term-{thread_id[:8]}",
-        "title": (title or "Terminal").strip()[:24] or "Terminal",
-        "kind": TERMINAL_TAB_KIND,
-        "source": "user",
-        "payload": {"thread_id": thread_id},
-    }
-    taken = {str(t.get("id")) for t in tabs if isinstance(t, dict)}
-    if tab["id"] in taken:
-        tab["id"] = f"term-{thread_id[:12]}"
-    tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
-    return tab
+    def mutate(data: dict[str, Any]):
+        tabs = data.setdefault("tabs", [])
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(None)
+        for t in tabs:
+            if (
+                isinstance(t, dict)
+                and t.get("kind") == TERMINAL_TAB_KIND
+                and (t.get("payload") or {}).get("thread_id") == thread_id
+            ):
+                return modestore.SkipWrite(t)
+        tab: dict[str, Any] = {
+            "id": f"term-{thread_id[:8]}",
+            "title": (title or "Terminal").strip()[:24] or "Terminal",
+            "kind": TERMINAL_TAB_KIND,
+            "source": "user",
+            "payload": {"thread_id": thread_id},
+        }
+        taken = {str(t.get("id")) for t in tabs if isinstance(t, dict)}
+        if tab["id"] in taken:
+            tab["id"] = f"term-{thread_id[:12]}"
+        tabs.append(tab)
+        return tab
+
+    return _mutate_mode(workspace, mutate, create=True, missing=None)
 
 
 # ── Vault-source Editor tabs ──────────────────────────────────────
@@ -731,73 +628,60 @@ def add_vault_doc_tab(
     rel = normalize_vault_source_path(path)
     if not rel:
         return None
-    mode_path = workspace / ".workbench" / "mode.json"
-    if mode_path.is_file():
-        try:
-            data = json.loads(mode_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
-    if not isinstance(data, dict):
-        return None
-    tabs = data.setdefault("tabs", [])
-    if not isinstance(tabs, list):
-        return None
-    for t in tabs:
-        if not isinstance(t, dict):
-            continue
-        if t.get("kind") != MARKDOWN_TAB_KIND:
-            continue
-        if classify_source(t) != "user":
-            continue
-        if (t.get("payload") or {}).get("path") == rel:
-            return t
-    basename = rel.rsplit("/", 1)[-1]
-    tab_title = (title or basename).strip() or basename
-    taken = {str(t.get("id")) for t in tabs if isinstance(t, dict)}
-    tab: dict[str, Any] = {
-        "id": _vault_doc_tab_id(rel, taken),
-        "title": tab_title,
-        "kind": MARKDOWN_TAB_KIND,
-        "source": "user",
-        "payload": {"path": rel},
-    }
-    tabs.append(tab)
-    mode_path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(mode_path, data)
-    return tab
+    def mutate(data: dict[str, Any]):
+        tabs = data.setdefault("tabs", [])
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(None)
+        for t in tabs:
+            if not isinstance(t, dict):
+                continue
+            if t.get("kind") != MARKDOWN_TAB_KIND:
+                continue
+            if classify_source(t) != "user":
+                continue
+            if (t.get("payload") or {}).get("path") == rel:
+                return modestore.SkipWrite(t)
+        basename = rel.rsplit("/", 1)[-1]
+        tab_title = (title or basename).strip() or basename
+        taken = {str(t.get("id")) for t in tabs if isinstance(t, dict)}
+        tab: dict[str, Any] = {
+            "id": _vault_doc_tab_id(rel, taken),
+            "title": tab_title,
+            "kind": MARKDOWN_TAB_KIND,
+            "source": "user",
+            "payload": {"path": rel},
+        }
+        tabs.append(tab)
+        return tab
+
+    return _mutate_mode(workspace, mutate, create=True, missing=None)
 
 
 def remove_vault_doc_tab(workspace: Path, tab_id: str) -> bool:
     """Drop one dedicated vault-source Editor tab. True if removed."""
-    mode_path = workspace / ".workbench" / "mode.json"
-    if not mode_path.is_file():
-        return False
-    try:
-        data = json.loads(mode_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    tabs = data.get("tabs") if isinstance(data, dict) else None
-    if not isinstance(tabs, list):
-        return False
-    kept: list[Any] = []
-    removed = False
-    for t in tabs:
-        match = (
-            isinstance(t, dict)
-            and str(t.get("id") or "") == tab_id
-            and t.get("kind") == MARKDOWN_TAB_KIND
-            and classify_source(t) == "user"
-        )
-        if match:
-            removed = True
-        else:
-            kept.append(t)
-    if removed:
+    def mutate(data: dict[str, Any]):
+        tabs = data.get("tabs") if isinstance(data, dict) else None
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite(False)
+        kept: list[Any] = []
+        removed = False
+        for t in tabs:
+            match = (
+                isinstance(t, dict)
+                and str(t.get("id") or "") == tab_id
+                and t.get("kind") == MARKDOWN_TAB_KIND
+                and classify_source(t) == "user"
+            )
+            if match:
+                removed = True
+            else:
+                kept.append(t)
+        if not removed:
+            return modestore.SkipWrite(False)
         data["tabs"] = kept
-        atomicio.write_json_atomic(mode_path, data)
-    return removed
+        return True
+
+    return bool(_mutate_mode(workspace, mutate, create=False, missing=False))
 
 
 def remove_terminal_tabs(
@@ -810,40 +694,37 @@ def remove_terminal_tabs(
     thread id (thread archived), or ALL when neither is given
     (/clear-rail-history — every thread is gone). Returns the removed
     tab ids ([] when nothing matched)."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    tabs = data.get("tabs") if isinstance(data, dict) else None
-    if not isinstance(tabs, list):
-        return []
-    removed: list[str] = []
-    kept: list[Any] = []
-    for t in tabs:
-        is_term = (
-            isinstance(t, dict)
-            and t.get("kind") == TERMINAL_TAB_KIND
-            and classify_source(t) == "user"
-        )
-        match = is_term and (
-            (tab_id is None and thread_id is None)
-            or (tab_id is not None and str(t.get("id") or "") == tab_id)
-            or (
-                thread_id is not None
-                and (t.get("payload") or {}).get("thread_id") == thread_id
+    def mutate(data: dict[str, Any]):
+        tabs = data.get("tabs") if isinstance(data, dict) else None
+        if not isinstance(tabs, list):
+            return modestore.SkipWrite([])
+        removed: list[str] = []
+        kept: list[Any] = []
+        for t in tabs:
+            is_term = (
+                isinstance(t, dict)
+                and t.get("kind") == TERMINAL_TAB_KIND
+                and classify_source(t) == "user"
             )
-        )
-        if match:
-            removed.append(str(t.get("id") or ""))
-        else:
-            kept.append(t)
-    if removed:
+            match = is_term and (
+                (tab_id is None and thread_id is None)
+                or (tab_id is not None and str(t.get("id") or "") == tab_id)
+                or (
+                    thread_id is not None
+                    and (t.get("payload") or {}).get("thread_id") == thread_id
+                )
+            )
+            if match:
+                removed.append(str(t.get("id") or ""))
+            else:
+                kept.append(t)
+        if not removed:
+            return modestore.SkipWrite([])
         data["tabs"] = kept
-        atomicio.write_json_atomic(path, data)
-    return removed
+        return removed
+
+    result = _mutate_mode(workspace, mutate, create=False, missing=[])
+    return list(result or [])
 
 
 # ── Listing ────────────────────────────────────────────────────────

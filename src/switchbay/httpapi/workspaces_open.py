@@ -18,6 +18,8 @@ from aiohttp import web
 from switchbay import app_settings
 from switchbay import cebridge
 from switchbay import dbintrospect
+from switchbay import modestore
+from switchbay import protocol
 from switchbay import share
 from switchbay import workspaces
 
@@ -32,8 +34,9 @@ async def handle_workspaces_get(request: web.Request) -> web.Response:
 async def handle_workspaces_add(request: web.Request) -> web.Response:
     """Register a directory as a workspace, optionally running CE setup.sh.
 
-    Body: {path, init?: bool}. If `init` is true (or the directory has no
-    `wiki/` yet) we run CE's setup.sh against it before registering.
+    Body: {path, init?: bool}. Wiki scaffolding is opt-in: setup.sh runs
+    only when `init` is true. A folder without `wiki/` opens as a plain
+    workspace and is left untouched on disk.
     """
     try:
         body = await request.json()
@@ -76,16 +79,84 @@ async def handle_workspaces_add(request: web.Request) -> web.Response:
     except TrustBoundaryError as exc:
         return web.json_response({"error": str(exc)}, status=400)
 
-    needs_init = bool(body.get("init")) or not (path / "wiki").is_dir()
-    if needs_init:
+    if bool(body.get("init")):
         ok, output = await cebridge.setup(path)
         if not ok:
             return web.json_response(
                 {"error": "setup.sh failed", "detail": output}, status=500
             )
+        try:
+            await asyncio.to_thread(modestore.set_wiki_enabled, path, True)
+        except modestore.ModeFileUnreadable as exc:
+            return web.json_response(
+                {"error": "mode.json unreadable", "path": str(exc.path)},
+                status=409,
+            )
 
     await _daemon_ns._activate(request.app, path)
     return web.json_response({"ok": True, "workspaces": workspaces.load()})
+
+
+async def handle_workspace_wiki_set(request: web.Request) -> web.Response:
+    """Enable or disable the wiki for the active workspace.
+
+    Body: {enabled: bool}. Enabling sets wiki.enabled and
+    workspace_kind wiki, and runs CE setup.sh when wiki/ is missing.
+    Disabling hides wiki surfaces and leaves existing wiki files on disk.
+    """
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "invalid json"}, status=400)
+    if not isinstance(body, dict) or "enabled" not in body:
+        return web.json_response({"error": "enabled required"}, status=400)
+    enabled = body.get("enabled")
+    if not isinstance(enabled, bool):
+        return web.json_response(
+            {"error": "enabled must be a JSON boolean"}, status=400,
+        )
+    workspace: Path = request.app["workspace"]
+    locks: dict[str, asyncio.Lock] = request.app.setdefault("wiki_toggle_locks", {})
+    try:
+        key = str(workspace.resolve())
+    except OSError:
+        key = str(workspace)
+    lock = locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[key] = lock
+    async with lock:
+        if enabled and not (workspace / "wiki").is_dir():
+            ok, output = await cebridge.setup(workspace)
+            if not ok:
+                return web.json_response(
+                    {"error": "setup.sh failed", "detail": output}, status=500
+                )
+        try:
+            mode = await asyncio.to_thread(
+                modestore.set_wiki_enabled, workspace, enabled,
+            )
+        except modestore.ModeFileUnreadable as exc:
+            return web.json_response(
+                {
+                    "error": "mode.json unreadable",
+                    "path": str(exc.path),
+                    "setup_ran": bool(enabled and (workspace / "wiki").is_dir()),
+                },
+                status=409,
+            )
+        except OSError as exc:
+            return web.json_response(
+                {"error": f"could not write mode.json: {exc}"}, status=500,
+            )
+    await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
+    await _daemon_ns._broadcast(request.app, protocol.files_changed())
+    return web.json_response({
+        "ok": True,
+        "workspace_kind": mode.get("workspace_kind"),
+        "wiki": mode.get("wiki"),
+        "mode": await asyncio.to_thread(_daemon_ns._compose_mode, workspace),
+    })
 
 async def handle_workspaces_switch(request: web.Request) -> web.Response:
     try:

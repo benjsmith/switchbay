@@ -113,7 +113,13 @@ async def _handle_micro_edits_slash(
     tid = await _focused_thread_id(app)
     action, payload = micro_edits.parse_slash_args(args)
     if action == "reset_feedback":
-        await asyncio.to_thread(micro_edits.reset_feedback, workspace)
+        try:
+            await asyncio.to_thread(micro_edits.reset_feedback, workspace)
+        except modestore.ModeFileUnreadable as exc:
+            await ws.send_json(protocol.notice(
+                f"mode.json unreadable: {exc.path}", kind="slash",
+            ))
+            return
         await ws.send_json(protocol.notice(
             "Micro-edit feedback card will show again after the next micro-edit.",
             kind="slash",
@@ -122,8 +128,14 @@ async def _handle_micro_edits_slash(
     if action == "clear":
         # Clear the micro-edit model at global + workspace scope so
         # micro-edits follow the picker again.
-        await asyncio.to_thread(micro_edits.clear_micro_models, "global", workspace)
-        await asyncio.to_thread(micro_edits.clear_micro_models, "workspace", workspace)
+        try:
+            await asyncio.to_thread(micro_edits.clear_micro_models, "global", workspace)
+            await asyncio.to_thread(micro_edits.clear_micro_models, "workspace", workspace)
+        except modestore.ModeFileUnreadable as exc:
+            await ws.send_json(protocol.notice(
+                f"mode.json unreadable: {exc.path}", kind="slash",
+            ))
+            return
         await ws.send_json(protocol.notice(
             "✓ micro-edits now follow the picker (no separate fast model).\n"
             + micro_edits.status_text(workspace, tid),
@@ -153,6 +165,11 @@ async def _handle_micro_edits_slash(
             )
         except ValueError as e:
             await ws.send_json(protocol.notice(str(e), kind="slash"))
+            return
+        except modestore.ModeFileUnreadable as exc:
+            await ws.send_json(protocol.notice(
+                f"mode.json unreadable: {exc.path}", kind="slash",
+            ))
             return
         await ws.send_json(protocol.notice(
             f"✓ micro-edits rung = {rung} ({scope})\n"
@@ -187,17 +204,29 @@ async def handle_micro_edits_feedback(request: web.Request) -> web.Response:
         rung_used = "trivial"
 
     if action == "dismiss":
-        await asyncio.to_thread(
-            micro_edits.mark_feedback_shown, scope, workspace, tid or None,  # type: ignore[arg-type]
-        )
+        try:
+            await asyncio.to_thread(
+                micro_edits.mark_feedback_shown, scope, workspace, tid or None,  # type: ignore[arg-type]
+            )
+        except modestore.ModeFileUnreadable as exc:
+            return web.json_response(
+                {"error": "mode.json unreadable", "path": str(exc.path)},
+                status=409,
+            )
         micro_edits.pop_pending_feedback(fid)
         return web.json_response({"ok": True, "action": "dismiss"})
 
     if action == "keep":
-        await asyncio.to_thread(
-            micro_edits.set_rung, scope, workspace, tid or None,  # type: ignore[arg-type]
-            rung_used, mark_feedback=True,
-        )
+        try:
+            await asyncio.to_thread(
+                micro_edits.set_rung, scope, workspace, tid or None,  # type: ignore[arg-type]
+                rung_used, mark_feedback=True,
+            )
+        except modestore.ModeFileUnreadable as exc:
+            return web.json_response(
+                {"error": "mode.json unreadable", "path": str(exc.path)},
+                status=409,
+            )
         micro_edits.pop_pending_feedback(fid)
         return web.json_response({
             "ok": True, "action": "keep", "rung": rung_used, "scope": scope,
@@ -205,10 +234,16 @@ async def handle_micro_edits_feedback(request: web.Request) -> web.Response:
 
     # increase & redo — bump to the next micro-edit tier and re-run.
     new_rung = micro_edits.next_rung(rung_used)  # type: ignore[arg-type]
-    await asyncio.to_thread(
-        micro_edits.set_rung, scope, workspace, tid or None,  # type: ignore[arg-type]
-        new_rung, mark_feedback=True,
-    )
+    try:
+        await asyncio.to_thread(
+            micro_edits.set_rung, scope, workspace, tid or None,  # type: ignore[arg-type]
+            new_rung, mark_feedback=True,
+        )
+    except modestore.ModeFileUnreadable as exc:
+        return web.json_response(
+            {"error": "mode.json unreadable", "path": str(exc.path)},
+            status=409,
+        )
     original = str(pending.get("original_text") or "").strip()
     micro_edits.pop_pending_feedback(fid)
     redo_run: str | None = None

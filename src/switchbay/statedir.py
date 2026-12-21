@@ -18,10 +18,13 @@ The fix (charter amendment, 2026-06-05): split workspace state in two.
 
   * **Durable, user-facing, roams across machines** — wiki docs,
     ``figures/``, sketch sources, plots, analyses, and the small config
-    JSON (``mode.json``, ``tabs-state``, ``agent_rules``, permissions,
-    ``sheet``, duckdb starters). These STAY in ``<workspace>/.workbench``
-    so they sync; they tolerate stale-while-revalidate + the dataless
-    probe below.
+    JSON (``tabs-state``, ``agent_rules``, permissions, ``sheet``,
+    duckdb starters). These STAY in ``<workspace>/.workbench`` so they
+    sync; they tolerate stale-while-revalidate + the dataless probe
+    below. ``mode.json`` defaults to the machine-local state dir
+    (``config/mode.json``) so opening a plain folder does not dirty
+    git; a legacy ``<workspace>/.workbench/mode.json`` is still read
+    and written in place.
   * **Machine-local, regenerable / hot** — fan-out ``runs/``, staged
     ``uploads/``, the curation cache, and (opt-in) the rail-history
     ``conversations.db``. These move HERE, to an OS-conventional

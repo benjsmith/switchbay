@@ -817,9 +817,8 @@ export default function WorkspaceSwitcher({
                 Absolute path to a directory — or a <b>GitHub URL</b> /{" "}
                 <code>owner/repo</code> to install a shared{" "}
                 <code>curiosity-workspace</code> (clones into your workspaces
-                home). Local folders without <code>wiki/</code> get
-                curiosity-engine's <code>setup.sh</code> run first (this can
-                take a moment).
+                home). Any folder opens as a workspace. Wiki scaffolding
+                stays off until you turn the wiki on in Settings.
               </p>
               <div className="sy-ws-input-row">
                 <input

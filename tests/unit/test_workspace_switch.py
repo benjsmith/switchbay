@@ -407,7 +407,9 @@ async def test_restore_dest_thread_skips_a_stale_seq(
     await daemon._activate(app, dest)
     dest_seq = int(app["workspace_switch_seq"])
     await daemon._activate(app, start)
-    assert app.get("thread_id") is None
+    # `_activate` awaits hello while hydrate runs, so the start thread
+    # may already be restored by the time the switch returns.
+    assert app.get("thread_id") in (None, start_tid)
     outcome = await daemon._restore_dest_thread(app, dest, dest_seq)
     assert outcome == "superseded"
     assert app.get("thread_id") != dest_tid

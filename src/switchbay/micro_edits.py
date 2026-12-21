@@ -146,23 +146,14 @@ def set_rung(
         _save_thread_prefs(workspace, data)
         return
     if scope == "workspace":
-        path = workspace / ".workbench" / "mode.json"
-        if path.is_file():
-            try:
-                mode = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                mode = dict(modestore.DEFAULT_MODE)
-        else:
-            mode = dict(modestore.DEFAULT_MODE)
-        if not isinstance(mode, dict):
-            mode = dict(modestore.DEFAULT_MODE)
-        me = dict(mode.get("micro_edits") or {}) if isinstance(mode.get("micro_edits"), dict) else {}
-        me["rung"] = rung
-        if mark_feedback:
-            me["feedback_shown"] = True
-        mode["micro_edits"] = me
-        path.parent.mkdir(parents=True, exist_ok=True)
-        atomicio.write_json_atomic(path, mode)
+        def mutate(mode: dict) -> None:
+            me = dict(mode.get("micro_edits") or {}) if isinstance(mode.get("micro_edits"), dict) else {}
+            me["rung"] = rung
+            if mark_feedback:
+                me["feedback_shown"] = True
+            mode["micro_edits"] = me
+
+        modestore.update(workspace, mutate)
         return
     # global
     data = app_settings.load()
@@ -336,13 +327,11 @@ def set_micro_model(
         app_settings.save(data)
         return
     # workspace scope → mode.json
-    path = workspace / ".workbench" / "mode.json"
-    mode = modestore.load(workspace)
-    mode = dict(mode) if isinstance(mode, dict) else {}
-    mode["micro_edits"] = _apply(
-        mode.get("micro_edits") if isinstance(mode.get("micro_edits"), dict) else {})
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, mode)
+    def mutate(mode: dict) -> None:
+        mode["micro_edits"] = _apply(
+            mode.get("micro_edits") if isinstance(mode.get("micro_edits"), dict) else {})
+
+    modestore.update(workspace, mutate)
 
 
 def clear_micro_models(scope: Scope, workspace: Path) -> None:
@@ -431,17 +420,13 @@ def reset_feedback(workspace: Path) -> None:
     me["feedback_shown"] = False
     data["micro_edits"] = me
     app_settings.save(data)
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            mode = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return
-        if isinstance(mode, dict):
+    if modestore.existing_mode_path(workspace) is not None:
+        def mutate(mode: dict) -> None:
             wme = dict(mode.get("micro_edits") or {}) if isinstance(mode.get("micro_edits"), dict) else {}
             wme["feedback_shown"] = False
             mode["micro_edits"] = wme
-            atomicio.write_json_atomic(path, mode)
+
+        modestore.update(workspace, mutate, create=False)
 
 
 def new_feedback_id() -> str:

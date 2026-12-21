@@ -88,7 +88,17 @@ def _lock_for(workspace: Path) -> threading.RLock:
 
 
 def _path(workspace: Path) -> Path:
-    return workspace / ".workbench" / "state" / FILE_NAME
+    """Per-thread Web/Browser/Computer switches.
+
+    Existing in-repo files stay in place. New files go to the
+    machine-local state dir so opening a folder does not dirty git
+    status, and toggling the wiki cannot move or orphan the switches.
+    """
+    legacy = Path(workspace) / ".workbench" / "state" / FILE_NAME
+    if legacy.is_file():
+        return legacy
+    from . import statedir
+    return statedir.workspace_state_dir(workspace) / "state" / FILE_NAME
 
 
 def _triple(raw: Any) -> dict[str, bool] | None:

@@ -128,9 +128,11 @@ def viewer_available() -> bool:
 
 def graph_availability(workspace: Path) -> dict[str, bool]:
     """What the shell needs to decide whether to offer the Graph tab."""
+    from . import modestore
+    ws = Path(workspace)
     return {
         "installed": viewer_available(),
-        "has_wiki": has_wiki(Path(workspace)),
+        "has_wiki": bool(modestore.wiki_enabled(ws) and has_wiki(ws)),
     }
 
 
