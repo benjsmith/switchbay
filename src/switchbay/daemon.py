@@ -43,6 +43,9 @@ from . import (
     ui_focus, updater,
     streams, tabstore, terminals, tools, verbs, watchfolders, wiki_sync, worksheets_store, workspaces,
 )
+from .preview_routes import register_preview_routes
+from .preview_runtime import attach_preview_runtime, configured_preview_port, runtime_of
+from .preview_security import reject_preview_origins_middleware
 from .agents import fanout, orchestration, orchestration_policy, rail_default
 
 
@@ -1289,9 +1292,14 @@ def build_app(workspace: Path) -> web.Application:
     act_browser.claim_owner()
     # _origin_guard rejects any request whose Origin/Host isn't loopback
     # (drive-by websites + DNS-rebinding); see the middleware above.
-    app = web.Application(middlewares=[_origin_guard])
+    preview_port = configured_preview_port()
+    app = web.Application(middlewares=[
+        reject_preview_origins_middleware(preview_port=preview_port or 8769),
+        _origin_guard,
+    ])
     app.on_response_prepare.append(_harden_response)
     app["workspace"] = workspace
+    attach_preview_runtime(app, preview_port=preview_port)
     app["ws_clients"] = set()
     app["terminals"] = {}
     app["frontend_dist"] = _frontend_dist()
@@ -1382,6 +1390,7 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/comms/review/close", handle_comms_review_close)
     app.router.add_get("/api/workspaces", handle_workspaces_get)
     app.router.add_get("/api/workspaces/overview", handle_workspace_overview)
+    register_preview_routes(app)
     app.router.add_post("/api/workspaces/add", handle_workspaces_add)
     app.router.add_post("/api/workspaces/switch", handle_workspaces_switch)
     app.router.add_post("/api/workspaces/wiki", handle_workspace_wiki_set)
@@ -2201,10 +2210,30 @@ def build_app(workspace: Path) -> web.Application:
 
     app.on_startup.append(_start_watchdog)
     app.on_cleanup.append(_stop_watchdog)
+
+    async def _start_preview(_app: web.Application) -> None:
+        try:
+            await runtime_of(_app).start(_app)
+        except Exception:  # noqa: BLE001
+            log.exception("preview runtime start failed")
+
+    async def _stop_preview(_app: web.Application) -> None:
+        try:
+            await runtime_of(_app).stop()
+        except Exception:  # noqa: BLE001
+            log.exception("preview runtime stop failed")
+
+    app.on_startup.append(_start_preview)
+    app.on_cleanup.append(_stop_preview)
     return app
 
 
-def run(workspace: Path, host: str = "127.0.0.1", port: int = 8765) -> int:
+def run(
+    workspace: Path,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    preview_port: int | None = None,
+) -> int:
     from . import daemonlog
     log_path = daemonlog.configure()
     from . import http as sbhttp
@@ -2281,6 +2310,8 @@ def run(workspace: Path, host: str = "127.0.0.1", port: int = 8765) -> int:
     )
     log.info("dev frontend: make dev-frontend  (proxies /api and /ws)")
 
+    if preview_port is not None:
+        os.environ["SWITCHBAY_PREVIEW_PORT"] = str(preview_port)
     app = build_app(workspace)
     # Stash the bind port on the app so subprocess-backed providers
     # (claude-code's PreToolUse hook, codex's permission bridge) can

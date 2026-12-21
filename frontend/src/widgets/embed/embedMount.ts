@@ -359,6 +359,7 @@ export const SWITCHBAY_API_RESERVED_PREFIXES = [
   "/api/vega",
   "/api/plot",
   "/api/plots",
+  "/api/preview",
   "/api/terminal",
   "/api/pty",
   "/api/slideshows",

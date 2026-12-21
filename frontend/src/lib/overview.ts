@@ -20,7 +20,7 @@ export type EditorExternal = {
 export const EDITOR_PRESETS = ["cursor", "vscode", "zed", "windsurf", "custom"] as const;
 
 export const PREVIEW_EMPTY_HINT =
-  "No preview servers are configured yet. When a preview manifest is added to this workspace, Start Preview will launch those servers from here.";
+  "No preview servers are configured yet. Start Preview will detect a command or let you enter one.";
 
 export function defaultLandingTabId(mode: OverviewMode | null | undefined): string | null {
   const tabs = Array.isArray(mode?.tabs) ? mode.tabs : [];
@@ -36,13 +36,18 @@ export function previewStartHint(previewServers: unknown): string | null {
   return PREVIEW_EMPTY_HINT;
 }
 
-/** Deterministic Start Preview stub until a preview manifest lands. */
+/** Start Preview opens Live Preview: start a declared default, or detect. */
 export function startPreviewAction(previewServers: unknown): {
-  hint: string;
-  scrollToPreview: true;
+  hint: string | null;
+  scrollToPreview: boolean;
+  detect: boolean;
 } {
-  const hint = previewStartHint(previewServers) ?? PREVIEW_EMPTY_HINT;
-  return { hint, scrollToPreview: true };
+  const hint = previewStartHint(previewServers);
+  return {
+    hint,
+    scrollToPreview: false,
+    detect: hint !== null,
+  };
 }
 
 export function editorExternalConfigured(value: unknown): boolean {

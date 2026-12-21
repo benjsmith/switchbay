@@ -345,6 +345,23 @@ def _compose_mode(workspace: Path) -> dict[str, Any]:
         if pt.get("id") not in pinned_ids:
             tabs.append(pt)
     pinned_ids = {str(t.get("id")) for t in tabs if isinstance(t, dict)}
+    from switchbay import preview_manifest
+    try:
+        preview_tabs = preview_manifest.load_preview_manifest(workspace).tabs
+    except Exception:  # noqa: BLE001
+        preview_tabs = []
+    for pt in preview_tabs:
+        tid = str(pt.get("id") or "")
+        if not tid or tid in pinned_ids:
+            continue
+        tabs.append(tab_targets.annotate_tab(workspace, {
+            "id": tid,
+            "title": pt.get("title") or tid,
+            "kind": "custom",
+            "source": "user",
+            "target": pt.get("target"),
+        }))
+        pinned_ids.add(tid)
     unpinned_wiki_tabs = []
     if not wiki_on:
         for spec in modestore.wiki_oriented_tabs():

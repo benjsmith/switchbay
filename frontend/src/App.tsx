@@ -1419,6 +1419,12 @@ export default function App() {
             }];
           });
         }
+      } else if (msg.type === "preview_open") {
+        const previewMsg = msg as unknown as { server_id?: string | null };
+        switchToKindRef.current?.("live-preview");
+        window.dispatchEvent(new CustomEvent("sy:preview-open", {
+          detail: { serverId: previewMsg.server_id ?? null },
+        }));
       } else if (msg.type === "files_changed") {
         setFilesVersion((v) => v + 1);
         // Proxied Graph/Agents panels listen for this to soft-refetch /embed/*.

@@ -5,8 +5,11 @@ import {
   editorExternalConfigured,
   overviewWikiLabel,
   PREVIEW_EMPTY_HINT,
-  startPreviewAction,
 } from "../../lib/overview";
+import {
+  openLivePreviewFromOverview,
+  type PreviewServerRow,
+} from "../../lib/livePreview";
 import { refreshEmbedSettings } from "../embed/useProxiedSkillEmbeds";
 
 type ActiveRun = {
@@ -22,7 +25,8 @@ type OverviewBody = {
   git_branch: string | null;
   wiki: { enabled: boolean; location: string | null };
   active_runs: ActiveRun[];
-  preview_servers: unknown[];
+  preview_servers: PreviewServerRow[];
+  preview_validation_issues?: { field?: string; reason?: string }[];
 };
 
 export default function OverviewTab() {
@@ -124,11 +128,27 @@ export default function OverviewTab() {
     }
   };
 
-  const startPreview = () => {
-    const action = startPreviewAction(body?.preview_servers);
-    setPreviewHint(action.hint);
-    if (action.scrollToPreview) {
-      document.getElementById("sy-overview-preview")?.scrollIntoView({ block: "nearest" });
+  const startPreview = async () => {
+    setPreviewHint(null);
+    try {
+      await openLivePreviewFromOverview(switchToKindRef.current);
+    } catch (e) {
+      setPreviewHint(String(e));
+    }
+  };
+
+  const openPreviewServer = async (serverId: string, start: boolean) => {
+    switchToKindRef.current("live-preview");
+    window.dispatchEvent(new CustomEvent("sy:preview-open", { detail: { serverId } }));
+    if (!start) return;
+    try {
+      await fetch("/api/preview/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ server_id: serverId }),
+      });
+    } catch {
+      /* Live Preview tab shows the resulting state */
     }
   };
 
@@ -197,6 +217,9 @@ export default function OverviewTab() {
   const wikiOn = Boolean(body.wiki?.enabled);
   const runs = Array.isArray(body.active_runs) ? body.active_runs : [];
   const previews = Array.isArray(body.preview_servers) ? body.preview_servers : [];
+  const previewIssues = Array.isArray(body.preview_validation_issues)
+    ? body.preview_validation_issues
+    : [];
 
   return (
     <div className="sy-overview">
@@ -222,7 +245,7 @@ export default function OverviewTab() {
         <button
           type="button"
           className="sy-confirm-btn"
-          onClick={startPreview}
+          onClick={() => void startPreview()}
         >
           Start Preview
         </button>
@@ -256,9 +279,26 @@ export default function OverviewTab() {
         {previews.length === 0 ? (
           <p className="sy-overview-empty">{PREVIEW_EMPTY_HINT}</p>
         ) : (
-          <ul>
-            {previews.map((row, i) => (
-              <li key={i}>{String((row as { name?: string }).name || `Preview ${i + 1}`)}</li>
+          <ul className="sy-overview-previews">
+            {previews.map((row) => (
+              <li key={row.id}>
+                <span>{row.title || row.id}</span>
+                <span className="sy-overview-status">{row.state || "stopped"}</span>
+                <button
+                  type="button"
+                  className="sy-confirm-btn"
+                  onClick={() => void openPreviewServer(row.id, row.state !== "running")}
+                >
+                  {row.state === "running" ? "Open" : "Start"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {previewIssues.length > 0 && (
+          <ul className="sy-live-preview-issues">
+            {previewIssues.map((issue, i) => (
+              <li key={i}>{issue.field}: {issue.reason}</li>
             ))}
           </ul>
         )}

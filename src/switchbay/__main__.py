@@ -34,6 +34,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument(
+        "--preview-port",
+        type=int,
+        default=None,
+        help="Live Preview listener port (default: SWITCHBAY_PREVIEW_PORT or 8769).",
+    )
 
     svc = sub.add_parser(
         "service",
@@ -80,7 +86,12 @@ def main(argv: list[str] | None = None) -> int:
             if host not in ("127.0.0.1", "::1"):
                 print("enterprise policy forbids non-loopback bind")
                 return 2
-        return daemon.run(workspace=args.workspace.resolve(), host=host, port=port)
+        return daemon.run(
+            workspace=args.workspace.resolve(),
+            host=host,
+            port=port,
+            preview_port=args.preview_port,
+        )
     if args.cmd == "service":
         from . import service
         return service.run(

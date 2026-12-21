@@ -67,14 +67,21 @@ test("empty preview servers produce the Start Preview hint", () => {
   assert.equal(previewStartHint([{ name: "web" }]), null);
 });
 
-test("Start Preview shows the empty-state hint and asks to scroll", () => {
+test("Start Preview detects a command when no server is declared", () => {
   assert.deepEqual(startPreviewAction([]), {
     hint: PREVIEW_EMPTY_HINT,
-    scrollToPreview: true,
+    scrollToPreview: false,
+    detect: true,
   });
   assert.deepEqual(startPreviewAction(undefined), {
     hint: PREVIEW_EMPTY_HINT,
-    scrollToPreview: true,
+    scrollToPreview: false,
+    detect: true,
+  });
+  assert.deepEqual(startPreviewAction([{ id: "web", default: true }]), {
+    hint: null,
+    scrollToPreview: false,
+    detect: false,
   });
 });
 
