@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import stat
 import subprocess
 import threading
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -303,12 +303,17 @@ async def test_open_editor_unconfigured_unregistered_injection_and_launch(
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
 
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
-    cursor = bindir / "cursor"
-    cursor.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    cursor.chmod(cursor.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", str(bindir) + os.pathsep + os.environ.get("PATH", ""))
+    cursor_bin = str(tmp_path / "bin" / "cursor")
+    monkeypatch.setattr(external_editor.sys, "platform", "linux")
+
+    def which_with_cursor(name: str):
+        if name == "cursor":
+            return cursor_bin
+        if name == "xdg-open":
+            return "/usr/bin/xdg-open"
+        return None
+
+    monkeypatch.setattr(external_editor.shutil, "which", which_with_cursor)
 
     app = daemon.build_app(ws)
     app.on_startup.clear()
@@ -344,16 +349,16 @@ async def test_open_editor_unconfigured_unregistered_injection_and_launch(
             assert body["ok"] is True
             assert body["method"] == "argv"
             assert launched, "editor launch must spawn a process"
-            assert launched[0][0].endswith("cursor")
+            assert launched[0][0] == cursor_bin
             assert launched[0][1] == str(ws.resolve())
             assert all(";" not in part for part in launched[0])
 
-            def fake_which(name: str):
+            def which_without_cursor(name: str):
                 if name == "xdg-open":
                     return "/usr/bin/xdg-open"
                 return None
 
-            monkeypatch.setattr(external_editor.shutil, "which", fake_which)
+            monkeypatch.setattr(external_editor.shutil, "which", which_without_cursor)
             launched.clear()
             gone = await client.post("/api/workspaces/open-editor", json={})
             assert gone.status == 200
@@ -361,7 +366,34 @@ async def test_open_editor_unconfigured_unregistered_injection_and_launch(
             assert gone_body["method"] == "url"
             assert launched, "URL fallback must spawn the opener"
             assert launched[0][0] == "/usr/bin/xdg-open"
-            assert launched[0][1].startswith("cursor://file/")
+            assert launched[0][1] == "cursor://file/" + quote(str(ws.resolve()), safe="/:")
+
+
+@pytest.mark.asyncio
+async def test_win32_url_launch_uses_startfile(monkeypatch, tmp_path: Path) -> None:
+    ws = tmp_path / "win-ws"
+    ws.mkdir()
+    started: list[str] = []
+    spawned: list[tuple] = []
+
+    def fake_startfile(url: str) -> None:
+        started.append(url)
+
+    async def fake_exec(*argv, **kwargs):
+        spawned.append(argv)
+        raise AssertionError("win32 URL launch must not spawn a subprocess")
+
+    monkeypatch.setattr(external_editor.sys, "platform", "win32")
+    monkeypatch.setattr(external_editor.shutil, "which", lambda name: None)
+    monkeypatch.setattr(external_editor.os, "startfile", fake_startfile, raising=False)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+
+    result = await external_editor.launch({"preset": "cursor"}, ws)
+    expected = "cursor://file/" + quote(str(ws), safe="/:")
+    assert result["ok"] is True
+    assert result["method"] == "url"
+    assert started == [expected]
+    assert spawned == []
 
 
 @pytest.mark.asyncio
@@ -467,6 +499,14 @@ def test_bare_binary_does_not_use_cwd_file(tmp_path: Path, monkeypatch) -> None:
     assert caught.value.status == 404
 
 
+def test_drive_relative_binary_is_not_absolute(monkeypatch) -> None:
+    monkeypatch.setattr(external_editor.os, "name", "nt")
+    assert external_editor._is_absolute_binary("C:foo") is False
+    assert external_editor._is_absolute_binary(r"C:\Tools\cursor.exe") is True
+    assert external_editor._is_absolute_binary("C:/Tools/cursor.exe") is True
+    assert external_editor._is_absolute_binary(r"\\server\share\cursor.exe") is True
+
+
 def test_gitdir_pointer_requires_real_git_dir(tmp_path: Path) -> None:
     ws = tmp_path / "wt"
     ws.mkdir()
@@ -535,6 +575,15 @@ async def test_open_editor_rejects_non_string_path(home: Path) -> None:
             assert resp.status == 400
             body = await resp.json()
             assert "string" in body["error"]
+
+            bad = await client.post(
+                "/api/workspaces/open-editor",
+                data="{not json",
+                headers={"Content-Type": "application/json"},
+            )
+            assert bad.status == 400
+            bad_body = await bad.json()
+            assert bad_body["error"] == "invalid json"
 
 
 @pytest.mark.asyncio

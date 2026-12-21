@@ -143,10 +143,12 @@ def is_configured(cfg: dict[str, Any] | None) -> bool:
 
 
 def _is_absolute_binary(binary: str) -> bool:
-    path = Path(binary)
-    if path.is_absolute():
-        return True
-    return os.name == "nt" and len(binary) >= 3 and binary[1] == ":"
+    if os.name == "nt":
+        # Drive-relative paths like C:foo are not absolute.
+        if len(binary) >= 3 and binary[0].isalpha() and binary[1] == ":" and binary[2] in "\\/":
+            return True
+        return binary.startswith("\\\\")
+    return Path(binary).is_absolute()
 
 
 def _parse_command_template(template: str) -> list[str]:

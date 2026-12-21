@@ -43,6 +43,10 @@ async def handle_settings_get(request: web.Request) -> web.Response:
         for b in conversations._VENDOR_EMBED
     }
     media = await asyncio.to_thread(media_settings.status_payload)
+    editor_cfg, editor_error = app_settings.read_editor_external()
+    editor_payload = {"external": editor_cfg}
+    if editor_error:
+        editor_payload["error"] = editor_error
     return web.json_response({
         "rail_history_local": local,
         # Where the rail-history DB actually resolves right now, and
@@ -68,41 +72,8 @@ async def handle_settings_get(request: web.Request) -> web.Response:
         "voice_stt_model": app_settings.get_voice_stt_model(),
         "voice_silence_complete_ms": app_settings.get_voice_silence_complete_ms(),
         "voice_silence_incomplete_ms": app_settings.get_voice_silence_incomplete_ms(),
-        "editor": _editor_settings_payload(),
+        "editor": editor_payload,
     })
-
-
-def _editor_settings_payload() -> dict:
-    cfg, error = app_settings.read_editor_external()
-    payload = {"external": cfg}
-    if error:
-        payload["error"] = error
-    return payload
-
-
-def _validate_editor_post(body: dict) -> web.Response | None:
-    """Validate editor.external before any other setting is persisted."""
-    if "editor" not in body:
-        return None
-    editor = body["editor"]
-    if editor is None:
-        return None
-    if not isinstance(editor, dict):
-        return web.json_response(
-            {"error": "editor must be an object or null"}, status=400,
-        )
-    if "external" not in editor:
-        return web.json_response(
-            {"error": "editor.external is required when editor is set"},
-            status=400,
-        )
-    from switchbay.external_editor import EditorError
-    try:
-        from switchbay import external_editor
-        external_editor.normalize_config(editor.get("external"))
-    except EditorError as e:
-        return web.json_response({"error": e.message}, status=e.status)
-    return None
 
 async def handle_settings_post(request: web.Request) -> web.Response:
     """Update app preferences (rail history, embeddings, media)."""
@@ -112,9 +83,23 @@ async def handle_settings_post(request: web.Request) -> web.Response:
         return web.json_response({"error": "invalid json"}, status=400)
     if not isinstance(body, dict):
         return web.json_response({"error": "invalid json"}, status=400)
-    editor_error = _validate_editor_post(body)
-    if editor_error is not None:
-        return editor_error
+    if "editor" in body:
+        editor = body["editor"]
+        if editor is not None:
+            if not isinstance(editor, dict):
+                return web.json_response(
+                    {"error": "editor must be an object or null"}, status=400,
+                )
+            if "external" not in editor:
+                return web.json_response(
+                    {"error": "editor.external is required when editor is set"},
+                    status=400,
+                )
+            from switchbay import external_editor
+            try:
+                external_editor.normalize_config(editor.get("external"))
+            except external_editor.EditorError as e:
+                return web.json_response({"error": e.message}, status=e.status)
     try:
         app_settings.load_strict()
     except app_settings.SettingsFileUnreadable as exc:
@@ -123,183 +108,177 @@ async def handle_settings_post(request: web.Request) -> web.Response:
         )
     workspace: Path = request.app["workspace"]
     try:
-        return await _handle_settings_post_validated(request, body, workspace)
+        if "rail_history_local" in body:
+            want = bool(body["rail_history_local"])
+            had = app_settings.get_rail_history_local()
+            app_settings.set_rail_history_local(want)
+            if want != had:
+                # Move the active workspace's DB to the new location off the
+                # event loop — the file may be on a slow sync service. Other
+                # workspaces migrate lazily on their next activation.
+                try:
+                    await asyncio.to_thread(
+                        statedir.migrate_conversations_db, workspace, local=want
+                    )
+                except Exception:  # noqa: BLE001
+                    log.exception("rail-history relocation failed for %s", workspace)
+        if "orchestration_preference" in body:
+            orchestration_policy.set_preference(body["orchestration_preference"])
+        if "desk_max_live_workers" in body:
+            try:
+                app_settings.set_desk_max_live_workers(int(body["desk_max_live_workers"]))
+            except (TypeError, ValueError) as e:
+                return web.json_response({"error": str(e)}, status=400)
+        if "curate_usage_cap" in body:
+            raw = body["curate_usage_cap"]
+            if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int)):
+                return web.json_response(
+                    {"error": "curate_usage_cap must be a whole number or null"},
+                    status=400,
+                )
+            try:
+                app_settings.set_curate_usage_cap(raw)
+            except ValueError as e:
+                return web.json_response({"error": str(e)}, status=400)
+        if "wiki_health_checks" in body:
+            app_settings.set_wiki_health_checks(bool(body["wiki_health_checks"]))
+        if "wiki_health_model_check" in body:
+            app_settings.set_wiki_health_model_check(bool(body["wiki_health_model_check"]))
+        if "wiki_health_auto_fix" in body:
+            app_settings.set_wiki_health_auto_fix(bool(body["wiki_health_auto_fix"]))
+        if "voice_engine" in body:
+            try:
+                app_settings.set_voice_engine(str(body["voice_engine"]))
+            except ValueError as e:
+                return web.json_response({"error": str(e)}, status=400)
+        if "voice_stt_model" in body:
+            try:
+                app_settings.set_voice_stt_model(str(body["voice_stt_model"]))
+            except ValueError as e:
+                return web.json_response({"error": str(e)}, status=400)
+        if "voice_silence_complete_ms" in body:
+            raw = body["voice_silence_complete_ms"]
+            if isinstance(raw, bool) or not isinstance(raw, int):
+                return web.json_response(
+                    {"error": "voice_silence_complete_ms must be a whole number"},
+                    status=400,
+                )
+            try:
+                app_settings.set_voice_silence_complete_ms(raw)
+            except ValueError as e:
+                return web.json_response({"error": str(e)}, status=400)
+        if "voice_silence_incomplete_ms" in body:
+            raw = body["voice_silence_incomplete_ms"]
+            if isinstance(raw, bool) or not isinstance(raw, int):
+                return web.json_response(
+                    {"error": "voice_silence_incomplete_ms must be a whole number"},
+                    status=400,
+                )
+            try:
+                app_settings.set_voice_silence_incomplete_ms(raw)
+            except ValueError as e:
+                return web.json_response({"error": str(e)}, status=400)
+        if "orchestration_denied_models_scope" in body:
+            raw_scope = str(body.get("orchestration_denied_models_scope") or "").strip().lower()
+            if raw_scope not in ("global", "local"):
+                return web.json_response(
+                    {"error": "orchestration_denied_models_scope must be global or local"},
+                    status=400,
+                )
+            try:
+                orchestration_policy.set_denied_models_scope(
+                    workspace, "local" if raw_scope == "local" else "global",
+                )
+            except ValueError as e:
+                return web.json_response({"error": str(e)}, status=400)
+        if "orchestration_denied_models" in body:
+            raw = body["orchestration_denied_models"]
+            if raw is None:
+                orchestration_policy.set_denied_models([], workspace=workspace)
+            elif isinstance(raw, list):
+                orchestration_policy.set_denied_models(
+                    [str(x) for x in raw], workspace=workspace,
+                )
+            else:
+                return web.json_response(
+                    {"error": "orchestration_denied_models must be a list"},
+                    status=400,
+                )
+        if "embedding_backend" in body:
+            try:
+                app_settings.set_embedding_backend(str(body["embedding_backend"]))
+            except ValueError as e:
+                return web.json_response({"error": str(e)}, status=400)
+            # Re-select the backend on next use; the drain's reconcile then
+            # rebuilds the index if the vector space changed.
+            conversations.reset_embedder()
+        if "proxied_skill_embeds" in body:
+            want = bool(body["proxied_skill_embeds"])
+            had = app_settings.get_proxied_skill_embeds()
+            app_settings.set_proxied_skill_embeds(want)
+            # Proxied flag only switches Graph/Agents UI panels. Core skills
+            # (CE + okstratr) stay supervised either way (Ben lock / C1).
+            if want and not had:
+                async def _kick() -> None:
+                    ce_out = await asyncio.to_thread(
+                        ce_viewer_supervisor.start, workspace,
+                    )
+                    oks_out = await asyncio.to_thread(
+                        okstratr_supervisor.start, workspace,
+                    )
+                    log.info("core skills kick via settings: ce=%s oks=%s", ce_out, oks_out)
+                asyncio.create_task(_kick())
+        # Media: { media: { image?: {provider, model}|null, video?: …, voice?: … } }
+        if "media" in body and isinstance(body["media"], dict):
+            if not admin_policy.feature_enabled("media_generation"):
+                return web.json_response(
+                    {"error": admin_policy.feature_error("media_generation")},
+                    status=403,
+                )
+            for modality, rec in body["media"].items():
+                if modality not in media_settings.MODALITIES:
+                    return web.json_response(
+                        {"error": f"unknown media modality {modality!r}"},
+                        status=400,
+                    )
+                try:
+                    if rec is None or rec is False:
+                        await asyncio.to_thread(
+                            media_settings.set_choice, modality, provider=None,
+                        )
+                    elif isinstance(rec, dict):
+                        await asyncio.to_thread(
+                            media_settings.set_choice,
+                            modality,
+                            provider=str(rec.get("provider") or "") or None,
+                            model=str(rec.get("model") or "") or None,
+                        )
+                    else:
+                        return web.json_response(
+                            {"error": f"media.{modality} must be object or null"},
+                            status=400,
+                        )
+                except ValueError as e:
+                    return web.json_response({"error": str(e)}, status=400)
+        if "editor" in body:
+            editor = body["editor"]
+            from switchbay.external_editor import EditorError
+            try:
+                if editor is None:
+                    app_settings.set_editor_external(None)
+                else:
+                    app_settings.set_editor_external(editor.get("external"))
+            except EditorError as e:
+                return web.json_response({"error": e.message}, status=e.status)
+            except app_settings.SettingsFileUnreadable as exc:
+                return web.json_response(
+                    {"error": str(exc), "path": str(exc.path)}, status=409,
+                )
+        return await handle_settings_get(request)
     except app_settings.SettingsFileUnreadable as exc:
         return web.json_response(
             {"error": str(exc), "path": str(exc.path)}, status=409,
         )
-
-
-async def _handle_settings_post_validated(
-    request: web.Request, body: dict, workspace: Path,
-) -> web.Response:
-    if "rail_history_local" in body:
-        want = bool(body["rail_history_local"])
-        had = app_settings.get_rail_history_local()
-        app_settings.set_rail_history_local(want)
-        if want != had:
-            # Move the active workspace's DB to the new location off the
-            # event loop — the file may be on a slow sync service. Other
-            # workspaces migrate lazily on their next activation.
-            try:
-                await asyncio.to_thread(
-                    statedir.migrate_conversations_db, workspace, local=want
-                )
-            except Exception:  # noqa: BLE001
-                log.exception("rail-history relocation failed for %s", workspace)
-    if "orchestration_preference" in body:
-        orchestration_policy.set_preference(body["orchestration_preference"])
-    if "desk_max_live_workers" in body:
-        try:
-            app_settings.set_desk_max_live_workers(int(body["desk_max_live_workers"]))
-        except (TypeError, ValueError) as e:
-            return web.json_response({"error": str(e)}, status=400)
-    if "curate_usage_cap" in body:
-        raw = body["curate_usage_cap"]
-        if raw is not None and (isinstance(raw, bool) or not isinstance(raw, int)):
-            return web.json_response(
-                {"error": "curate_usage_cap must be a whole number or null"},
-                status=400,
-            )
-        try:
-            app_settings.set_curate_usage_cap(raw)
-        except ValueError as e:
-            return web.json_response({"error": str(e)}, status=400)
-    if "wiki_health_checks" in body:
-        app_settings.set_wiki_health_checks(bool(body["wiki_health_checks"]))
-    if "wiki_health_model_check" in body:
-        app_settings.set_wiki_health_model_check(bool(body["wiki_health_model_check"]))
-    if "wiki_health_auto_fix" in body:
-        app_settings.set_wiki_health_auto_fix(bool(body["wiki_health_auto_fix"]))
-    if "voice_engine" in body:
-        try:
-            app_settings.set_voice_engine(str(body["voice_engine"]))
-        except ValueError as e:
-            return web.json_response({"error": str(e)}, status=400)
-    if "voice_stt_model" in body:
-        try:
-            app_settings.set_voice_stt_model(str(body["voice_stt_model"]))
-        except ValueError as e:
-            return web.json_response({"error": str(e)}, status=400)
-    if "voice_silence_complete_ms" in body:
-        raw = body["voice_silence_complete_ms"]
-        if isinstance(raw, bool) or not isinstance(raw, int):
-            return web.json_response(
-                {"error": "voice_silence_complete_ms must be a whole number"},
-                status=400,
-            )
-        try:
-            app_settings.set_voice_silence_complete_ms(raw)
-        except ValueError as e:
-            return web.json_response({"error": str(e)}, status=400)
-    if "voice_silence_incomplete_ms" in body:
-        raw = body["voice_silence_incomplete_ms"]
-        if isinstance(raw, bool) or not isinstance(raw, int):
-            return web.json_response(
-                {"error": "voice_silence_incomplete_ms must be a whole number"},
-                status=400,
-            )
-        try:
-            app_settings.set_voice_silence_incomplete_ms(raw)
-        except ValueError as e:
-            return web.json_response({"error": str(e)}, status=400)
-    if "orchestration_denied_models_scope" in body:
-        raw_scope = str(body.get("orchestration_denied_models_scope") or "").strip().lower()
-        if raw_scope not in ("global", "local"):
-            return web.json_response(
-                {"error": "orchestration_denied_models_scope must be global or local"},
-                status=400,
-            )
-        try:
-            orchestration_policy.set_denied_models_scope(
-                workspace, "local" if raw_scope == "local" else "global",
-            )
-        except ValueError as e:
-            return web.json_response({"error": str(e)}, status=400)
-    if "orchestration_denied_models" in body:
-        raw = body["orchestration_denied_models"]
-        if raw is None:
-            orchestration_policy.set_denied_models([], workspace=workspace)
-        elif isinstance(raw, list):
-            orchestration_policy.set_denied_models(
-                [str(x) for x in raw], workspace=workspace,
-            )
-        else:
-            return web.json_response(
-                {"error": "orchestration_denied_models must be a list"},
-                status=400,
-            )
-    if "embedding_backend" in body:
-        try:
-            app_settings.set_embedding_backend(str(body["embedding_backend"]))
-        except ValueError as e:
-            return web.json_response({"error": str(e)}, status=400)
-        # Re-select the backend on next use; the drain's reconcile then
-        # rebuilds the index if the vector space changed.
-        conversations.reset_embedder()
-    if "proxied_skill_embeds" in body:
-        want = bool(body["proxied_skill_embeds"])
-        had = app_settings.get_proxied_skill_embeds()
-        app_settings.set_proxied_skill_embeds(want)
-        # Proxied flag only switches Graph/Agents UI panels. Core skills
-        # (CE + okstratr) stay supervised either way (Ben lock / C1).
-        if want and not had:
-            async def _kick() -> None:
-                ce_out = await asyncio.to_thread(
-                    ce_viewer_supervisor.start, workspace,
-                )
-                oks_out = await asyncio.to_thread(
-                    okstratr_supervisor.start, workspace,
-                )
-                log.info("core skills kick via settings: ce=%s oks=%s", ce_out, oks_out)
-            asyncio.create_task(_kick())
-    # Media: { media: { image?: {provider, model}|null, video?: …, voice?: … } }
-    if "media" in body and isinstance(body["media"], dict):
-        if not admin_policy.feature_enabled("media_generation"):
-            return web.json_response(
-                {"error": admin_policy.feature_error("media_generation")},
-                status=403,
-            )
-        for modality, rec in body["media"].items():
-            if modality not in media_settings.MODALITIES:
-                return web.json_response(
-                    {"error": f"unknown media modality {modality!r}"},
-                    status=400,
-                )
-            try:
-                if rec is None or rec is False:
-                    await asyncio.to_thread(
-                        media_settings.set_choice, modality, provider=None,
-                    )
-                elif isinstance(rec, dict):
-                    await asyncio.to_thread(
-                        media_settings.set_choice,
-                        modality,
-                        provider=str(rec.get("provider") or "") or None,
-                        model=str(rec.get("model") or "") or None,
-                    )
-                else:
-                    return web.json_response(
-                        {"error": f"media.{modality} must be object or null"},
-                        status=400,
-                    )
-            except ValueError as e:
-                return web.json_response({"error": str(e)}, status=400)
-    if "editor" in body:
-        editor = body["editor"]
-        from switchbay.external_editor import EditorError
-        try:
-            if editor is None:
-                app_settings.set_editor_external(None)
-            else:
-                app_settings.set_editor_external(editor.get("external"))
-        except EditorError as e:
-            return web.json_response({"error": e.message}, status=e.status)
-        except app_settings.SettingsFileUnreadable as exc:
-            return web.json_response(
-                {"error": str(exc), "path": str(exc.path)}, status=409,
-            )
-    return await handle_settings_get(request)
 
 async def handle_core_skills_status(request: web.Request) -> web.Response:
     """C1 shared status: CE + okstratr + wiki_build, plus wiki_health."""

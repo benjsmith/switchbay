@@ -38,34 +38,17 @@ async def handle_workspaces_get(request: web.Request) -> web.Response:
     })
 
 
-def _registered_workspace(raw: str | None, *, default: Path) -> Path | web.Response:
-    """Resolve a workspace path that must already be registered."""
-    result = workspace_overview.registered_workspace(
-        raw, default=default, workspaces_mod=workspaces,
-    )
-    if isinstance(result, tuple):
-        body, status = result
-        return web.json_response(body, status=status)
-    return result
-
-
-def _optional_workspace_string(value: Any, *, field: str) -> str | None | web.Response:
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        return web.json_response(
-            {"error": f"{field} must be a string"}, status=400,
-        )
-    return value
-
-
 async def handle_workspace_overview(request: web.Request) -> web.Response:
     """Read-only overview of the focused (or named) workspace."""
     default: Path = request.app["workspace"]
     raw = request.query.get("workspace")
-    target = _registered_workspace(raw, default=default)
-    if isinstance(target, web.Response):
-        return target
+    resolved = workspace_overview.registered_workspace(
+        raw, default=default, workspaces_mod=workspaces,
+    )
+    if isinstance(resolved, tuple):
+        body, status = resolved
+        return web.json_response(body, status=status)
+    target = resolved
     from switchbay.httpapi.threads import _refresh_pty_statuses
     _refresh_pty_statuses(request.app)
     payload = await asyncio.to_thread(
@@ -82,7 +65,7 @@ async def handle_workspace_open_editor(request: web.Request) -> web.Response:
     try:
         body = await request.json()
     except json.JSONDecodeError:
-        body = {}
+        return web.json_response({"error": "invalid json"}, status=400)
     if body is None:
         body = {}
     if not isinstance(body, dict):
@@ -90,20 +73,27 @@ async def handle_workspace_open_editor(request: web.Request) -> web.Response:
     default: Path = request.app["workspace"]
     raw_path: str | None = None
     if "path" in body:
-        parsed = _optional_workspace_string(body.get("path"), field="path")
-        if isinstance(parsed, web.Response):
-            return parsed
-        raw_path = parsed
+        if body.get("path") is not None and not isinstance(body.get("path"), str):
+            return web.json_response({"error": "path must be a string"}, status=400)
+        raw_path = body.get("path")
     elif "workspace" in body:
-        parsed = _optional_workspace_string(body.get("workspace"), field="workspace")
-        if isinstance(parsed, web.Response):
-            return parsed
-        raw_path = parsed
+        if (
+            body.get("workspace") is not None
+            and not isinstance(body.get("workspace"), str)
+        ):
+            return web.json_response(
+                {"error": "workspace must be a string"}, status=400,
+            )
+        raw_path = body.get("workspace")
     elif "workspace" in request.query:
         raw_path = request.query.get("workspace")
-    target = _registered_workspace(raw_path, default=default)
-    if isinstance(target, web.Response):
-        return target
+    resolved = workspace_overview.registered_workspace(
+        raw_path, default=default, workspaces_mod=workspaces,
+    )
+    if isinstance(resolved, tuple):
+        err_body, status = resolved
+        return web.json_response(err_body, status=status)
+    target = resolved
     cfg, saved_error = app_settings.read_editor_external()
     if saved_error:
         return web.json_response({"error": saved_error}, status=409)
