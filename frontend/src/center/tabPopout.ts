@@ -83,6 +83,34 @@ export function workspaceKey(path?: string | null): string {
   return (path || "").replace(/\/+$/, "");
 }
 
+export function modeMatchesWorkspace(
+  modeWorkspace?: string | null,
+  activeWorkspace?: string | null,
+): boolean {
+  const modeKey = workspaceKey(modeWorkspace);
+  const activeKey = workspaceKey(activeWorkspace);
+  return modeKey.length > 0 && modeKey === activeKey;
+}
+
+/** Drop missing pop-outs only when the tab list belongs to the active workspace. */
+export function shouldDropMissingPopouts(
+  modeWorkspace?: string | null,
+  activeWorkspace?: string | null,
+): boolean {
+  return modeMatchesWorkspace(modeWorkspace, activeWorkspace);
+}
+
+/** A pop-out may close itself only after mode for its bound workspace has settled. */
+export function shouldCloseRemovedPopout(opts: {
+  modeWorkspace?: string | null;
+  boundWorkspace: string;
+  tabPresent: boolean;
+  workspaceMismatch: boolean;
+}): boolean {
+  if (opts.workspaceMismatch || opts.tabPresent) return false;
+  return modeMatchesWorkspace(opts.modeWorkspace, opts.boundWorkspace);
+}
+
 export function tabSessionKey(workspace: string, tabId: string): string {
   return `${workspaceKey(workspace)}\0${tabId}`;
 }
@@ -320,26 +348,6 @@ export function windowFeatures(geo: WindowGeometry): string {
 
 export function isPopupBlocked(win: OpenedWindow | null | undefined): boolean {
   return win == null || win.closed === true;
-}
-
-export function readScreenBounds(view?: {
-  screen?: {
-    availLeft?: number;
-    availTop?: number;
-    availWidth?: number;
-    availHeight?: number;
-    width?: number;
-    height?: number;
-  };
-} | null): ScreenBounds {
-  const scr = view?.screen;
-  if (!scr) return { ...FALLBACK_SCREEN };
-  return normalizeScreen({
-    x: scr.availLeft ?? 0,
-    y: scr.availTop ?? 0,
-    width: scr.availWidth ?? scr.width,
-    height: scr.availHeight ?? scr.height,
-  });
 }
 
 export function screensFromDetails(details: {
@@ -666,5 +674,18 @@ export class TabPopoutController {
       removed.push(tabId);
     }
     return removed;
+  }
+
+  /**
+   * Same as dropMissingTabs, but a no-op when the tab list came from a
+   * different workspace than the one currently active.
+   */
+  dropMissingTabsForWorkspace(
+    activeWorkspace: string,
+    modeWorkspace: string | null,
+    existingTabIds: Iterable<string>,
+  ): string[] {
+    if (!shouldDropMissingPopouts(modeWorkspace, activeWorkspace)) return [];
+    return this.dropMissingTabs(activeWorkspace, existingTabIds);
   }
 }

@@ -6,14 +6,14 @@ import PlaceholderTab from "./PlaceholderTab";
 import TabErrorBoundary from "./TabErrorBoundary";
 import { isBareKind, lookupTabKind, onRegistryChange } from "./tabRegistry";
 import { persistPopoutGeometry, usePopoutWindow } from "./useTabPopout";
-import type { PopoutBinding } from "./tabPopout";
+import { shouldCloseRemovedPopout, type PopoutBinding } from "./tabPopout";
 
 type Props = {
   binding: PopoutBinding;
   tab: TabSpec | null;
   workspace: string;
   workspaceMismatch: boolean;
-  modeSettled: boolean;
+  modeWorkspace: string | null;
   graphData: GraphData | null;
   graphError: string | null;
   termWs: TerminalWsApi | null;
@@ -38,7 +38,7 @@ function renderTab(
 
 /** Dedicated same-origin window for one centre tab. */
 export default function PopoutTabWindow({
-  binding, tab, workspace, workspaceMismatch, modeSettled, graphData, graphError, termWs, onReturn,
+  binding, tab, workspace, workspaceMismatch, modeWorkspace, graphData, graphError, termWs, onReturn,
 }: Props) {
   usePopoutWindow(binding);
   const [, setTick] = useState(0);
@@ -49,7 +49,12 @@ export default function PopoutTabWindow({
     document.title = `${title} · Switch Bay`;
   }, [tab, binding.tabId]);
 
-  const tabRemoved = modeSettled && !tab && !workspaceMismatch;
+  const tabRemoved = shouldCloseRemovedPopout({
+    modeWorkspace,
+    boundWorkspace: binding.workspace,
+    tabPresent: Boolean(tab),
+    workspaceMismatch,
+  });
 
   useEffect(() => {
     if (!tabRemoved) return;

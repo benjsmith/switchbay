@@ -39,6 +39,17 @@ function post(channel: BroadcastChannel | null, msg: PopoutMessage): void {
   try { channel?.postMessage(msg); } catch { /* channel closed */ }
 }
 
+async function windowManagementGranted(): Promise<boolean> {
+  try {
+    const permissions = navigator.permissions;
+    if (!permissions?.query) return false;
+    const status = await permissions.query({ name: "window-management" as PermissionName });
+    return status.state === "granted";
+  } catch {
+    return false;
+  }
+}
+
 async function refreshConnectedScreens(): Promise<void> {
   const view = window as Window & {
     getScreenDetails?: () => Promise<{
@@ -55,6 +66,10 @@ async function refreshConnectedScreens(): Promise<void> {
     }>;
   };
   if (typeof view.getScreenDetails !== "function") {
+    screensCache = null;
+    return;
+  }
+  if (!(await windowManagementGranted())) {
     screensCache = null;
     return;
   }
@@ -106,6 +121,7 @@ export function useMainTabPopout(workspace: string) {
   useEffect(() => {
     void refreshConnectedScreens();
     const channel = ensureChannel();
+    const graceTimers = new Set<number>();
     const onMessage = (ev: MessageEvent<unknown>) => {
       const msg = parsePopoutMessage(ev.data);
       if (!msg) return;
@@ -119,10 +135,12 @@ export function useMainTabPopout(workspace: string) {
       if (msg.type === "closed") {
         controller.noteClosedHint(ws, msg.tabId);
         post(channel, { type: "ping", workspace: ws });
-        window.setTimeout(() => {
+        const timer = window.setTimeout(() => {
+          graceTimers.delete(timer);
           controller.confirmClosed(ws, msg.tabId);
           sync();
         }, CLOSED_GRACE_MS);
+        graceTimers.add(timer);
         return;
       }
       if (msg.type === "geometry") {
@@ -154,6 +172,8 @@ export function useMainTabPopout(workspace: string) {
 
     return () => {
       if (pingTimer != null) window.clearTimeout(pingTimer);
+      for (const timer of graceTimers) window.clearTimeout(timer);
+      graceTimers.clear();
       window.clearInterval(poll);
       channel?.removeEventListener("message", onMessage);
     };
@@ -167,6 +187,7 @@ export function useMainTabPopout(workspace: string) {
   }, []);
 
   const popOut = useCallback((tabId: string) => {
+    void refreshConnectedScreens();
     const result = controller.popOut(workspaceRef.current, tabId);
     sync();
     return result;
@@ -186,10 +207,10 @@ export function useMainTabPopout(workspace: string) {
     return false;
   }, [controller, ensureChannel]);
 
-  const dropMissingTabs = useCallback((existingTabIds: string[]) => {
+  const dropMissingTabs = useCallback((existingTabIds: string[], modeWorkspace: string | null) => {
     const ws = workspaceKey(workspaceRef.current);
     if (!ws) return;
-    const removed = controller.dropMissingTabs(ws, existingTabIds);
+    const removed = controller.dropMissingTabsForWorkspace(ws, modeWorkspace, existingTabIds);
     for (const tabId of removed) {
       post(ensureChannel(), { type: "return", workspace: ws, tabId });
     }

@@ -159,7 +159,7 @@ export default function App() {
   const popoutBindRef = useRef(popoutBind);
   popoutBindRef.current = popoutBind;
   const [popoutMismatch, setPopoutMismatch] = useState(false);
-  const [modeSettled, setModeSettled] = useState(false);
+  const [modeWorkspace, setModeWorkspace] = useState<string | null>(null);
   const popoutMismatchRef = useRef(false);
   popoutMismatchRef.current = popoutMismatch;
   // Seed from localStorage so the dropdown paints the active
@@ -537,9 +537,9 @@ export default function App() {
   }, [tabPopout, activeTab, visibleTabs]);
 
   useEffect(() => {
-    if (popoutBind || !modeSettled) return;
-    tabPopout.dropMissingTabs(mode.tabs.map((t) => t.id));
-  }, [mode.tabs, modeSettled, popoutBind, tabPopout]);
+    if (popoutBind) return;
+    tabPopout.dropMissingTabs(mode.tabs.map((t) => t.id), modeWorkspace);
+  }, [mode.tabs, modeWorkspace, popoutBind, tabPopout, workspace]);
 
   const onSelectCenterTab = useCallback((tabId: string) => {
     if (tabPopout.isPopped(tabId)) {
@@ -760,6 +760,7 @@ export default function App() {
       focusedThreadKindRef.current = null;
       setFocusedThreadKind(null);
       setWorkspace(path);
+      setModeWorkspace(null);
       setWorkspacesState((cur) => ({ ...cur, active: path }));
       workspaceHydratingRef.current = true;
       setWorkspaceHydrating(true);
@@ -784,6 +785,7 @@ export default function App() {
       hydrateSeqRef.current += 1;
       suppressRailHydrateRef.current = true;
       setWorkspace(snap.workspace);
+      setModeWorkspace(null);
       setWorkspacesState(snap.workspaces);
       setFocusedThread(snap.thread);
       setFocusedThreadKind(snap.kind);
@@ -848,7 +850,6 @@ export default function App() {
           // /api/mode shape may differ from Mode — check before setting.
           if (b.tabs && Array.isArray(b.tabs)) {
             setMode(b as Mode);
-            setModeSettled(true);
             const boundTab = popoutBindRef.current?.tabId;
             setActiveTab((cur) => boundTab ?? cur ?? b.tabs[0]?.id ?? null);
           }
@@ -942,7 +943,7 @@ export default function App() {
           }
         }
         setMode(msg.mode);
-        setModeSettled(true);
+        setModeWorkspace(msg.workspace);
         void refreshEmbedSettings();
         setWorkspacesState(msg.workspaces);
         setActiveTab((cur) => popoutBindRef.current?.tabId ?? cur ?? msg.mode.tabs[0]?.id ?? null);
@@ -3011,7 +3012,7 @@ export default function App() {
             tab={mode.tabs.find((t) => t.id === popoutBind.tabId) ?? null}
             workspace={workspace}
             workspaceMismatch={popoutMismatch}
-            modeSettled={modeSettled}
+            modeWorkspace={modeWorkspace}
             graphData={graphData}
             graphError={graphError}
             termWs={termWsApi}

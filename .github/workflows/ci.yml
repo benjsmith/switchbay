@@ -335,7 +335,7 @@ jobs:
               raise SystemExit(f"expected 3 passing thread history tests, no skips: {meta}")
           print("thread history: 3/3 (no skips)")
           PY
-      - name: Tab pop-out Node tests (29)
+      - name: Tab pop-out Node tests (30)
         working-directory: frontend
         run: |
           set -euo pipefail
@@ -352,9 +352,9 @@ jobs:
                   if ln.startswith(f"# {key} "):
                       meta[key] = int(ln.split()[-1])
           bad = any(meta.get(k, 0) for k in ("fail", "skipped", "todo", "cancelled"))
-          if bad or meta.get("pass") != 29 or "1..29" not in lines:
-              raise SystemExit(f"expected 29 passing tab pop-out tests, no skips: {meta}")
-          print("tab pop-out: 29/29 (no skips)")
+          if bad or meta.get("pass") != 30 or "1..30" not in lines:
+              raise SystemExit(f"expected 30 passing tab pop-out tests, no skips: {meta}")
+          print("tab pop-out: 30/30 (no skips)")
           PY
       - name: Allowlist scope Node tests (7)
         working-directory: frontend

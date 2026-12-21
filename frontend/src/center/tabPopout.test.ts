@@ -15,6 +15,8 @@ import {
   loadSessions,
   neighborTabId,
   parsePopoutMessage,
+  shouldCloseRemovedPopout,
+  shouldDropMissingPopouts,
   parsePopoutSearch,
   readGeometryStore,
   readSessionStore,
@@ -320,6 +322,37 @@ test("a confirmed close docks the tab without calling handle.close", () => {
   assert.equal(ctl.confirmClosed(WS, "report"), true);
   assert.equal(ctl.isPopped(WS, "report"), false);
   assert.equal(win.closeCalls, 0);
+});
+
+test("workspace-switch drop is a no-op when mode belongs to another workspace", () => {
+  assert.equal(shouldDropMissingPopouts("/wiki/home", "/wiki/other"), false);
+  assert.equal(shouldDropMissingPopouts(null, "/wiki/home"), false);
+  assert.equal(shouldDropMissingPopouts("/wiki/home/", "/wiki/home"), true);
+  assert.equal(shouldCloseRemovedPopout({
+    modeWorkspace: "/wiki/other",
+    boundWorkspace: "/wiki/home",
+    tabPresent: false,
+    workspaceMismatch: false,
+  }), false);
+  assert.equal(shouldCloseRemovedPopout({
+    modeWorkspace: "/wiki/home",
+    boundWorkspace: "/wiki/home",
+    tabPresent: false,
+    workspaceMismatch: false,
+  }), true);
+
+  const storage = memStorage();
+  const win = fakeWindow();
+  const ctl = controller(storage, () => win);
+  ctl.popOut(OTHER, "custom-target");
+  const skipped = ctl.dropMissingTabsForWorkspace(OTHER, WS, ["wiki", "agents"]);
+  assert.deepEqual(skipped, []);
+  assert.equal(ctl.isPopped(OTHER, "custom-target"), true);
+  assert.equal(win.closed, false);
+  const dropped = ctl.dropMissingTabsForWorkspace(OTHER, OTHER, ["wiki"]);
+  assert.deepEqual(dropped, ["custom-target"]);
+  assert.equal(ctl.isPopped(OTHER, "custom-target"), false);
+  assert.equal(win.closed, true);
 });
 
 test("a tab removed while popped out is returned and its window is closed", () => {
