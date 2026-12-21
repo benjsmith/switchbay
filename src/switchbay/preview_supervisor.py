@@ -425,16 +425,58 @@ class PreviewSupervisor:
         runtime.pump_task = asyncio.create_task(
             self._pump_logs(live), name=f"preview-log-{live.spec.id}",
         )
-        async with self._registry_lock:
-            upsert_record({
-                "workspace_key": live.workspace_key,
-                "id": live.spec.id,
-                "pid": runtime.pid,
-                "pgid": runtime.pgid,
-                "start_time": runtime.start_time,
-                "port": live.port,
-            })
+        # The registry write fsyncs. On Windows that can outlast a server
+        # that crashes shortly after listen. Probe readiness while it runs;
+        # _finish_persist joins the write before any record is removed.
+        runtime.persist_task = asyncio.create_task(
+            self._persist_record(live),
+            name=f"preview-registry-{live.spec.id}",
+        )
         return runtime
+
+    async def _persist_record(self, live: LiveServer) -> None:
+        # Read when the task runs, not when it was scheduled. stop may
+        # already have cleared runtime, and start_time is filled only
+        # just before this task is created.
+        runtime = live.runtime
+        if runtime is None:
+            return
+        record = {
+            "workspace_key": live.workspace_key,
+            "id": live.spec.id,
+            "pid": runtime.pid,
+            "pgid": runtime.pgid,
+            "start_time": runtime.start_time,
+            "port": live.port,
+        }
+        async with self._registry_lock:
+            await asyncio.to_thread(upsert_record, record)
+
+    async def _finish_persist(self, live: LiveServer) -> None:
+        """Join the registry write. A cancel waits for it, then re-raises."""
+        runtime = live.runtime
+        if runtime is None or runtime.persist_task is None:
+            return
+        task = runtime.persist_task
+        runtime.persist_task = None
+        me = asyncio.current_task()
+        cancelled = 0
+        while not task.done():
+            if me is not None:
+                while me.cancelling():
+                    me.uncancel()
+                    cancelled += 1
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                cancelled += 1
+        error = None if task.cancelled() else task.exception()
+        if error is not None and not cancelled:
+            raise error
+        if error is not None:
+            log.error("preview registry write failed during cancellation: %s", error)
+        if cancelled:
+            raise asyncio.CancelledError
 
     async def _start_locked(self, live: LiveServer) -> None:
         live.state = ServerState.STARTING
@@ -442,7 +484,10 @@ class PreviewSupervisor:
         live.log_tail = None
         argv, cwd, env, writer = self._prepare_spawn(live)
         runtime = await self._spawn_and_register(live, argv, cwd, env, writer)
-        ready = await self._wait_until_ready(live)
+        try:
+            ready = await self._wait_until_ready(live)
+        finally:
+            await self._finish_persist(live)
         if live.start_abort.is_set():
             await self._stop_locked(live, failed=False, error=None)
             return
@@ -488,6 +533,7 @@ class PreviewSupervisor:
         error: str | None,
         log_tail: str | None = None,
     ) -> None:
+        await self._finish_persist(live)
         if live.state == ServerState.STOPPED and live.runtime is None:
             if failed:
                 live.state = ServerState.FAILED
@@ -576,6 +622,7 @@ class PreviewSupervisor:
             live.log_tail = read_log_tail(live.workspace, live.spec.id)
             if live.runtime is not None:
                 live.runtime.watch_task = None
+            await self._finish_persist(live)
             await self._release_runtime(live)
             live.viewers = 0
             async with self._registry_lock:

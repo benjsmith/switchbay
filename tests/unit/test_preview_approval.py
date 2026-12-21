@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from switchbay import preview_approval, statedir
+from switchbay import preview_approval, preview_make, statedir
 
 
 def _ws(tmp_path: Path) -> Path:
@@ -142,6 +142,18 @@ def test_yarn_script_calls_script_and_cycle_guard(tmp_path: Path) -> None:
     assert resolved.resolvable is True
     assert resolved.resolved_scripts[_pkg_key(ws, "dev")] == "yarn predev && vite"
     assert resolved.resolved_scripts[_pkg_key(ws, "predev")] == "yarn dev"
+
+
+def test_find_makefile_uses_exact_on_disk_name(tmp_path: Path) -> None:
+    ws = _ws(tmp_path)
+    (ws / "Makefile").write_text("preview:\n\techo ok\n", encoding="utf-8")
+    found = preview_make.find_makefile(ws)
+    assert found is not None
+    assert found.name == "Makefile"
+    (ws / "GNUmakefile").write_text("preview:\n\techo gnu\n", encoding="utf-8")
+    preferred = preview_make.find_makefile(ws)
+    assert preferred is not None
+    assert preferred.name == "GNUmakefile"
 
 
 def test_make_target_hash_includes_recipe(tmp_path: Path) -> None:

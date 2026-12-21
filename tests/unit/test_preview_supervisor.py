@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from switchbay import preview_supervisor as preview
-from switchbay.preview_registry import load_registry
+from switchbay.preview_registry import load_registry, upsert_record
 from switchbay.preview_supervisor import PreviewSupervisor, PreviewSupervisorError
 from switchbay.preview_types import ServerState
 
@@ -62,16 +62,36 @@ class Handler(BaseHTTPRequestHandler):
         sys.stdout.write("log:" + (fmt % args) + "\n")
         sys.stdout.flush()
 
-httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-print("listening", port, flush=True)
-if dump_env:
-    open(dump_env, "w", encoding="utf-8").write(json.dumps(dict(os.environ)))
-if crash_after:
+_crash_armed = False
+
+def _arm_crash():
+    # Exit only after the first response is fully shut down. A timer
+    # started at bind races Windows, where connect() to a closed port
+    # can take the whole readiness timeout and miss the listen window.
+    global _crash_armed
+    if not crash_after or _crash_armed:
+        return
+    _crash_armed = True
     import threading
     def _die():
         time.sleep(crash_after)
         os._exit(9)
     threading.Thread(target=_die, daemon=True).start()
+
+class Server(ThreadingHTTPServer):
+    def process_request_thread(self, request, client_address):
+        try:
+            self.finish_request(request, client_address)
+        except Exception:
+            self.handle_error(request, client_address)
+        finally:
+            self.shutdown_request(request)
+        _arm_crash()
+
+httpd = Server(("127.0.0.1", port), Handler)
+print("listening", port, flush=True)
+if dump_env:
+    open(dump_env, "w", encoding="utf-8").write(json.dumps(dict(os.environ)))
 httpd.serve_forever()
 """
 
@@ -294,13 +314,33 @@ async def test_early_exit_fails_with_log_tail(supervisor: PreviewSupervisor, wor
 
 
 async def test_unexpected_crash_transitions_to_failed(supervisor: PreviewSupervisor, workspace: Path):
-    spec = _spec(env={"CRASH_AFTER": "0.3"})
+    spec = _spec(env={"CRASH_AFTER": "0.1"})
     status = await supervisor.start(workspace, spec)
     assert status.state == preview.STATE_RUNNING
     failed = await _wait_state(supervisor, workspace, "web", preview.STATE_FAILED, timeout=5)
     assert failed.error and "crashed" in failed.error
     restarted = await supervisor.restart(workspace, "web")
     assert restarted.state == preview.STATE_RUNNING
+    await supervisor.stop(workspace, "web")
+
+
+async def test_slow_registry_write_still_observes_crash_after_ready(
+    supervisor: PreviewSupervisor, workspace: Path, monkeypatch,
+):
+    """A slow registry fsync must not turn a post-ready crash into an early exit."""
+    def slow_upsert(record):
+        time.sleep(1.0)
+        upsert_record(record)
+
+    monkeypatch.setattr(preview, "upsert_record", slow_upsert)
+    spec = _spec(env={"CRASH_AFTER": "0.1"})
+    status = await supervisor.start(workspace, spec)
+    assert status.state == preview.STATE_RUNNING, status.error
+    failed = await _wait_state(supervisor, workspace, "web", preview.STATE_FAILED, timeout=5)
+    assert failed.error and "crashed" in failed.error
+    assert "exited early" not in failed.error
+    restarted = await supervisor.restart(workspace, "web")
+    assert restarted.state == preview.STATE_RUNNING, restarted.error
     await supervisor.stop(workspace, "web")
 
 
