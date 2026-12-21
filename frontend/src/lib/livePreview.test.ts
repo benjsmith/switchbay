@@ -6,6 +6,7 @@ import {
   wrapUntrustedPreview,
   allowAlwaysEnabled,
   approvalEditsDiffer,
+  approvalFollowUpPath,
   approvalNeeded,
   candidateToServer,
   declaredByLabel,
@@ -408,6 +409,14 @@ test("Allow once then Restart 403 shows the approval card until re-approve", () 
   };
   assert.equal(showApprovalCard(runningAfterReapprove, null, false), false);
   assert.equal(showPreviewIframe(runningAfterReapprove), true);
+});
+
+test("re-approve after Restart 403 follows up with restart, otherwise start", () => {
+  assert.equal(approvalFollowUpPath("restart"), "/api/preview/restart");
+  assert.equal(approvalFollowUpPath("start"), "/api/preview/start");
+  assert.equal(approvalFollowUpPath(null), "/api/preview/start");
+  assert.equal(approvalFollowUpPath(undefined), "/api/preview/start");
+  assert.equal(approvalFollowUpPath(true), "/api/preview/start");
 });
 
 test("preview custom tabs bind a declared server and fall back when missing", () => {

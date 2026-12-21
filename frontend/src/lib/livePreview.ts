@@ -136,6 +136,14 @@ export function resolvePreviewSelection(
   return live ?? rows.find((row) => row.default) ?? rows[0] ?? draft ?? null;
 }
 
+export type PreviewApprovalFollowUp = "start" | "restart";
+
+export function approvalFollowUpPath(
+  pending: PreviewApprovalFollowUp | boolean | null | undefined,
+): "/api/preview/start" | "/api/preview/restart" {
+  return pending === "restart" ? "/api/preview/restart" : "/api/preview/start";
+}
+
 export function previewDraftAfterReload(
   draft: PreviewServerRow | null | undefined,
   servers: PreviewServerRow[] | unknown,

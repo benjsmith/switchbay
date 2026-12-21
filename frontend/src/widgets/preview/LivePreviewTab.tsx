@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   PREVIEW_SANDBOX,
+  approvalFollowUpPath,
   candidateToServer,
   commandLine,
   editedServerDeclaration,
@@ -19,6 +20,7 @@ import {
   submitPreviewApproval,
   subscribePreviewFocus,
   takePreviewFocus,
+  type PreviewApprovalFollowUp,
   type PreviewCapturedError,
   type PreviewDetectCandidate,
   type PreviewFocus,
@@ -58,11 +60,12 @@ export default function LivePreviewTab({
   const [errors, setErrors] = useState<PreviewCapturedError[]>([]);
   const [latestErrorText, setLatestErrorText] = useState("");
   const [errorsOpen, setErrorsOpen] = useState(false);
-  const [reapprovalRequested, setReapprovalRequested] = useState(false);
-  const reapprovalRef = useRef(false);
-  const markReapproval = (next: boolean) => {
-    reapprovalRef.current = next;
-    setReapprovalRequested(next);
+  const [pendingApprovalAction, setPendingApprovalAction] = useState<PreviewApprovalFollowUp | null>(null);
+  const pendingApprovalRef = useRef<PreviewApprovalFollowUp | null>(null);
+  const reapprovalRequested = pendingApprovalAction !== null;
+  const markPendingApproval = (next: PreviewApprovalFollowUp | null) => {
+    pendingApprovalRef.current = next;
+    setPendingApprovalAction(next);
   };
 
   const reload = useCallback(async () => {
@@ -85,7 +88,11 @@ export default function LivePreviewTab({
         const fallback = servers.find((row) => row.default) ?? servers[0];
         return fallback?.id ?? current;
       });
-      setDraft((current) => previewDraftAfterReload(current, servers, reapprovalRef.current));
+      setDraft((current) => previewDraftAfterReload(
+        current,
+        servers,
+        pendingApprovalRef.current !== null,
+      ));
     } catch (e) {
       setError(String(e));
     }
@@ -186,17 +193,20 @@ export default function LivePreviewTab({
     return data;
   };
 
-  const startSelected = async (serverId?: string | null) => {
+  const runPreviewLifecycle = async (
+    action: PreviewApprovalFollowUp,
+    serverId?: string | null,
+  ) => {
     setBusy(true);
     setError(null);
     try {
-      const { r, data } = await post("/api/preview/start", {
+      const { r, data } = await post(approvalFollowUpPath(action), {
         server_id: serverId || selected?.id,
       });
       if (r.status === 403 && data.needs_approval) {
         const server = data.server as PreviewServerRow | undefined;
         if (server) setDraft(server);
-        markReapproval(true);
+        markPendingApproval(action);
         await reload();
         return;
       }
@@ -205,13 +215,17 @@ export default function LivePreviewTab({
         return;
       }
       setDraft(null);
-      markReapproval(false);
+      markPendingApproval(null);
       await reload();
     } catch (e) {
       setError(String(e));
     } finally {
       setBusy(false);
     }
+  };
+
+  const startSelected = async (serverId?: string | null) => {
+    await runPreviewLifecycle("start", serverId);
   };
 
   const reloadServer = async (id: string): Promise<PreviewServerRow | null> => {
@@ -261,9 +275,11 @@ export default function LivePreviewTab({
         return;
       }
       setDraft(null);
-      if (decision !== "deny") await startSelected(current.id);
-      else {
-        markReapproval(false);
+      if (decision !== "deny") {
+        const followUp = pendingApprovalRef.current === "restart" ? "restart" : "start";
+        await runPreviewLifecycle(followUp, current.id);
+      } else {
+        markPendingApproval(null);
         await reload();
       }
     } catch (e) {
@@ -313,7 +329,7 @@ export default function LivePreviewTab({
     try {
       await post("/api/preview/stop", { server_id: selected.id });
       setDraft(null);
-      markReapproval(false);
+      markPendingApproval(null);
       await reload();
     } finally {
       setBusy(false);
@@ -322,23 +338,7 @@ export default function LivePreviewTab({
 
   const restartSelected = async () => {
     if (!selected) return;
-    setBusy(true);
-    try {
-      const { r, data } = await post("/api/preview/restart", { server_id: selected.id });
-      if (r.status === 403 && data.needs_approval) {
-        const server = data.server as PreviewServerRow | undefined;
-        if (server) setDraft(server);
-        markReapproval(true);
-      } else if (!r.ok) {
-        setError(String(data.error || r.status));
-      } else {
-        setDraft(null);
-        markReapproval(false);
-      }
-      await reload();
-    } finally {
-      setBusy(false);
-    }
+    await runPreviewLifecycle("restart", selected.id);
   };
 
   const toggleLogs = async () => {
@@ -452,7 +452,7 @@ export default function LivePreviewTab({
           onChange={(e) => {
             setSelectedId(e.target.value);
             setDraft(null);
-            markReapproval(false);
+            markPendingApproval(null);
           }}
         >
           {selectRows.length === 0 && <option value="">No servers</option>}
