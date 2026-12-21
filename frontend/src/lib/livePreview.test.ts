@@ -14,6 +14,7 @@ import {
   previewBadgeLabel,
   previewBadgeState,
   previewCustomTabBinding,
+  previewDraftAfterReload,
   previewErrorListView,
   previewErrorRows,
   previewErrorsAfterClear,
@@ -352,7 +353,8 @@ test("expandable error list renders captured errors, single-fence send text, and
   assert.equal(view[0].kindLabel, "js_error · app.js");
   assert.equal(view[0].message, "boom");
   assert.equal(view[0].location, "http://demo.localhost:8769/ · line 12:3");
-  assert.equal(view[0].timestamp, "2023-11-14T22:13:20.000Z");
+  assert.equal(view[0].timestamp, new Date(1700000000 * 1000).toLocaleString());
+  assert.equal(view[0].timestamp.includes("T"), false);
   assert.equal(view[0].sendText, framed);
   assert.equal((view[0].sendText.match(/\[untrusted preview\]/g) || []).length, 1);
   assert.equal((view[0].sendText.match(/\[\/untrusted preview\]/g) || []).length, 1);
@@ -360,6 +362,52 @@ test("expandable error list renders captured errors, single-fence send text, and
   assert.equal((view[1].sendText.match(/\[\/untrusted preview\]/g) || []).length, 1);
   const cleared = previewErrorListView(previewErrorsAfterClear());
   assert.deepEqual(cleared, []);
+});
+
+test("Allow once then Restart 403 shows the approval card until re-approve", () => {
+  const runningAfterAllowOnce = {
+    id: "web",
+    title: "web",
+    state: "running",
+    approval_status: "needs_approval",
+    url: "http://demo.localhost:8769/",
+    command: ["npm", "run", "dev"],
+    fingerprint: "fp-1",
+  };
+  assert.equal(showApprovalCard(runningAfterAllowOnce), false);
+
+  const restart403 = {
+    ...runningAfterAllowOnce,
+    approval_changes: ["argv changed"],
+    fingerprint: "fp-2",
+    command: ["npm", "run", "preview"],
+  };
+  assert.equal(showApprovalCard(runningAfterAllowOnce, restart403), false);
+  assert.equal(showApprovalCard(runningAfterAllowOnce, restart403, true), true);
+  assert.equal(
+    previewDraftAfterReload(restart403, [runningAfterAllowOnce], false),
+    null,
+  );
+  assert.equal(
+    previewDraftAfterReload(restart403, [runningAfterAllowOnce], true)?.fingerprint,
+    "fp-2",
+  );
+  const selected = resolvePreviewSelection(
+    [runningAfterAllowOnce],
+    "web",
+    restart403,
+    true,
+  );
+  assert.equal(selected?.fingerprint, "fp-2");
+  assert.deepEqual(selected?.command, ["npm", "run", "preview"]);
+
+  const runningAfterReapprove = {
+    ...restart403,
+    state: "running",
+    approval_status: "needs_approval",
+  };
+  assert.equal(showApprovalCard(runningAfterReapprove, null, false), false);
+  assert.equal(showPreviewIframe(runningAfterReapprove), true);
 });
 
 test("preview custom tabs bind a declared server and fall back when missing", () => {

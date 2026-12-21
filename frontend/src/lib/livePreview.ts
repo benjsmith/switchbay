@@ -96,8 +96,10 @@ export function approvalNeeded(server: PreviewServerRow | null | undefined): boo
 export function showApprovalCard(
   server: PreviewServerRow | null | undefined,
   draft?: PreviewServerRow | null,
+  reapprovalRequested = false,
 ): boolean {
   if (!server && !draft) return false;
+  if (reapprovalRequested) return true;
   if (previewServerLive(server) || previewServerLive(draft)) return false;
   return approvalNeeded(server) || Boolean(draft);
 }
@@ -123,14 +125,28 @@ export function resolvePreviewSelection(
   servers: PreviewServerRow[] | unknown,
   selectedId: string | null | undefined,
   draft?: PreviewServerRow | null,
+  reapprovalRequested = false,
 ): PreviewServerRow | null {
   const rows = Array.isArray(servers) ? servers as PreviewServerRow[] : [];
   const live = selectedId ? rows.find((row) => row.id === selectedId) : undefined;
   if (draft && (!selectedId || draft.id === selectedId)) {
-    if (live && previewServerLive(live)) return live;
+    if (!reapprovalRequested && live && previewServerLive(live)) return live;
     return draft;
   }
   return live ?? rows.find((row) => row.default) ?? rows[0] ?? draft ?? null;
+}
+
+export function previewDraftAfterReload(
+  draft: PreviewServerRow | null | undefined,
+  servers: PreviewServerRow[] | unknown,
+  reapprovalRequested = false,
+): PreviewServerRow | null {
+  if (!draft) return null;
+  if (reapprovalRequested) return draft;
+  const rows = Array.isArray(servers) ? servers as PreviewServerRow[] : [];
+  const live = rows.find((row) => row.id === draft.id);
+  if (live && previewServerLive(live)) return null;
+  return draft;
 }
 
 export function allowAlwaysEnabled(server: PreviewServerRow | null | undefined): boolean {
@@ -321,12 +337,18 @@ export function previewErrorLocation(error: PreviewCapturedError | null | undefi
   return parts.join(" · ");
 }
 
-export function previewErrorTimestamp(error: PreviewCapturedError | null | undefined): string {
+export function previewErrorTimestampIso(error: PreviewCapturedError | null | undefined): string {
   const ts = error?.timestamp;
   if (typeof ts !== "number" || !Number.isFinite(ts)) return "";
   const ms = ts > 1e12 ? ts : ts * 1000;
   const date = new Date(ms);
   return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
+export function previewErrorTimestamp(error: PreviewCapturedError | null | undefined): string {
+  const iso = previewErrorTimestampIso(error);
+  if (!iso) return "";
+  return new Date(iso).toLocaleString();
 }
 
 export function previewErrorListView(

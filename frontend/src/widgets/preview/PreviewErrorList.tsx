@@ -1,5 +1,5 @@
 import type { PreviewCapturedError } from "../../lib/livePreview";
-import { previewErrorListView } from "../../lib/livePreview";
+import { previewErrorListView, previewErrorTimestampIso } from "../../lib/livePreview";
 
 type Props = {
   errors: PreviewCapturedError[];
@@ -42,7 +42,7 @@ export default function PreviewErrorList({
                 <div className="sy-live-preview-errors-meta">
                   <span className="sy-live-preview-errors-kind">{row.kindLabel}</span>
                   {row.timestamp ? (
-                    <time dateTime={row.timestamp}>{row.timestamp}</time>
+                    <time dateTime={previewErrorTimestampIso(error) || undefined}>{row.timestamp}</time>
                   ) : null}
                 </div>
                 <p className="sy-live-preview-errors-message">{row.message}</p>

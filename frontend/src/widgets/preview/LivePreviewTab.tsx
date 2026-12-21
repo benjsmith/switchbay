@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   PREVIEW_SANDBOX,
   candidateToServer,
@@ -10,9 +10,9 @@ import {
   previewErrorRows,
   previewErrorThreadText,
   previewFrameUrl,
+  previewDraftAfterReload,
   previewSelectLabel,
   previewSelectRows,
-  previewServerLive,
   resolvePreviewSelection,
   showApprovalCard,
   showPreviewIframe,
@@ -58,6 +58,12 @@ export default function LivePreviewTab({
   const [errors, setErrors] = useState<PreviewCapturedError[]>([]);
   const [latestErrorText, setLatestErrorText] = useState("");
   const [errorsOpen, setErrorsOpen] = useState(false);
+  const [reapprovalRequested, setReapprovalRequested] = useState(false);
+  const reapprovalRef = useRef(false);
+  const markReapproval = (next: boolean) => {
+    reapprovalRef.current = next;
+    setReapprovalRequested(next);
+  };
 
   const reload = useCallback(async () => {
     try {
@@ -79,12 +85,7 @@ export default function LivePreviewTab({
         const fallback = servers.find((row) => row.default) ?? servers[0];
         return fallback?.id ?? current;
       });
-      setDraft((current) => {
-        if (!current) return current;
-        const live = servers.find((row) => row.id === current.id);
-        if (live && previewServerLive(live)) return null;
-        return current;
-      });
+      setDraft((current) => previewDraftAfterReload(current, servers, reapprovalRef.current));
     } catch (e) {
       setError(String(e));
     }
@@ -162,8 +163,8 @@ export default function LivePreviewTab({
   const servers = Array.isArray(body?.servers) ? body!.servers! : [];
   const selectRows = useMemo(() => previewSelectRows(servers, draft), [servers, draft]);
   const selected = useMemo(
-    () => resolvePreviewSelection(servers, selectedId, draft),
-    [draft, selectedId, servers],
+    () => resolvePreviewSelection(servers, selectedId, draft, reapprovalRequested),
+    [draft, reapprovalRequested, selectedId, servers],
   );
 
   const post = async (path: string, payload: Record<string, unknown>) => {
@@ -195,6 +196,7 @@ export default function LivePreviewTab({
       if (r.status === 403 && data.needs_approval) {
         const server = data.server as PreviewServerRow | undefined;
         if (server) setDraft(server);
+        markReapproval(true);
         await reload();
         return;
       }
@@ -203,6 +205,7 @@ export default function LivePreviewTab({
         return;
       }
       setDraft(null);
+      markReapproval(false);
       await reload();
     } catch (e) {
       setError(String(e));
@@ -259,7 +262,10 @@ export default function LivePreviewTab({
       }
       setDraft(null);
       if (decision !== "deny") await startSelected(current.id);
-      else await reload();
+      else {
+        markReapproval(false);
+        await reload();
+      }
     } catch (e) {
       setError(String(e));
     } finally {
@@ -306,6 +312,8 @@ export default function LivePreviewTab({
     setBusy(true);
     try {
       await post("/api/preview/stop", { server_id: selected.id });
+      setDraft(null);
+      markReapproval(false);
       await reload();
     } finally {
       setBusy(false);
@@ -320,8 +328,12 @@ export default function LivePreviewTab({
       if (r.status === 403 && data.needs_approval) {
         const server = data.server as PreviewServerRow | undefined;
         if (server) setDraft(server);
+        markReapproval(true);
       } else if (!r.ok) {
         setError(String(data.error || r.status));
+      } else {
+        setDraft(null);
+        markReapproval(false);
       }
       await reload();
     } finally {
@@ -427,7 +439,7 @@ export default function LivePreviewTab({
   const badge = previewBadgeState(selected);
   const iframeUrl = previewFrameUrl(selected, body?.default_url);
   const issues = Array.isArray(body?.validation_issues) ? body!.validation_issues! : [];
-  const needsApproval = showApprovalCard(selected, draft);
+  const needsApproval = showApprovalCard(selected, draft, reapprovalRequested);
   const selectValue = selected?.id || "";
 
   return (
@@ -440,6 +452,7 @@ export default function LivePreviewTab({
           onChange={(e) => {
             setSelectedId(e.target.value);
             setDraft(null);
+            markReapproval(false);
           }}
         >
           {selectRows.length === 0 && <option value="">No servers</option>}
@@ -510,19 +523,17 @@ export default function LivePreviewTab({
           Error bridge {bridgeOn ? "on" : "off"}
         </button>
         <div className="sy-live-preview-errors-wrap">
-          <button
-            type="button"
+          <span
             className={`sy-live-preview-badge sy-live-preview-error-count${errorCount > 0 ? " sy-live-preview-error-count--hot" : ""}`}
             aria-label="Preview error count"
-            aria-expanded={errorsOpen}
-            onClick={() => setErrorsOpen((open) => !open)}
           >
             {errorCount}
-          </button>
+          </span>
           <button
             type="button"
             className="sy-confirm-btn"
             aria-expanded={errorsOpen}
+            aria-label="Toggle preview error list"
             onClick={() => setErrorsOpen((open) => !open)}
           >
             Errors ({errorCount})

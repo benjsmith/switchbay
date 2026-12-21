@@ -6194,8 +6194,6 @@ a.sy-source-cite { color: var(--accent-text); }
 }
 .sy-live-preview-error-count {
   min-width: 24px;
-  cursor: pointer;
-  font: inherit;
 }
 .sy-live-preview-error-count--hot {
   color: var(--err, var(--type-fact));
