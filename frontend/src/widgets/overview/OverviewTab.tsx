@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTabs } from "../../center/TabsContext";
 import { wikiToggleBody } from "../../lib/wikiMode";
 import {
@@ -27,6 +27,8 @@ type OverviewBody = {
 
 export default function OverviewTab() {
   const { switchToKind } = useTabs();
+  const switchToKindRef = useRef(switchToKind);
+  switchToKindRef.current = switchToKind;
   const [body, setBody] = useState<OverviewBody | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [wikiBusy, setWikiBusy] = useState(false);
@@ -86,7 +88,10 @@ export default function OverviewTab() {
       await refreshEmbedSettings();
       window.dispatchEvent(new CustomEvent("sy:wiki-mode"));
       await reload();
-      switchToKind("graph");
+      for (let i = 0; i < 30; i += 1) {
+        if (switchToKindRef.current("graph") || switchToKindRef.current("markdown")) break;
+        await new Promise((resolve) => window.setTimeout(resolve, 100));
+      }
     } catch (e) {
       setWikiError(String(e));
     } finally {
@@ -96,7 +101,19 @@ export default function OverviewTab() {
 
   const startPreview = () => {
     const hint = previewStartHint(body?.preview_servers);
-    setPreviewHint(hint ?? "Preview servers are listed below.");
+    if (hint) {
+      setPreviewHint(null);
+      document.getElementById("sy-overview-preview")?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    setPreviewHint("Preview servers are listed below.");
+  };
+
+  const editorMessage = (raw: string) => {
+    if (raw === "external editor is not configured") {
+      return "Choose an external editor in Settings → Workspace, then try Open Editor again.";
+    }
+    return raw;
   };
 
   const openEditor = async () => {
@@ -110,7 +127,7 @@ export default function OverviewTab() {
       });
       const b = await r.json().catch(() => ({}));
       if (!r.ok) {
-        setEditorError(String((b as { error?: string }).error || r.status));
+        setEditorError(editorMessage(String((b as { error?: string }).error || r.status)));
         return;
       }
     } catch (e) {
@@ -133,7 +150,7 @@ export default function OverviewTab() {
   };
 
   const openWiki = () => {
-    if (!switchToKind("graph")) switchToKind("markdown");
+    if (!switchToKindRef.current("graph")) switchToKindRef.current("markdown");
   };
 
   if (error && !body) {
@@ -196,7 +213,9 @@ export default function OverviewTab() {
         </button>
       </div>
       {wikiError && <p className="sy-overview-error">{wikiError}</p>}
-      {previewHint && <p className="sy-overview-hint">{previewHint}</p>}
+      {previewHint && (
+        <p className="sy-overview-hint">{previewHint}</p>
+      )}
       {editorError && <p className="sy-overview-error">{editorError}</p>}
       {editorConfigured === false && !editorError && (
         <p className="sy-overview-hint">
@@ -204,7 +223,7 @@ export default function OverviewTab() {
         </p>
       )}
 
-      <section className="sy-overview-section">
+      <section className="sy-overview-section" id="sy-overview-preview">
         <h3>Preview servers</h3>
         {previews.length === 0 ? (
           <p className="sy-overview-empty">{PREVIEW_EMPTY_HINT}</p>

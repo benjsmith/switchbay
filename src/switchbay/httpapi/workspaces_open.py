@@ -12,10 +12,12 @@ from __future__ import annotations
 from pathlib import Path
 import asyncio
 import json
+import logging
 import os
 import sqlite3
 from aiohttp import web
 from switchbay import app_settings
+from switchbay import ce_viewer_supervisor
 from switchbay import cebridge
 from switchbay import dbintrospect
 from switchbay import external_editor
@@ -26,6 +28,8 @@ from switchbay import workspace_overview
 from switchbay import workspaces
 
 from switchbay.httpapi._ns import _daemon_ns
+
+log = logging.getLogger("switchbay.daemon")
 
 async def handle_workspaces_get(request: web.Request) -> web.Response:
     return web.json_response({
@@ -226,6 +230,11 @@ async def handle_workspace_wiki_set(request: web.Request) -> web.Response:
             return web.json_response(
                 {"error": f"could not write mode.json: {exc}"}, status=500,
             )
+        if enabled:
+            try:
+                await asyncio.to_thread(ce_viewer_supervisor.start, workspace)
+            except Exception:  # noqa: BLE001
+                log.exception("CE viewer start after wiki enable failed")
     await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
     await _daemon_ns._broadcast(request.app, protocol.files_changed())
     return web.json_response({
