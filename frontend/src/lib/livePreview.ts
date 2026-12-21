@@ -217,6 +217,18 @@ const FENCE_RE = /\[\s*\/?\s*untrusted\s+preview\s*\]/gi;
 const MAX_UNTRUSTED_CHARS = 8000;
 
 /** Same fence as the daemon: embedded markers cannot close the frame. */
+/** Message posted to the thread. Prefer the server's already-framed text. */
+export function previewErrorThreadText(error: {
+  formatted?: string;
+  text?: string;
+} | null | undefined): string {
+  if (!error) return "";
+  const framed = typeof error.text === "string" ? error.text.trim() : "";
+  if (framed) return framed;
+  const formatted = typeof error.formatted === "string" ? error.formatted : "";
+  return formatted ? wrapUntrustedPreview(formatted) : "";
+}
+
 export function wrapUntrustedPreview(text: string): string {
   let normalized = String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   while (normalized.includes("\n\n\n")) {

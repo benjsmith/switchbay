@@ -11,7 +11,7 @@ import {
   showPreviewIframe,
   submitPreviewApproval,
   subscribePreviewFocus,
-  wrapUntrustedPreview,
+  previewErrorThreadText,
   takePreviewFocus,
   type PreviewDetectCandidate,
   type PreviewFocus,
@@ -112,13 +112,7 @@ export default function LivePreviewTab({
       setErrorCount(Number.isFinite(count) ? count : 0);
       const rows = Array.isArray(payload.errors) ? payload.errors : [];
       const first = rows[0] as { formatted?: string; text?: string } | undefined;
-      if (first?.formatted) {
-        setLatestErrorText(wrapUntrustedPreview(first.formatted));
-      } else if (typeof first?.text === "string" && first.text) {
-        setLatestErrorText(first.text);
-      } else {
-        setLatestErrorText("");
-      }
+      setLatestErrorText(previewErrorThreadText(first));
     } catch {
       setBridgeOn(false);
     }
@@ -338,8 +332,9 @@ export default function LivePreviewTab({
 
   const sendErrorToThread = () => {
     if (!latestErrorText) return;
-    const text = `[untrusted preview]\n${latestErrorText}\n[/untrusted preview]`;
-    window.dispatchEvent(new CustomEvent("sy:send-user-input", { detail: { text } }));
+    window.dispatchEvent(new CustomEvent("sy:send-user-input", {
+      detail: { text: latestErrorText },
+    }));
   };
 
   const share = async () => {

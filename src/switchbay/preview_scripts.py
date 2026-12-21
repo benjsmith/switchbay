@@ -28,6 +28,7 @@ from . import preview_make
 SCRIPT_RECURSION_LIMIT = 8
 _DYNAMIC_RE = re.compile(r"[$`]|\$\(|\$\{")
 _PYTHON_RE = re.compile(r"^python(?:3(?:\.\d+)?)?$")
+_WIN_RUNNER_SUFFIX = re.compile(r"\.(?:exe|cmd|bat)$", re.IGNORECASE)
 _SCRIPT_CALL_RE = re.compile(
     r"""
     (?:^|[\s;&|()])
@@ -133,10 +134,23 @@ def resolve_argv_scripts(
     return result
 
 
+def runner_name(argv0: str) -> str:
+    """Runner basename used for matching, without a Windows suffix.
+
+    ``python.exe``, ``PYTHON.EXE``, and ``npm.cmd`` compare as
+    ``python`` and ``npm``. The suffix strip is case-insensitive and
+    only removes one trailing ``.exe``, ``.cmd``, or ``.bat``.
+    """
+    raw = str(argv0 or "").replace("\\", "/")
+    name = Path(raw).name
+    stripped = _WIN_RUNNER_SUFFIX.sub("", name)
+    return stripped.casefold()
+
+
 def classify_argv(workspace: Path, cwd: Path, argv: list[str]) -> Invocation:
     if not argv:
         return Unresolvable("empty argv")
-    runner = Path(argv[0]).name
+    runner = runner_name(argv[0])
     if runner == "npm":
         return _classify_npm(workspace, cwd, argv)
     if runner == "pnpm":
@@ -563,7 +577,7 @@ def _nested_commands(body: str) -> list[list[str]]:
     i = 0
     while i < len(tokens):
         token = tokens[i]
-        name = Path(token).name
+        name = runner_name(token)
         starts = (
             name in {"make", "node", "bash", "sh", "npm", "pnpm", "yarn", "bun"}
             or bool(_PYTHON_RE.match(name))
