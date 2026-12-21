@@ -26,6 +26,26 @@ Works with curiosity-engine v1.11.2
   are Cursor, VS Code, Zed, Windsurf, or a custom command/URL
   template. The daemon validates the workspace is registered and
   starts the editor without a shell.
+- **Custom tabs bind to a file or a preview server.** A custom tab
+  now names its target, so it no longer opens as an empty pane. A
+  bound file tab shows text, images, and HTML, with clear states
+  while the file syncs or is unavailable. A tab with no target, or
+  whose target is missing, shows a panel that names the tab and the
+  missing target, with Bind to a file, Bind to a preview server, and
+  Remove tab. File paths outside the workspace are rejected.
+- **Pop any tab out into its own window.** Right-click a tab and
+  choose Pop out. The window remembers its size and position, falls
+  back to the default position when a monitor is gone, and survives a
+  reload of either window. The tab stays in the strip marked as popped
+  out, with Focus window and Return to window. Removing the tab closes
+  its window.
+- **A live progress strip sits in the thread while a run is active.**
+  It shows the current step, elapsed time, files touched, and tool
+  count in both Power and Zen. Stop cancels the run and its tool
+  processes. Steer sends a one-line message that shows Queued for next
+  step, then Delivered at the next safe point between tool calls. If
+  the run ends first, it shows Not delivered with Send as follow-up.
+  The strip comes back after a page reload mid-run.
 
 ## 2026-12-21 — v0.39.0
 
