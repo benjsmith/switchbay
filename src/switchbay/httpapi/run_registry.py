@@ -222,24 +222,40 @@ async def cancel_run(app: web.Application, run_id: str) -> dict[str, Any]:
     rec["user_cancel"] = True
     rec["cancel_started"] = True
     run_children.mark_cancelled(run_id)
+    # Cancel the asyncio task before killing tool processes. A
+    # successful tree kill unblocks `communicate()`; if the task is
+    # still running it can treat that as a normal tool result and
+    # finish the turn instead of raising CancelledError.
+    task = rec.get("task")
+    if task is not None and not task.done():
+        try:
+            task.cancel()
+        except Exception:  # noqa: BLE001
+            pass
     await run_children.kill_run_async(run_id)
     parent_id = rec.get("parent_run_id")
     if parent_id and runs.get(parent_id):
         runs[parent_id]["user_cancel"] = True
         run_children.mark_cancelled(str(parent_id))
+        parent_task = (runs.get(parent_id) or {}).get("task")
+        if parent_task is not None and not parent_task.done():
+            try:
+                parent_task.cancel()
+            except Exception:  # noqa: BLE001
+                pass
         await run_children.kill_run_async(str(parent_id))
     for child_id, child in list(runs.items()):
         if str(child.get("parent_run_id") or "") == run_id:
             child["user_cancel"] = True
             child["cancel_started"] = True
             run_children.mark_cancelled(str(child_id))
-            await run_children.kill_run_async(str(child_id))
             child_task = child.get("task")
             if child_task is not None and not child_task.done():
                 try:
                     child_task.cancel()
                 except Exception:  # noqa: BLE001
                     pass
+            await run_children.kill_run_async(str(child_id))
     ws_raw = rec.get("workspace")
     if ws_raw:
         from switchbay import kernel as sbk
@@ -249,12 +265,6 @@ async def cancel_run(app: web.Application, run_id: str) -> dict[str, Any]:
                 sbk.quiet_run(Path(ws_raw), str(parent_id))
         except Exception:  # noqa: BLE001
             log.exception("desk quiet on cancel failed")
-    task = rec.get("task")
-    if task is not None and not task.done():
-        try:
-            task.cancel()
-        except Exception:  # noqa: BLE001
-            pass
     sid = rec.get("pty_session")
     if sid:
         s = (app.get("terminals") or {}).get(sid)

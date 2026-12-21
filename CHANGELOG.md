@@ -47,6 +47,15 @@ Works with curiosity-engine v1.11.2
   the run ends first, it shows Not delivered with Send as follow-up.
   The strip comes back after a page reload mid-run.
 
+### Fixed
+
+- **Stop reaps the whole tool process tree on Windows.** Cancel now
+  walks descendants and `taskkill /T` while the leader is still alive,
+  so a grandchild cannot survive Stop. Stop also finishes the run if
+  cancel lands after the run is registered and before the provider
+  loop starts. The run task is cancelled before the tool tree is
+  killed, so a killed command cannot complete the turn as success.
+
 ## 2026-12-21 — v0.39.0
 
 **Migration:** plain folders now open as `plain` workspaces with the
