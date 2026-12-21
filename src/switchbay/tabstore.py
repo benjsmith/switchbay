@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from . import atomicio
 
 
 _STATE_FILE = "tabs-state.json"
+log = logging.getLogger(__name__)
 
 
 def _mutate_mode(
@@ -44,7 +46,8 @@ def _mutate_mode(
     """
     try:
         result = modestore.update(workspace, mutator, create=create)
-    except modestore.ModeFileUnreadable:
+    except modestore.ModeFileUnreadable as exc:
+        log.warning("mode.json unreadable at %s", exc.path)
         return missing
     if result is modestore.MISSING:
         return missing

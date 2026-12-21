@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from switchbay import daemon, modestore, statedir, thread_modes, workspaces
+from switchbay import daemon, micro_edits, modestore, statedir, thread_modes, workspaces
 from switchbay.httpapi.workspace_files import _compose_mode
 
 
@@ -452,3 +452,34 @@ async def test_api_corrupt_mode_json_returns_409(home: Path) -> None:
             )
             assert ladder.status == 409
     assert path.read_text(encoding="utf-8") == "{not json"
+
+
+@pytest.mark.asyncio
+async def test_api_micro_edit_feedback_corrupt_mode_returns_409(home: Path) -> None:
+    ws = home / "plain-micro"
+    ws.mkdir()
+    path = modestore.state_mode_path(ws)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json", encoding="utf-8")
+    micro_edits.store_pending_feedback(
+        "fb-corrupt",
+        workspace=ws,
+        thread_id="t1",
+        original_text="change the cell",
+        rung_used="trivial",
+        provider="anthropic",
+        model="claude-sonnet-4-6",
+    )
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            resp = await client.post(
+                "/api/micro-edits/feedback",
+                json={"id": "fb-corrupt", "action": "keep", "scope": "workspace"},
+            )
+            assert resp.status == 409
+            body = await resp.json()
+            assert body["error"] == "mode.json unreadable"
+    assert path.read_text(encoding="utf-8") == "{not json"
+    micro_edits.pop_pending_feedback("fb-corrupt")
