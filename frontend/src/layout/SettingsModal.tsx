@@ -8,6 +8,7 @@ import { ExclusionRules, PresidioSetting } from "./LeakageControls";
 import LocalVoicePanel from "./LocalVoicePanel";
 import ThreadSyncSettings from "./ThreadSyncSettings";
 import OrchModelAllowlist from "../widgets/agents/OrchModelAllowlist";
+import { refreshEmbedSettings } from "../widgets/embed/useProxiedSkillEmbeds";
 
 type ProviderInfo = {
   auth_flow?: string;
@@ -4702,6 +4703,8 @@ function WorkspaceWikiPanel({ open }: { open: boolean }) {
         return;
       }
       await reload();
+      await refreshEmbedSettings();
+      window.dispatchEvent(new CustomEvent("sy:wiki-mode"));
     } catch (e) {
       setMsg(String(e));
     } finally {
@@ -4754,7 +4757,10 @@ function WorkspaceWikiPanel({ open }: { open: boolean }) {
       {!wikiOn && unpinned.length > 0 && (
         <div className="sy-settings-blurb">
           Pin wiki tabs back:
-          <div className="sy-settings-pack-howto">
+          <div
+            className="sy-settings-pack-howto"
+            style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}
+          >
             {unpinned.map((t) => (
               <button
                 key={t.id}
@@ -4810,7 +4816,11 @@ function WikiHealthPanel({ open }: { open: boolean }) {
     void reload();
     const on = () => void reload();
     window.addEventListener("sy:wiki-health", on);
-    return () => window.removeEventListener("sy:wiki-health", on);
+    window.addEventListener("sy:wiki-mode", on);
+    return () => {
+      window.removeEventListener("sy:wiki-health", on);
+      window.removeEventListener("sy:wiki-mode", on);
+    };
   }, [open, reload]);
 
   const post = async (patch: Record<string, unknown>) => {

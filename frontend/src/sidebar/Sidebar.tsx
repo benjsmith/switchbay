@@ -76,6 +76,7 @@ export default function Sidebar({ error, filesVersion }: Props) {
   // between the on-disk file tree and the external-sources
   // provenance tree.
   const [view, setView] = useState<"files" | "sources">("files");
+  const showSources = showWiki;
   const { uploading, dragOver, dropProps } = useIngestDrop();
   useEffect(() => {
     const onReveal = () => setView("files");
@@ -121,11 +122,11 @@ export default function Sidebar({ error, filesVersion }: Props) {
         </div>
       )}
       <div className={"sy-side-files" + (showWiki ? "" : " sy-side-files--full")}>
-        {view === "files" ? (
+        {view === "files" || !showSources ? (
           <FileBrowser
             refreshKey={filesVersion}
             headExtra={
-              <BottomSeg view={view} onChange={setView} />
+              showSources ? <BottomSeg view={view} onChange={setView} /> : undefined
             }
           />
         ) : (
