@@ -218,6 +218,7 @@ class PreviewRuntime:
             "env_files": list(entry.get("env_files") or []),
             "static_dir": entry.get("static_dir"),
             "ready_path": entry.get("ready_path") or "/",
+            "permissions_policy": dict(entry.get("permissions_policy") or {}),
             "resolvable": approval.resolvable,
             "allow_always_permitted": approval.allow_always_permitted,
             "fingerprint": approval.fingerprint,

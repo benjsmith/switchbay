@@ -297,9 +297,17 @@ async def handle_preview_errors(request: web.Request) -> web.Response:
     except ValueError:
         limit = 50
     listed = preview_errors.list_preview_errors(workspace, limit=limit, kind=kind)
+    errors = [
+        preview_errors.public_preview_error(row)
+        for row in listed.get("errors") or []
+        if isinstance(row, dict)
+    ]
     return web.json_response({
         "enabled": preview_errors.is_error_bridge_enabled(workspace),
-        **listed,
+        "errors": errors,
+        "limit": listed.get("limit"),
+        "kind": listed.get("kind"),
+        "count": len(errors),
     })
 
 

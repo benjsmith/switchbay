@@ -4,12 +4,14 @@ import {
   approvalNeeded,
   candidateToServer,
   commandLine,
+  editedServerDeclaration,
   peekPreviewFocus,
   previewBadgeState,
   previewFrameUrl,
   showPreviewIframe,
   submitPreviewApproval,
   subscribePreviewFocus,
+  wrapUntrustedPreview,
   takePreviewFocus,
   type PreviewDetectCandidate,
   type PreviewFocus,
@@ -72,14 +74,6 @@ export default function LivePreviewTab({
     }
   }, [boundServerId]);
 
-  useEffect(() => {
-    void reload();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void reload();
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [reload]);
-
   const applyFocus = useCallback((detail: PreviewFocus | null) => {
     if (!detail) return;
     if (detail.serverId) setSelectedId(detail.serverId);
@@ -117,10 +111,11 @@ export default function LivePreviewTab({
       const count = Number(payload.count || 0);
       setErrorCount(Number.isFinite(count) ? count : 0);
       const rows = Array.isArray(payload.errors) ? payload.errors : [];
-      const first = rows[0] as { message?: string; kind?: string } | undefined;
-      if (first) {
-        const kind = first.kind || "error";
-        setLatestErrorText(`Live Preview ${kind}: ${first.message || "Preview error"}`);
+      const first = rows[0] as { formatted?: string; text?: string } | undefined;
+      if (first?.formatted) {
+        setLatestErrorText(wrapUntrustedPreview(first.formatted));
+      } else if (typeof first?.text === "string" && first.text) {
+        setLatestErrorText(first.text);
       } else {
         setLatestErrorText("");
       }
@@ -128,6 +123,17 @@ export default function LivePreviewTab({
       setBridgeOn(false);
     }
   }, []);
+
+  useEffect(() => {
+    void reload();
+    void reloadErrors();
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      void reload();
+      void reloadErrors();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [reload, reloadErrors]);
 
   useEffect(() => {
     void reloadErrors();
@@ -202,16 +208,11 @@ export default function LivePreviewTab({
     try {
       let current = selected;
       if (draft && !servers.some((row) => row.id === draft.id)) {
-        await declareDraft({
-          id: draft.id,
-          title: draft.title,
-          cwd: edits?.cwd || draft.cwd,
-          command: edits
-            ? edits.commandText.trim().split(/\s+/).filter(Boolean)
-            : draft.command,
-          static_dir: draft.static_dir,
-          default: true,
-        });
+        await declareDraft(editedServerDeclaration(
+          draft,
+          edits?.commandText ?? commandLine(draft.command),
+          edits?.cwd || draft.cwd || ".",
+        ));
         current = (await reloadServer(draft.id)) || current;
       }
       const result = await submitPreviewApproval({
