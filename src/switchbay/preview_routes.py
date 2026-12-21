@@ -49,10 +49,16 @@ async def handle_preview_servers(request: web.Request) -> web.Response:
     servers = [
         runtime.snapshot_server(workspace, entry) for entry in loaded.servers
     ]
+    remote = runtime.remote_catalog()
     return web.json_response({
         "workspace_label": runtime.remember_workspace(workspace),
         "preview_port": runtime.bound_port,
         "default_url": _default_url(runtime, workspace, loaded.default_server_id),
+        "remote_default_url": _remote_default_url(
+            runtime, workspace, loaded.default_server_id,
+        ),
+        "remote_ui_origin": remote["remote_ui_origin"],
+        "remote_preview_origin": remote["remote_preview_origin"],
         "servers": servers,
         "tabs": list(loaded.tabs),
         "validation_issues": [issue.as_dict() for issue in loaded.issues],
@@ -337,9 +343,24 @@ async def handle_preview_errors_clear(request: web.Request) -> web.Response:
 
 
 def _default_url(runtime: Any, workspace: Path, default_id: str | None) -> str | None:
-    if not default_id:
-        return None
-    entry = runtime.server_entry(workspace, default_id)
+    entry = _default_entry(runtime, workspace, default_id)
     if entry is None:
         return None
     return runtime.public_url(workspace, entry)
+
+
+def _remote_default_url(
+    runtime: Any, workspace: Path, default_id: str | None,
+) -> str | None:
+    entry = _default_entry(runtime, workspace, default_id)
+    if entry is None:
+        return None
+    return runtime.remote_public_url(workspace, entry)
+
+
+def _default_entry(
+    runtime: Any, workspace: Path, default_id: str | None,
+) -> dict[str, Any] | None:
+    if not default_id:
+        return None
+    return runtime.server_entry(workspace, default_id)

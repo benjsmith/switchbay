@@ -81,21 +81,31 @@ def is_preview_error_ingest_path(path: str) -> bool:
     return cleaned.rstrip("/") == INGEST_PATH
 
 
-def build_error_bridge_transform(*, server_id: str | None = None) -> HtmlTransform:
+def build_error_bridge_transform(
+    *,
+    server_id: str | None = None,
+    ingest_path: str = INGEST_PATH,
+) -> HtmlTransform:
     """``PreviewProxy`` ``html_transform`` that injects the capture script."""
     sid = server_id or DEFAULT_SERVER_ID
+    target = ingest_path or INGEST_PATH
 
     def _transform(html: str) -> str:
-        return inject_error_bridge(html, server_id=sid)
+        return inject_error_bridge(html, server_id=sid, ingest_path=target)
 
     return _transform
 
 
-def inject_error_bridge(html: str, *, server_id: str = DEFAULT_SERVER_ID) -> str:
+def inject_error_bridge(
+    html: str,
+    *,
+    server_id: str = DEFAULT_SERVER_ID,
+    ingest_path: str = INGEST_PATH,
+) -> str:
     """Insert the self-contained capture script into an HTML document."""
     if BRIDGE_MARKER in html:
         return html
-    script = _bridge_script_tag(server_id)
+    script = _bridge_script_tag(server_id, ingest_path)
     inserted = _insert_after_open_tag(html, _HEAD_TAG_RE, script)
     if inserted is not None:
         return inserted
@@ -109,11 +119,15 @@ def attach_error_bridge_transform(
     html_transform: HtmlTransform | None,
     workspace: Path | None,
     server_id: str,
+    *,
+    ingest_path: str = INGEST_PATH,
 ) -> HtmlTransform | None:
     """Compose the error-bridge transform when the workspace opted in."""
     if workspace is None or not is_error_bridge_enabled(workspace):
         return html_transform
-    bridge = build_error_bridge_transform(server_id=server_id)
+    bridge = build_error_bridge_transform(
+        server_id=server_id, ingest_path=ingest_path,
+    )
     if html_transform is None:
         return bridge
 
@@ -332,8 +346,9 @@ def _find_tag_outside_comments(
     return None
 
 
-def _bridge_script_tag(server_id: str) -> str:
+def _bridge_script_tag(server_id: str, ingest_path: str = INGEST_PATH) -> str:
     sid = json.dumps(server_id)
+    target = json.dumps(ingest_path or INGEST_PATH)
     return (
         f'<script {BRIDGE_MARKER}="1">'
         "(function(){"
@@ -342,8 +357,8 @@ def _bridge_script_tag(server_id: str) -> str:
         "p.url=p.url||location.href;"
         "var b=JSON.stringify(p);"
         "var blob=new Blob([b],{type:'application/json'});"
-        "if(!(navigator.sendBeacon&&navigator.sendBeacon('/_sb/_errors',blob))){"
-        "fetch('/_sb/_errors',{method:'POST',body:b,"
+        f"if(!(navigator.sendBeacon&&navigator.sendBeacon({target},blob))){{"
+        f"fetch({target},{{method:'POST',body:b,"
         "headers:{'Content-Type':'application/json'},keepalive:true});}"
         "}catch(e){}}"
         "function clip(s,n){s=s==null?'':String(s);return s.length>n?s.slice(0,n):s;}"

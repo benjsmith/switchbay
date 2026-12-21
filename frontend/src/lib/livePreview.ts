@@ -12,6 +12,7 @@ export type PreviewServerRow = {
   id: string;
   title?: string;
   url?: string;
+  remote_url?: string | null;
   default?: boolean;
   state?: string;
   approval_status?: string;
@@ -46,15 +47,44 @@ export type PreviewServersBody = {
   workspace_label?: string;
   preview_port?: number;
   default_url?: string | null;
+  remote_default_url?: string | null;
+  remote_ui_origin?: string | null;
+  remote_preview_origin?: string | null;
   servers?: PreviewServerRow[];
   tabs?: unknown[];
   validation_issues?: { field?: string; reason?: string }[];
 };
 
+export type PreviewFrameContext = {
+  pageUrl?: string | null;
+  remoteUiOrigin?: string | null;
+  remoteFallback?: string | null;
+};
+
+export function pageUsesRemotePreview(
+  pageUrl: string | null | undefined,
+  remoteUiOrigin: string | null | undefined,
+): boolean {
+  if (!pageUrl || !remoteUiOrigin) return false;
+  try {
+    const page = new URL(pageUrl);
+    const ui = new URL(remoteUiOrigin);
+    return page.protocol === ui.protocol
+      && page.hostname === ui.hostname
+      && page.port === ui.port;
+  } catch {
+    return false;
+  }
+}
+
 export function previewFrameUrl(
   server: PreviewServerRow | null | undefined,
   fallback?: string | null,
+  context?: PreviewFrameContext | null,
 ): string | null {
+  if (pageUsesRemotePreview(context?.pageUrl, context?.remoteUiOrigin)) {
+    return server?.remote_url || context?.remoteFallback || null;
+  }
   if (server?.url) return server.url;
   return fallback || null;
 }
@@ -70,8 +100,11 @@ export function previewBadgeState(server: PreviewServerRow | null | undefined): 
   return "stopped";
 }
 
-export function showPreviewIframe(server: PreviewServerRow | null | undefined): boolean {
-  return previewBadgeState(server) === "running" && Boolean(previewFrameUrl(server));
+export function showPreviewIframe(
+  server: PreviewServerRow | null | undefined,
+  context?: PreviewFrameContext | null,
+): boolean {
+  return previewBadgeState(server) === "running" && Boolean(previewFrameUrl(server, null, context));
 }
 
 export function approvalNeeded(server: PreviewServerRow | null | undefined): boolean {

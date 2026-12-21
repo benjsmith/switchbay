@@ -1286,20 +1286,31 @@ _FRONTEND_MISSING_HTML = """\
 """
 
 
-def build_app(workspace: Path) -> web.Application:
+def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Application:
     # This process owns the Act browser. Seats forward their calls.
     from . import act_browser
+    from .tailscale_serve import TailscaleServeConfig
     act_browser.claim_owner()
     # _origin_guard rejects any request whose Origin/Host isn't loopback
-    # (drive-by websites + DNS-rebinding); see the middleware above.
+    # (drive-by websites + DNS-rebinding). An active tailnet Serve config
+    # additionally allows the UI origin when the peer is the local
+    # Tailscale Serve proxy. The preview origin stays refused.
     preview_port = configured_preview_port()
+    ts = tailscale if (
+        isinstance(tailscale, TailscaleServeConfig) and tailscale.active
+    ) else None
+    remote_origins = (ts.preview_origin,) if ts is not None else ()
     app = web.Application(middlewares=[
-        reject_preview_origins_middleware(preview_port=preview_port or 8769),
+        reject_preview_origins_middleware(
+            preview_port=preview_port or 8769,
+            remote_preview_origins=remote_origins,
+        ),
         _origin_guard,
     ])
     app.on_response_prepare.append(_harden_response)
     app["workspace"] = workspace
-    attach_preview_runtime(app, preview_port=preview_port)
+    app["tailscale_serve"] = ts
+    attach_preview_runtime(app, preview_port=preview_port, tailscale=ts)
     app["ws_clients"] = set()
     app["terminals"] = {}
     app["frontend_dist"] = _frontend_dist()
@@ -2312,7 +2323,16 @@ def run(
 
     if preview_port is not None:
         os.environ["SWITCHBAY_PREVIEW_PORT"] = str(preview_port)
-    app = build_app(workspace)
+    from .tailscale_serve import TailscaleServeError, activate_tailscale_serve
+    try:
+        tailscale = activate_tailscale_serve(
+            daemon_port=port,
+            local_preview_port=configured_preview_port(),
+        )
+    except TailscaleServeError as exc:
+        print(str(exc))
+        return 2
+    app = build_app(workspace, tailscale=tailscale)
     # Stash the bind port on the app so subprocess-backed providers
     # (claude-code's PreToolUse hook, codex's permission bridge) can
     # POST back to /api/permission/* without a hardcoded default.

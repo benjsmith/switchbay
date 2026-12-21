@@ -9,6 +9,7 @@ import {
   previewBadgeState,
   previewFrameUrl,
   showPreviewIframe,
+  type PreviewFrameContext,
   submitPreviewApproval,
   subscribePreviewFocus,
   previewErrorThreadText,
@@ -313,8 +314,14 @@ export default function LivePreviewTab({
     setLogs(String(data.log || selected.log_tail || ""));
   };
 
+  const frameContext: PreviewFrameContext = {
+    pageUrl: window.location.href,
+    remoteUiOrigin: body?.remote_ui_origin,
+    remoteFallback: body?.remote_default_url,
+  };
+
   const popOut = () => {
-    const url = previewFrameUrl(selected, body?.default_url);
+    const url = previewFrameUrl(selected, body?.default_url, frameContext);
     if (url) window.open(url, "switchbay-preview", "noopener");
   };
 
@@ -376,7 +383,7 @@ export default function LivePreviewTab({
   };
 
   const badge = previewBadgeState(selected);
-  const iframeUrl = previewFrameUrl(selected, body?.default_url);
+  const iframeUrl = previewFrameUrl(selected, body?.default_url, frameContext);
   const issues = Array.isArray(body?.validation_issues) ? body!.validation_issues! : [];
   const needsApproval = Boolean(selected && (approvalNeeded(selected) || draft));
 
@@ -475,7 +482,7 @@ export default function LivePreviewTab({
           </button>
         </div>
       )}
-      {showPreviewIframe(selected) && iframeUrl ? (
+      {showPreviewIframe(selected, frameContext) && iframeUrl ? (
         <iframe
           key={`${iframeUrl}:${reloadKey}`}
           className="sy-live-preview-frame"

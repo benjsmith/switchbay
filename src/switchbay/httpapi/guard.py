@@ -15,6 +15,8 @@ import logging
 from aiohttp import web
 
 from switchbay.httpapi._ns import _daemon_ns
+from switchbay.tailscale_identity import decide_identity, request_via_trusted_proxy
+from switchbay.tailscale_serve import config_from_app, host_is_ui, origin_is_ui
 
 log = logging.getLogger("switchbay.daemon")
 
@@ -59,7 +61,40 @@ def _hostname_of(value: str) -> str:
         v = v.rsplit(":", 1)[0]
     return v
 
+def _tailscale_access(request: web.Request) -> str:
+    """``allow`` a trusted tailnet UI request, ``reject`` a spoof, else ``neutral``.
+
+    Identity headers are trusted only when the Host is the configured
+    tailnet UI host and the TCP peer is the local Tailscale Serve proxy.
+    The same headers on a direct loopback call are rejected. The preview
+    origin (a different port on the same MagicDNS name) is not the UI.
+    """
+    cfg = config_from_app(request.app)
+    remote_ui = cfg is not None and host_is_ui(request.headers.get("Host"), cfg)
+    decision = decide_identity(
+        request.headers,
+        remote_request=remote_ui,
+        via_trusted_proxy=(
+            request_via_trusted_proxy(request, cfg.trusted_proxy if cfg else None)
+            if remote_ui else False
+        ),
+    )
+    if decision.kind == "none":
+        return "neutral"
+    if decision.kind != "trusted" or cfg is None:
+        return "reject"
+    origin = request.headers.get("Origin")
+    if origin is not None and not origin_is_ui(origin, cfg):
+        return "reject"
+    return "allow"
+
+
 def _origin_host_allowed(request: web.Request) -> bool:
+    access = _tailscale_access(request)
+    if access == "reject":
+        return False
+    if access == "allow":
+        return True
     origin = request.headers.get("Origin")
     if origin is not None and _hostname_of(origin) not in _daemon_ns._LOOPBACK_HOSTS:
         return False

@@ -26,6 +26,7 @@ from switchbay.httpapi import guard, sheets, static_app
 # names tests monkeypatch through switchbay.daemon still have to match.
 _INTERNAL_HTTPAPI_HELPERS = {
     "switchbay.httpapi.verbs_tabs._mode_unreadable",
+    "switchbay.httpapi.guard._tailscale_access",
 }
 
 

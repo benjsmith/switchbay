@@ -103,7 +103,7 @@ def filter_request_headers(
             continue
         if websocket and lower in {"connection", "upgrade"}:
             continue
-        if lower in REQUEST_DROP:
+        if lower in REQUEST_DROP or lower.startswith("tailscale-"):
             continue
         if lower == "cookie":
             stripped = strip_daemon_cookies(value)
@@ -123,6 +123,7 @@ def filter_request_headers(
         remote_preview_hosts=cfg.remote_preview_hosts,
         remote_preview_suffixes=cfg.remote_preview_suffixes,
         remote_preview_origins=cfg.remote_preview_origins,
+        remote_path_hosts=cfg.remote_path_hosts,
     )
     out["X-Forwarded-For"] = request.remote or "127.0.0.1"
     return out
