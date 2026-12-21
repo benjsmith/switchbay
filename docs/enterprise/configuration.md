@@ -16,7 +16,7 @@ A baked file locks the profile unless it sets `allow_profile_override` true. Wit
 
 When the profile is `enterprise`, `switchbay serve` reads `network.bind_host` and `network.bind_port` from the policy and uses them in place of `--host` and `--port`. A host other than loopback is refused. The profile `open` ignores both keys.
 
-The loader copies `profile`, `features`, `providers`, `copilot`, `network`, `mcp`, `skills`, `paths`, `updates`, `comms`, `orchestration`, and, when the file contains them, `graph_mounts`, `sources`, `public_writes`, `classification_review`, and `exports`. A missing federation section leaves the profile default in place. Baked and overlay dictionaries are merged, overlay last.
+The loader copies `profile`, `features`, `providers`, `copilot`, `network`, `mcp`, `skills`, `paths`, `updates`, `comms`, `orchestration`, `preview`, and, when the file contains them, `graph_mounts`, `sources`, `public_writes`, `classification_review`, and `exports`. A missing federation section leaves the profile default in place. Baked and overlay dictionaries are merged, overlay last.
 
 ## Profile defaults that matter here
 
@@ -87,6 +87,20 @@ Missing provider ids are on in the open profile. In enterprise they are on only 
 `updates.repo` defaults to `benjsmith/switchbay`. `updates.include_skills` defaults to false in enterprise.
 
 `orchestration.max_live_workers`, when a positive integer, caps live seats. A baked value can only be lowered by an overlay. The floor is 4 and the hard maximum is 8.
+
+## Preview commands
+
+The enterprise profile applies `preview` to Live Preview commands. The open profile ignores this block and keeps per-user approval.
+
+| Key | Default |
+|---|---|
+| `preview.allow_user_approvals` | true |
+| `preview.allowed_commands` | `[]` |
+| `preview.denied_commands` | `[]` |
+
+Each command rule has `argv`, `cwd` (default `.`), and optional `static_dir`. An allow rule also pins `script_hashes` from the same resolver user approvals use, plus `env_hash`, `env_files` (`path` and `sha256`), and `permissions_policy`. An omitted env pin matches only a command with no env. A raw `env` map in the rule is hashed and the values are dropped. A changed script, an extra env key, a changed env file, or a changed permissions policy no longer matches that allow rule. A deny rule matches argv and cwd; when it also sets `script_hashes`, those hashes must match. An argv change can miss a deny rule, so set `allow_user_approvals` to false when the allow list must be the only way to start a command. Precedence is deny, then allow, then `allow_user_approvals`, then the user's own approval. When `allow_user_approvals` is false, a command that is not on the allow list is denied.
+
+A baked `preview` block can only be tightened by an overlay: `allow_user_approvals` can turn off, deny rules are added, and allow rules can only be removed.
 
 `comms` is applied when `comms_streams` is on. `require_classification` defaults to on in enterprise. A baked enterprise file forces it on. Headers, secret names, and tenant label ids are in the [packaging guide](../enterprise.md#comms-classification-and-tenant-labels).
 

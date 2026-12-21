@@ -222,6 +222,8 @@ class PreviewRuntime:
             "resolvable": approval.resolvable,
             "allow_always_permitted": approval.allow_always_permitted,
             "fingerprint": approval.fingerprint,
+            "policy_decision": approval.policy_decision,
+            "policy_reason": approval.reason,
         }
 
     async def start(self, app: web.Application | None = None) -> int:
@@ -263,9 +265,11 @@ class PreviewRuntime:
             log.exception("preview idle timeout refresh failed")
 
     async def start_server(
-        self, workspace: Path, entry: dict[str, Any],
+        self, workspace: Path, entry: dict[str, Any], *, record: bool = True,
     ) -> dict[str, Any]:
         self.remember_workspace(workspace)
+        if record:
+            self._audit_lifecycle(workspace, entry, "started")
         if entry.get("static_dir") and not entry.get("command"):
             await self._start_static(workspace, entry)
         else:
@@ -277,9 +281,15 @@ class PreviewRuntime:
         return self.snapshot_server(workspace, entry)
 
     async def stop_server(
-        self, workspace: Path, entry: dict[str, Any],
+        self, workspace: Path, entry: dict[str, Any], *, record: bool = True,
     ) -> dict[str, Any]:
         key = (workspace_key_for(workspace), str(entry["id"]))
+        static = self._static.get(key)
+        if record and static is not None:
+            try:
+                self._audit_lifecycle(workspace, entry, "stopped")
+            except Exception:  # noqa: BLE001 — a stop must still proceed
+                log.exception("static preview stop audit failed for %s", entry.get("id"))
         static = self._static.pop(key, None)
         if static is not None:
             await static.stop()
@@ -293,8 +303,28 @@ class PreviewRuntime:
     async def restart_server(
         self, workspace: Path, entry: dict[str, Any],
     ) -> dict[str, Any]:
-        await self.stop_server(workspace, entry)
-        return await self.start_server(workspace, entry)
+        self._audit_lifecycle(workspace, entry, "restarted")
+        server_id = str(entry["id"])
+        self.supervisor.suppress_stop_audit(workspace, server_id)
+        try:
+            await self.stop_server(workspace, entry, record=False)
+            return await self.start_server(workspace, entry, record=False)
+        finally:
+            self.supervisor.clear_stop_audit_suppression(workspace, server_id)
+
+    def _audit_lifecycle(
+        self, workspace: Path, entry: dict[str, Any], event: str,
+    ) -> None:
+        from . import preview_audit
+        approval = preview_approval.check_approval(workspace, entry)
+        preview_audit.record_server_event(
+            workspace,
+            entry,
+            event,
+            actor="local",
+            policy_decision=approval.policy_decision,
+            reason=approval.reason,
+        )
 
     def log_tail(
         self, workspace: Path, server_id: str, lines: int = 200,
@@ -376,11 +406,25 @@ class PreviewRuntime:
         items = list(self._static.items())
         self._static.clear()
         for key, server in items:
+            workspace = self._workspace_for_key(key[0])
+            if workspace is not None:
+                entry = self.server_entry(workspace, key[1])
+                if entry is not None:
+                    try:
+                        self._audit_lifecycle(workspace, entry, "stopped")
+                    except Exception:  # noqa: BLE001 — shutdown must still stop
+                        log.exception("static preview stop audit failed for %s", key)
             try:
                 await server.stop()
             except Exception:  # noqa: BLE001
                 log.exception("static preview stop failed for %s", key)
             self._static_state[key] = "stopped"
+
+    def _workspace_for_key(self, key: str) -> Path | None:
+        for path in list(self._workspaces.values()):
+            if workspace_key_for(path) == key:
+                return path
+        return None
 
     def _candidate_workspaces(self) -> list[Path]:
         out: list[Path] = []

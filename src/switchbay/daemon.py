@@ -45,6 +45,7 @@ from . import (
 )
 from .preview_routes import register_preview_routes
 from .preview_runtime import attach_preview_runtime, configured_preview_port, runtime_of
+from .preview_origin_auth import reject_preview_cookie_middleware
 from .preview_security import reject_preview_origins_middleware
 from .agents import fanout, orchestration, orchestration_policy, rail_default
 
@@ -1294,6 +1295,7 @@ def build_app(workspace: Path) -> web.Application:
     # (drive-by websites + DNS-rebinding); see the middleware above.
     preview_port = configured_preview_port()
     app = web.Application(middlewares=[
+        reject_preview_cookie_middleware(),
         reject_preview_origins_middleware(preview_port=preview_port or 8769),
         _origin_guard,
     ])

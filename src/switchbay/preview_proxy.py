@@ -302,6 +302,24 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
     if isinstance(classified, web.Response):
         return classified
 
+    if request.path.rstrip("/") == "/_sb/_auth":
+        from .preview_origin_auth import handle_exchange
+        return await handle_exchange(
+            request,
+            preview_host=classified.preview_host,
+            parsed_port=parsed.port,
+        )
+
+    from .preview_origin_auth import remote_session_required, request_session_ok
+    if remote_session_required(classified.preview_host, request):
+        if not request_session_ok(
+            request,
+            label=classified.label,
+            preview_host=classified.preview_host,
+            parsed_port=parsed.port,
+        ):
+            return plain_response(403, "Forbidden")
+
     if is_preview_error_ingest_path(request.path):
         return await _handle_error_ingest(request, classified.label)
 
