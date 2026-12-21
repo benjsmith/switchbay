@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from switchbay import preview_supervisor as preview
-from switchbay.preview_registry import load_registry
+from switchbay.preview_registry import load_registry, upsert_record
 from switchbay.preview_supervisor import PreviewSupervisor, PreviewSupervisorError
 from switchbay.preview_types import ServerState
 
@@ -301,6 +301,31 @@ async def test_unexpected_crash_transitions_to_failed(supervisor: PreviewSupervi
     assert failed.error and "crashed" in failed.error
     restarted = await supervisor.restart(workspace, "web")
     assert restarted.state == preview.STATE_RUNNING
+    await supervisor.stop(workspace, "web")
+
+
+async def test_slow_registry_write_still_observes_crash_after_ready(
+    supervisor: PreviewSupervisor, workspace: Path, monkeypatch,
+):
+    """A blocking registry fsync must not turn a post-listen crash into an early exit.
+
+    Windows CI does that fsync on the event loop. A server that dies 0.3s
+    after listen was reported failed-to-start because the readiness probe
+    could not run until the write returned.
+    """
+    def slow_upsert(record):
+        time.sleep(1.0)
+        upsert_record(record)
+
+    monkeypatch.setattr(preview, "upsert_record", slow_upsert)
+    spec = _spec(env={"CRASH_AFTER": "0.3"})
+    status = await supervisor.start(workspace, spec)
+    assert status.state == preview.STATE_RUNNING, status.error
+    failed = await _wait_state(supervisor, workspace, "web", preview.STATE_FAILED, timeout=5)
+    assert failed.error and "crashed" in failed.error
+    assert "exited early" not in failed.error
+    restarted = await supervisor.restart(workspace, "web")
+    assert restarted.state == preview.STATE_RUNNING, restarted.error
     await supervisor.stop(workspace, "web")
 
 
