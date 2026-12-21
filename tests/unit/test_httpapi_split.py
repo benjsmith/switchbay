@@ -22,6 +22,12 @@ from switchbay import daemon
 from switchbay.httpapi import _ns
 from switchbay.httpapi import guard, sheets, static_app
 
+# Helpers that stay local to their httpapi module. Route handlers and
+# names tests monkeypatch through switchbay.daemon still have to match.
+_INTERNAL_HTTPAPI_HELPERS = {
+    "switchbay.httpapi.verbs_tabs._mode_unreadable",
+}
+
 
 def test_moved_functions_are_reexported():
     """A monkeypatch of switchbay.daemon.<name> replaces the object
@@ -40,6 +46,13 @@ def test_moved_functions_are_reexported():
             if obj.__module__ != module.__name__:
                 continue
             exported = getattr(daemon, name, None)
+            # Module-private helpers used only inside their concept
+            # module are not part of the daemon re-export surface.
+            if (
+                exported is None
+                and f"{module.__name__}.{name}" in _INTERNAL_HTTPAPI_HELPERS
+            ):
+                continue
             if exported is not obj:
                 missing.append(f"{module.__name__}.{name}")
     assert missing == []

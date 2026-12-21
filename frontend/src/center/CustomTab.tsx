@@ -80,7 +80,7 @@ export default function CustomTab({ tab }: TabContext) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ path, kind: "file" }),
-        });
+        }).catch(() => { /* syncing pane already explains the wait */ });
       }
     } catch {
       if (!cancelled()) {
