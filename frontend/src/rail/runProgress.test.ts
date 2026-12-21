@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   EMPTY_STRIP,
+  draftAfterSteer,
   elapsedMs,
   filesTouchedCount,
+  followUpComposerText,
   formatElapsed,
   isActiveState,
   isNewerSnap,
@@ -12,9 +14,12 @@ import {
   parseProgress,
   parseSteer,
   reduceStrip,
+  requestSteer,
+  requestStop,
   shouldApplyToThread,
   steerBadge,
   stripVisible,
+  type FetchLike,
   type RunProgressSnap,
   type SteerMsg,
 } from "./runProgress.ts";
@@ -240,4 +245,72 @@ test("steer results apply only to the originating focused thread", () => {
   assert.equal(shouldApplyToThread("th-1", "th-1"), true);
   assert.equal(shouldApplyToThread("th-2", "th-1"), false);
   assert.equal(shouldApplyToThread(null, "th-1"), false);
+});
+
+function fakeFetch(status: number, body: unknown, fail?: Error): FetchLike {
+  return async () => {
+    if (fail) throw fail;
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+    };
+  };
+}
+
+test("requestStop surfaces daemon errors from a fake fetch", async () => {
+  const missing = await requestStop(fakeFetch(200, { ok: true }), null);
+  assert.equal(missing.ok, false);
+  if (!missing.ok) assert.equal(missing.error, "no thread focused");
+  const denied = await requestStop(
+    fakeFetch(409, { error: "no active run on this thread" }),
+    "th-1",
+  );
+  assert.equal(denied.ok, false);
+  if (!denied.ok) assert.equal(denied.error, "no active run on this thread");
+  const boom = await requestStop(fakeFetch(200, {}, new Error("network down")), "th-1");
+  assert.equal(boom.ok, false);
+  if (!boom.ok) assert.equal(boom.error, "network down");
+  const ok = await requestStop(fakeFetch(200, { ok: true }), "th-1");
+  assert.equal(ok.ok, true);
+});
+
+test("requestSteer keeps the draft on error and isolates a thread switch", async () => {
+  const failed = await requestSteer(
+    fakeFetch(409, { error: "no steerable run on this thread" }),
+    "th-1",
+    "keep going",
+    "th-1",
+  );
+  assert.equal(failed.result.ok, false);
+  if (!failed.result.ok) assert.equal(failed.result.error, "no steerable run on this thread");
+  assert.equal(failed.apply, false);
+  assert.equal(draftAfterSteer(failed.result, "keep going"), "keep going");
+
+  const switched = await requestSteer(
+    fakeFetch(200, { id: "steer-1", run_id: "run-1", text: "keep going" }),
+    "th-1",
+    "keep going",
+    "th-2",
+  );
+  assert.equal(switched.result.ok, true);
+  assert.equal(switched.apply, false);
+  assert.equal(switched.steer?.id, "steer-1");
+
+  const applied = await requestSteer(
+    fakeFetch(200, { id: "steer-2", run_id: "run-1", text: "keep going" }),
+    "th-1",
+    "keep going",
+    "th-1",
+  );
+  assert.equal(applied.result.ok, true);
+  assert.equal(applied.apply, true);
+  assert.equal(draftAfterSteer(applied.result, "keep going"), "");
+  assert.equal(followUpComposerText("send this later"), "send this later");
+});
+
+test("a finished run snapshot is not revived by a late running event", () => {
+  const done = snap({ state: "done", ended_at: "2026-12-21T08:14:04Z" });
+  const late = snap({ state: "running" });
+  assert.equal(isNewerSnap(done, late), false);
 });

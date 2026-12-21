@@ -119,7 +119,10 @@ def paths_from_tool(
 
 
 class SteerItem:
-    __slots__ = ("id", "text", "status", "run_id", "thread_id")
+    __slots__ = (
+        "id", "text", "status", "run_id", "thread_id",
+        "queued_at", "delivered_at",
+    )
 
     def __init__(self, *, text: str, run_id: str, thread_id: str) -> None:
         self.id = f"steer-{uuid.uuid4().hex[:10]}"
@@ -127,15 +130,21 @@ class SteerItem:
         self.status = "queued"
         self.run_id = run_id
         self.thread_id = thread_id
+        self.queued_at = time.time()
+        self.delivered_at: float | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        body: dict[str, Any] = {
             "id": self.id,
             "text": self.text,
             "status": self.status,
             "run_id": self.run_id,
             "thread_id": self.thread_id,
+            "queued_at": self.queued_at,
         }
+        if self.delivered_at is not None:
+            body["delivered_at"] = self.delivered_at
+        return body
 
 
 class RunProgress:
@@ -199,6 +208,10 @@ class RunProgress:
         if state not in STATES:
             raise ValueError(f"invalid run_progress state: {state}")
         if state == self.state:
+            return False
+        # Terminal states are sticky: a late steer must not revive a
+        # finished tracker back to running/steering.
+        if self.state in TERMINAL:
             return False
         self.state = state
         if state in TERMINAL and self.ended_at is None:
@@ -528,7 +541,8 @@ def steerable_run_for_thread(
         if rec.get("thread_id") != thread_id or rec.get("status") not in busy:
             continue
         run_id = str(rec.get("run_id") or "")
-        if get(app, run_id) is None:
+        tracker = get(app, run_id)
+        if tracker is None or tracker.state in TERMINAL:
             continue
         if want_ws:
             rec_ws = str(rec.get("workspace") or "")
@@ -562,7 +576,7 @@ def queue_steer(app: Any, thread_id: str, text: str) -> SteerItem:
         raise LookupError("no steerable run on this thread")
     run_id = str(rec.get("run_id") or "")
     tracker = get(app, run_id)
-    if tracker is None:
+    if tracker is None or tracker.state in TERMINAL:
         raise LookupError("no steerable run on this thread")
     item = SteerItem(text=text, run_id=run_id, thread_id=thread_id)
     _steer_store(app).setdefault(run_id, []).append(item)
@@ -584,10 +598,13 @@ def take_queued(app: Any, run_id: str) -> list[SteerItem]:
 
 def mark_delivered(app: Any, item: SteerItem) -> None:
     item.status = "delivered"
+    item.delivered_at = time.time()
     rows = _thread_steers(app).get(item.thread_id) or []
     for row in rows:
         if row.get("id") == item.id:
             row["status"] = "delivered"
+            row["delivered_at"] = item.delivered_at
+            row["queued_at"] = item.queued_at
 
 
 def steer_label(status: str) -> str:
@@ -610,13 +627,31 @@ async def emit_steer(app: Any, item: SteerItem) -> None:
         "text": item.text,
         "status": item.status,
         "label": steer_label(item.status),
+        "queued_at": item.queued_at,
+        "delivered_at": item.delivered_at,
     }))
+
+
+def queue_steer_for_run(app: Any, run_id: str, text: str) -> SteerItem:
+    """Queue a steer onto one specific run, not merely the thread."""
+    tracker = get(app, run_id)
+    if tracker is None or tracker.state in TERMINAL:
+        raise LookupError("no steerable run on this thread")
+    rec = (app.get("runs") or {}).get(run_id)
+    if rec is None:
+        raise LookupError("no steerable run on this thread")
+    item = SteerItem(text=text, run_id=run_id, thread_id=tracker.thread_id)
+    _steer_store(app).setdefault(run_id, []).append(item)
+    rows = _thread_steers(app).setdefault(tracker.thread_id, [])
+    rows.append(item.as_dict())
+    tracker.set_state("steering")
+    tracker.set_step(f"Steer queued: {text[:80]}")
+    return item
 
 
 async def mark_delivered_and_emit(app: Any, items: list[SteerItem]) -> None:
     """Call only after the steer text is on the conversation/messages."""
     if not items:
-        tracker = get(app, items[0].run_id) if items else None
         return
     run_id = items[0].run_id
     for item in items:

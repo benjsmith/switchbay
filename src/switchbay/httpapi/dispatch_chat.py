@@ -1368,6 +1368,7 @@ async def _dispatch_chat(
         runs = app.get("runs")
         if runs is not None:
             runs.pop(run_id, None)
+        run_children.clear_cancelled(run_id)
     # Provider / unexpected errors fall through here after their
     # run_error broadcast — None tells programmatic callers (A2A) the
     # run did not complete.

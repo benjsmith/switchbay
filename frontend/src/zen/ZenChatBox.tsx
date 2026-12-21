@@ -129,6 +129,18 @@ export default function ZenChatBox({
   const [input, setInput] = useComposerDraft();
   const orch = useOrchestrationControl();
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const onSetInput = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ text: string; focus?: boolean }>).detail;
+      if (!detail || typeof detail.text !== "string") return;
+      setInput(detail.text);
+      if (detail.focus !== false) {
+        window.setTimeout(() => inputRef.current?.focus(), 0);
+      }
+    };
+    window.addEventListener("sy:rail-set-input", onSetInput);
+    return () => window.removeEventListener("sy:rail-set-input", onSetInput);
+  }, [setInput]);
   const responseRef = useRef<HTMLDivElement>(null);
   // Attach-a-file: same upload → `[attached: <path>]` prefix contract
   // as the Power rail (the agent reads the file via its own tools).

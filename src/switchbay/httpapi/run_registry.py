@@ -166,10 +166,15 @@ async def handle_run_steer(request: web.Request) -> web.Response:
             {"error": "run has no thread on record"}, status=404,
         )
     live = (app.get("runs") or {}).get(run_id)
-    if live is not None and live.get("status") in _daemon_ns._ORCH_BUSY_STATUSES:
-        cleaned = text
+    tracker = run_progress.get(app, run_id)
+    if (
+        live is not None
+        and live.get("status") in _daemon_ns._ORCH_BUSY_STATUSES
+        and tracker is not None
+        and tracker.state not in run_progress.TERMINAL
+    ):
         try:
-            item = run_progress.queue_steer(app, str(thread_id), cleaned)
+            item = run_progress.queue_steer_for_run(app, run_id, text)
         except LookupError as e:
             return web.json_response({"error": str(e)}, status=409)
         await run_progress.emit_steer(app, item)

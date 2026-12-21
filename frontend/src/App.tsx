@@ -22,11 +22,11 @@ import Rail, { type RailEntry } from "./rail/Rail";
 import {
   EMPTY_STRIP,
   mergeHydrateSnap,
-  parseControlError,
   parseProgress,
   parseSteer,
   reduceStrip,
-  shouldApplyToThread,
+  requestSteer,
+  requestStop,
   type SteerMsg,
 } from "./rail/runProgress";
 import { toast } from "./lib/toast";
@@ -3020,43 +3020,15 @@ export default function App() {
             runSteers={runStrip.steers}
             filesOpen={runStrip.filesOpen}
             onToggleProgressFiles={() => setRunStrip((s) => reduceStrip(s, { type: "toggle_files" }))}
-            onStopRun={async () => {
-              const tid = focusedThreadRef.current;
-              if (!tid) return { ok: false as const, error: "no thread focused" };
-              try {
-                const r = await fetch(`/api/threads/${encodeURIComponent(tid)}/stop`, { method: "POST" });
-                const body = await r.json().catch(() => ({}));
-                if (!r.ok) return { ok: false as const, error: parseControlError(r.status, body, "Stop failed") };
-                return { ok: true as const };
-              } catch (e) {
-                return { ok: false as const, error: (e as Error).message || "Stop failed" };
-              }
-            }}
+            onStopRun={() => requestStop(fetch, focusedThreadRef.current)}
             onSteerRun={async (text: string) => {
               const tid = focusedThreadRef.current;
-              const runId = runStripRef.current.snap?.run_id ?? "";
-              if (!tid) return { ok: false as const, error: "no thread focused" };
-              try {
-                const r = await fetch(`/api/threads/${encodeURIComponent(tid)}/steer`, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ text }),
-                });
-                const body = await r.json().catch(() => ({})) as {
-                  id?: string; run_id?: string; text?: string; error?: string;
-                };
-                if (!r.ok) return { ok: false as const, error: parseControlError(r.status, body, "Steer failed") };
-                if (!body.id) return { ok: false as const, error: "Steer failed" };
-                if (!shouldApplyToThread(focusedThreadRef.current, tid)) {
-                  return { ok: true as const };
-                }
-                const steer: SteerMsg = {
-                  id: body.id,
-                  thread_id: tid,
-                  run_id: String(body.run_id ?? runId),
-                  text: String(body.text ?? text),
-                  status: "queued",
-                };
+              const applied = await requestSteer(
+                fetch, tid, text, focusedThreadRef.current,
+                runStripRef.current.snap?.run_id ?? "",
+              );
+              if (applied.apply && applied.steer) {
+                const steer = applied.steer;
                 setRunStrip((prev) => reduceStrip(prev, { type: "steer", steer }));
                 setEntries((prev) => prev.some((e) => e.source === "steer" && e.steer_id === steer.id)
                   ? prev
@@ -3068,10 +3040,8 @@ export default function App() {
                     run_id: steer.run_id,
                     status: "queued",
                   }]);
-                return { ok: true as const };
-              } catch (e) {
-                return { ok: false as const, error: (e as Error).message || "Steer failed" };
               }
+              return applied.result;
             }}
             onFollowUpSteer={(text: string) => {
               window.dispatchEvent(new CustomEvent("sy:rail-set-input", { detail: { text, focus: true } }));
@@ -3143,43 +3113,15 @@ export default function App() {
               runSteers={runStrip.steers}
               filesOpen={runStrip.filesOpen}
               onToggleProgressFiles={() => setRunStrip((s) => reduceStrip(s, { type: "toggle_files" }))}
-              onStopRun={async () => {
-                const tid = focusedThreadRef.current;
-                if (!tid) return { ok: false as const, error: "no thread focused" };
-                try {
-                  const r = await fetch(`/api/threads/${encodeURIComponent(tid)}/stop`, { method: "POST" });
-                  const body = await r.json().catch(() => ({}));
-                  if (!r.ok) return { ok: false as const, error: parseControlError(r.status, body, "Stop failed") };
-                  return { ok: true as const };
-                } catch (e) {
-                  return { ok: false as const, error: (e as Error).message || "Stop failed" };
-                }
-              }}
+              onStopRun={() => requestStop(fetch, focusedThreadRef.current)}
               onSteerRun={async (text: string) => {
                 const tid = focusedThreadRef.current;
-                const runId = runStripRef.current.snap?.run_id ?? "";
-                if (!tid) return { ok: false as const, error: "no thread focused" };
-                try {
-                  const r = await fetch(`/api/threads/${encodeURIComponent(tid)}/steer`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ text }),
-                  });
-                  const body = await r.json().catch(() => ({})) as {
-                    id?: string; run_id?: string; text?: string; error?: string;
-                  };
-                  if (!r.ok) return { ok: false as const, error: parseControlError(r.status, body, "Steer failed") };
-                  if (!body.id) return { ok: false as const, error: "Steer failed" };
-                  if (!shouldApplyToThread(focusedThreadRef.current, tid)) {
-                    return { ok: true as const };
-                  }
-                  const steer: SteerMsg = {
-                    id: body.id,
-                    thread_id: tid,
-                    run_id: String(body.run_id ?? runId),
-                    text: String(body.text ?? text),
-                    status: "queued",
-                  };
+                const applied = await requestSteer(
+                  fetch, tid, text, focusedThreadRef.current,
+                  runStripRef.current.snap?.run_id ?? "",
+                );
+                if (applied.apply && applied.steer) {
+                  const steer = applied.steer;
                   setRunStrip((prev) => reduceStrip(prev, { type: "steer", steer }));
                   setEntries((prev) => prev.some((e) => e.source === "steer" && e.steer_id === steer.id)
                     ? prev
@@ -3191,10 +3133,8 @@ export default function App() {
                       run_id: steer.run_id,
                       status: "queued",
                     }]);
-                  return { ok: true as const };
-                } catch (e) {
-                  return { ok: false as const, error: (e as Error).message || "Steer failed" };
                 }
+                return applied.result;
               }}
               onFollowUpSteer={(text: string) => {
                 window.dispatchEvent(new CustomEvent("sy:rail-set-input", { detail: { text, focus: true } }));

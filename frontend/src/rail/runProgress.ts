@@ -137,7 +137,10 @@ export function shouldApplyToThread(
 
 export function isNewerSnap(current: RunProgressSnap | null, incoming: RunProgressSnap): boolean {
   if (!current) return true;
-  if (current.run_id === incoming.run_id) return true;
+  if (current.run_id === incoming.run_id) {
+    if (!isActiveState(current.state) && isActiveState(incoming.state)) return false;
+    return true;
+  }
   const curStart = Date.parse(current.started_at);
   const nextStart = Date.parse(incoming.started_at);
   if (Number.isFinite(curStart) && Number.isFinite(nextStart) && nextStart < curStart) {
@@ -259,4 +262,76 @@ export function reduceStrip(state: StripState, action: StripAction): StripState 
 
 export function stripVisible(snap: RunProgressSnap | null): boolean {
   return snap != null;
+}
+
+export type FetchLike = (
+  input: string,
+  init?: { method?: string; headers?: Record<string, string>; body?: string },
+) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+
+export async function requestStop(
+  fetchFn: FetchLike,
+  threadId: string | null,
+): Promise<ControlResult> {
+  if (!threadId) return { ok: false, error: "no thread focused" };
+  try {
+    const r = await fetchFn(`/api/threads/${encodeURIComponent(threadId)}/stop`, { method: "POST" });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) return { ok: false, error: parseControlError(r.status, body, "Stop failed") };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message || "Stop failed" };
+  }
+}
+
+export type SteerApply = {
+  result: ControlResult;
+  steer?: SteerMsg;
+  apply: boolean;
+};
+
+export async function requestSteer(
+  fetchFn: FetchLike,
+  threadId: string | null,
+  text: string,
+  focusedThread: string | null,
+  runId = "",
+): Promise<SteerApply> {
+  if (!threadId) return { result: { ok: false, error: "no thread focused" }, apply: false };
+  try {
+    const r = await fetchFn(`/api/threads/${encodeURIComponent(threadId)}/steer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    const body = await r.json().catch(() => ({})) as {
+      id?: string; run_id?: string; text?: string; error?: string;
+    };
+    if (!r.ok) {
+      return { result: { ok: false, error: parseControlError(r.status, body, "Steer failed") }, apply: false };
+    }
+    if (!body.id) return { result: { ok: false, error: "Steer failed" }, apply: false };
+    const steer: SteerMsg = {
+      id: body.id,
+      thread_id: threadId,
+      run_id: String(body.run_id ?? runId),
+      text: String(body.text ?? text),
+      status: "queued",
+    };
+    return {
+      result: { ok: true },
+      steer,
+      apply: shouldApplyToThread(focusedThread, threadId),
+    };
+  } catch (e) {
+    return { result: { ok: false, error: (e as Error).message || "Steer failed" }, apply: false };
+  }
+}
+
+export function draftAfterSteer(result: ControlResult, draft: string): string {
+  return result.ok ? "" : draft;
+}
+
+export function followUpComposerText(text: string): string {
+  return text;
 }

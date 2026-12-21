@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import signal
 import sys
 import time
 from pathlib import Path
@@ -221,6 +219,7 @@ class _FinishAfterSteerWindow:
     def __init__(self) -> None:
         self.started = asyncio.Event()
         self.release = asyncio.Event()
+        self.requests: list[list] = []
 
     def has_key(self) -> bool:
         return True
@@ -230,6 +229,15 @@ class _FinishAfterSteerWindow:
         first = str(req.messages[0].get("content")) if req.messages else ""
         if first.startswith("Title the following"):
             yield base.TextChunk(text="Hold")
+            yield base.DoneChunk(stop_reason="end_turn", input_tokens=1, output_tokens=1)
+            return
+        self.requests.append(list(req.messages))
+        steered = any(
+            "User steering message: after this turn" in str(m.get("content"))
+            for m in req.messages
+        )
+        if steered:
+            yield base.TextChunk(text="steered ok")
             yield base.DoneChunk(stop_reason="end_turn", input_tokens=1, output_tokens=1)
             return
         self.started.set()
@@ -289,6 +297,10 @@ async def _client(app):
     client = TestClient(server)
     await client.start_server()
     return client
+
+
+def _pid_gone(pid: int) -> bool:
+    return not run_children.pid_alive(pid)
 
 
 def _inner(sent: list) -> list:
@@ -360,12 +372,23 @@ async def test_stop_terminates_run_and_posts_marker(tmp_path: Path, monkeypatch)
             break
         await asyncio.sleep(0.05)
     assert (app.get("runs") or {}).get("run-stop")
+    # Hold cancel cleanup so the second Stop is deterministically
+    # idempotent while the run record is still registered.
+    hold = asyncio.Event()
+    real_finish = run_progress.finish
+
+    async def slow_finish(app_, run_id, state):
+        await hold.wait()
+        await real_finish(app_, run_id, state)
+
+    monkeypatch.setattr(run_progress, "finish", slow_finish)
     client = await _client(app)
     try:
         resp = await client.post(f"/api/threads/{tid}/stop")
         assert resp.status == 200
         again = await client.post(f"/api/threads/{tid}/stop")
-        assert again.status in (200, 409)
+        assert again.status == 200
+        hold.set()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, timeout=5)
         finished = await client.post(f"/api/threads/{tid}/stop")
@@ -408,13 +431,11 @@ async def test_kill_run_reaps_sigterm_ignoring_grandchild(tmp_path: Path) -> Non
     assert proc.poll() is not None
     gone = False
     for _ in range(40):
-        try:
-            os.kill(grand, 0)
-        except ProcessLookupError:
+        if _pid_gone(grand):
             gone = True
             break
         await asyncio.sleep(0.05)
-    assert gone, "SIGTERM-ignoring grandchild must be SIGKILLed with the group"
+    assert gone, "SIGTERM-ignoring grandchild must be reaped with the group"
 
 
 @pytest.mark.asyncio
@@ -449,9 +470,7 @@ async def test_stop_kills_in_flight_run_command(tmp_path: Path, monkeypatch) -> 
         await client.close()
     gone = False
     for _ in range(40):
-        try:
-            os.kill(grand, 0)
-        except ProcessLookupError:
+        if _pid_gone(grand):
             gone = True
             break
         await asyncio.sleep(0.05)
@@ -538,11 +557,22 @@ async def test_steer_queues_then_delivers_between_tool_calls(tmp_path: Path, mon
         for b in content
     )
     # Delivered is broadcast only after the steer is on the request.
-    delivered_at = next(
-        i for i, s in enumerate(inner)
+    queued_ev = next(
+        s for s in inner
+        if isinstance(s, dict) and s.get("type") == "run_steer" and s.get("status") == "queued"
+    )
+    delivered_ev = next(
+        s for s in inner
         if isinstance(s, dict) and s.get("type") == "run_steer" and s.get("status") == "delivered"
     )
-    assert delivered_at >= 0
+    queued_idx = inner.index(queued_ev)
+    delivered_idx = inner.index(delivered_ev)
+    assert delivered_idx > queued_idx
+    queued_at = float(queued_ev.get("queued_at") or 0)
+    delivered_at = float(delivered_ev.get("delivered_at") or 0)
+    assert queued_at > 0
+    assert delivered_at > 0
+    assert delivered_at >= queued_at
 
 
 @pytest.mark.asyncio
@@ -602,7 +632,7 @@ async def test_queued_steer_becomes_not_delivered_on_stop(tmp_path: Path, monkey
 
 
 @pytest.mark.asyncio
-async def test_queued_steer_becomes_not_delivered_on_done(tmp_path: Path, monkeypatch) -> None:
+async def test_final_turn_steer_delivers_without_manual_finish(tmp_path: Path, monkeypatch) -> None:
     from switchbay import daemon
 
     ws = tmp_path / "ws"
@@ -633,18 +663,35 @@ async def test_queued_steer_becomes_not_delivered_on_done(tmp_path: Path, monkey
             headers={"Content-Type": "application/json"},
         )
         assert resp.status == 200
-        # Finish without another delivery point: settle leftovers.
-        await run_progress.finish(app, "run-done-steer", "done")
+        queued_at = time.time()
         prov.release.set()
         await asyncio.wait_for(task, timeout=10)
     finally:
         await client.close()
+    inner = _inner(sent)
     statuses = [
-        s.get("status") for s in _inner(sent)
+        s.get("status") for s in inner
         if isinstance(s, dict) and s.get("type") == "run_steer"
     ]
     assert "queued" in statuses
-    assert "not_delivered" in statuses
+    assert "delivered" in statuses
+    delivered_ev = next(
+        s for s in inner
+        if isinstance(s, dict) and s.get("type") == "run_steer" and s.get("status") == "delivered"
+    )
+    delivered_at = float(delivered_ev.get("delivered_at") or 0)
+    assert delivered_at > 0
+    assert delivered_at >= float(delivered_ev.get("queued_at") or queued_at)
+    steered_reqs = [
+        msgs for msgs in prov.requests
+        if any("User steering message: after this turn" in str(m.get("content")) for m in msgs)
+    ]
+    assert steered_reqs, "final-turn steer must reach the model"
+    last = steered_reqs[0][-1]
+    assert last["role"] == "user"
+    assert "User steering message: after this turn" in str(last.get("content"))
+    prev = steered_reqs[0][-2]
+    assert prev["role"] == "assistant"
     leftover = [
         r for r in run_progress.thread_steer_list(app, tid)
         if r.get("status") == "queued"
@@ -840,3 +887,252 @@ async def test_rail_events_hydrate_progress_snapshot(tmp_path: Path, monkeypatch
             await asyncio.wait_for(task, timeout=5)
     finally:
         await client.close()
+
+
+def test_terminal_tracker_state_is_sticky() -> None:
+    tracker = run_progress.RunProgress(thread_id="th", run_id="run-1")
+    assert tracker.set_state("done") is True
+    assert tracker.set_state("running") is False
+    assert tracker.set_state("steering") is False
+    assert tracker.state == "done"
+
+
+@pytest.mark.asyncio
+async def test_steer_rejects_finished_run(tmp_path: Path, monkeypatch) -> None:
+    from switchbay import daemon
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    prov = _HangProvider()
+    _patch_provider(monkeypatch, prov)
+    app = daemon.build_app(ws)
+    tid = conversations.new_thread(ws)
+    task = asyncio.create_task(daemon._dispatch_chat(
+        app, None, "hang please", run_id="run-fin",
+        workspace_override=ws, provider_override="openai",
+        thread_id_override=tid,
+    ))
+    for _ in range(50):
+        if run_progress.get(app, "run-fin"):
+            break
+        await asyncio.sleep(0.05)
+    client = await _client(app)
+    try:
+        stop = await client.post(f"/api/threads/{tid}/stop")
+        assert stop.status == 200
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=5)
+        tracker = run_progress.get(app, "run-fin")
+        assert tracker is not None
+        assert tracker.state in run_progress.TERMINAL
+        assert tracker.set_state("running") is False
+        resp = await client.post(
+            f"/api/threads/{tid}/steer",
+            data=json.dumps({"text": "too late"}),
+            headers={"Content-Type": "application/json"},
+        )
+        assert resp.status == 409
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_register_after_stop_kills_late_child() -> None:
+    run_children.mark_cancelled("run-tomb")
+    proc = __import__("subprocess").Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        **run_children.popen_kwargs(),
+    )
+    try:
+        run_children.register(proc, "run-tomb")
+        gone = False
+        for _ in range(40):
+            if proc.poll() is not None:
+                gone = True
+                break
+            await asyncio.sleep(0.05)
+        assert gone, "late register after Stop must kill the child"
+        assert proc.poll() is not None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=2)
+        run_children.clear_cancelled("run-tomb")
+
+
+def test_run_command_refuses_spawn_after_stop(tmp_path: Path) -> None:
+    from switchbay import tools
+
+    with run_children.bind_run("run-tomb-cmd"):
+        run_children.mark_cancelled("run-tomb-cmd")
+        out = tools._run_command(
+            tmp_path, {"argv": [sys.executable, "-c", "print('nope')"]},
+        )
+    run_children.clear_cancelled("run-tomb-cmd")
+    assert out["ok"] is False
+    assert out["error"] == "run stopped"
+
+
+@pytest.mark.asyncio
+async def test_ws_steer_rejects_bad_payloads(tmp_path: Path, monkeypatch) -> None:
+    from switchbay import daemon
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    prov = _HangProvider()
+    _patch_provider(monkeypatch, prov)
+    app = daemon.build_app(ws)
+    tid = conversations.new_thread(ws)
+    app["thread_id"] = tid
+    task = asyncio.create_task(daemon._dispatch_chat(
+        app, None, "hang please", run_id="run-ws-bad",
+        workspace_override=ws, provider_override="openai",
+        thread_id_override=tid,
+    ))
+    for _ in range(50):
+        if run_progress.get(app, "run-ws-bad"):
+            break
+        await asyncio.sleep(0.05)
+    client = await _client(app)
+    try:
+        sock = await client.ws_connect("/ws", headers={"Origin": "http://127.0.0.1"})
+
+        async def expect_notice(substr: str) -> None:
+            for _ in range(12):
+                msg = await sock.receive_json()
+                inner = msg.get("value") if msg.get("type") == "CUSTOM" else msg
+                blob = str(inner if inner is not None else msg).lower()
+                if substr.lower() in blob:
+                    return
+            raise AssertionError(f"expected notice containing {substr!r}")
+
+        await sock.send_json({"type": "run_steer", "thread_id": tid, "text": ["nope"]})
+        await expect_notice("string")
+        await sock.send_json({"type": "run_steer", "thread_id": tid, "text": "x" * 501})
+        await expect_notice("500")
+        await sock.send_json({"type": "run_steer", "thread_id": 12, "text": "ok"})
+        await expect_notice("thread_id")
+        await sock.close()
+        await client.post(f"/api/threads/{tid}/stop")
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=5)
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_run_id_steer_queues_on_live_run(tmp_path: Path, monkeypatch) -> None:
+    from switchbay import daemon
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    prov = _HangProvider()
+    _patch_provider(monkeypatch, prov)
+    app = daemon.build_app(ws)
+    tid = conversations.new_thread(ws)
+    task = asyncio.create_task(daemon._dispatch_chat(
+        app, None, "hang please", run_id="run-api",
+        workspace_override=ws, provider_override="openai",
+        thread_id_override=tid,
+    ))
+    for _ in range(50):
+        if run_progress.get(app, "run-api"):
+            break
+        await asyncio.sleep(0.05)
+    client = await _client(app)
+    try:
+        bad = await client.post(
+            "/api/runs/run-api/steer",
+            data=json.dumps({"text": 9}),
+            headers={"Content-Type": "application/json"},
+        )
+        assert bad.status == 400
+        resp = await client.post(
+            "/api/runs/run-api/steer",
+            data=json.dumps({"text": "via run id"}),
+            headers={"Content-Type": "application/json"},
+        )
+        assert resp.status == 200
+        body = await resp.json()
+        assert body["queued"] is True
+        assert body["run_id"] == "run-api"
+        assert body["status"] == "queued"
+        await client.post(f"/api/threads/{tid}/stop")
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=5)
+    finally:
+        await client.close()
+
+
+class _FailAfterSteerWindow:
+    PROVIDER = {"default_model": "fake"}
+    ID = "openai"
+    LABEL = "openai"
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    def has_key(self) -> bool:
+        return True
+
+    async def chat_stream(self, req):
+        from switchbay.llmgateway import base
+        first = str(req.messages[0].get("content")) if req.messages else ""
+        if first.startswith("Title the following"):
+            yield base.TextChunk(text="Fail")
+            yield base.DoneChunk(stop_reason="end_turn", input_tokens=1, output_tokens=1)
+            return
+        self.started.set()
+        await self.release.wait()
+        raise RuntimeError("provider died")
+
+
+@pytest.mark.asyncio
+async def test_queued_steer_becomes_not_delivered_on_failed_run(tmp_path: Path, monkeypatch) -> None:
+    from switchbay import daemon
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    prov = _FailAfterSteerWindow()
+    _patch_provider(monkeypatch, prov)
+    sent: list = []
+    real = daemon._broadcast
+
+    async def capture(app, msg):
+        sent.append(msg)
+        await real(app, msg)
+
+    monkeypatch.setattr(daemon, "_broadcast", capture)
+    app = daemon.build_app(ws)
+    tid = conversations.new_thread(ws)
+    task = asyncio.create_task(daemon._dispatch_chat(
+        app, None, "fail soon", run_id="run-fail-steer",
+        workspace_override=ws, provider_override="openai",
+        thread_id_override=tid,
+    ))
+    await asyncio.wait_for(prov.started.wait(), timeout=8)
+    client = await _client(app)
+    try:
+        resp = await client.post(
+            f"/api/threads/{tid}/steer",
+            data=json.dumps({"text": "before crash"}),
+            headers={"Content-Type": "application/json"},
+        )
+        assert resp.status == 200
+        prov.release.set()
+        await asyncio.wait_for(task, timeout=10)
+    finally:
+        await client.close()
+    statuses = [
+        s.get("status") for s in _inner(sent)
+        if isinstance(s, dict) and s.get("type") == "run_steer"
+    ]
+    assert "queued" in statuses
+    assert "not_delivered" in statuses
+    leftover = [
+        r for r in run_progress.thread_steer_list(app, tid)
+        if r.get("status") == "queued"
+    ]
+    assert leftover == []
+

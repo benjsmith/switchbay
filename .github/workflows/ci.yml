@@ -313,7 +313,7 @@ jobs:
               raise SystemExit(f"expected 11 passing thread share tests, no skips: {meta}")
           print("thread share: 11/11 (no skips)")
           PY
-      - name: Run progress strip Node tests (13)
+      - name: Run progress strip Node tests (16)
         working-directory: frontend
         run: |
           set -euo pipefail
@@ -330,9 +330,9 @@ jobs:
                   if ln.startswith(f"# {key} "):
                       meta[key] = int(ln.split()[-1])
           bad = any(meta.get(k, 0) for k in ("fail", "skipped", "todo", "cancelled"))
-          if bad or meta.get("pass") != 13 or "1..13" not in lines:
-              raise SystemExit(f"expected 13 passing run progress strip tests, no skips: {meta}")
-          print("run progress strip: 13/13 (no skips)")
+          if bad or meta.get("pass") != 16 or "1..16" not in lines:
+              raise SystemExit(f"expected 16 passing run progress strip tests, no skips: {meta}")
+          print("run progress strip: 16/16 (no skips)")
           PY
       - name: Thread history Node tests (3)
         working-directory: frontend
