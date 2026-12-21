@@ -10,7 +10,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:webview": "vite build --config vite.webview.config.ts",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types --test src/lib/*.test.ts src/rail/*.test.ts src/center/*.test.ts src/layout/*.test.ts src/widgets/*/*.test.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.2",
