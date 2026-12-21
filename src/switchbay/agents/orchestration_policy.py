@@ -754,7 +754,12 @@ def _workspace_denied_path(workspace: Path) -> Path:
 
 
 def _read_workspace_denied(workspace: Path) -> list[str] | None:
-    """None = this desk has no file yet (inherit the global seed)."""
+    """None = this desk has no local override (inherit the global list).
+
+    A present ``denied_models`` list, including an empty list, is a
+    local override. A missing or unreadable file, or a file without
+    that key, inherits.
+    """
     path = _workspace_denied_path(workspace)
     if not path.is_file():
         return None
@@ -766,7 +771,7 @@ def _read_workspace_denied(workspace: Path) -> list[str] | None:
         return None
     raw = data.get("denied_models")
     if not isinstance(raw, list):
-        return []
+        return None
     return _clean_model_keys(raw)
 
 
@@ -785,38 +790,101 @@ def _write_workspace_denied(workspace: Path, keys: list[str]) -> None:
     atomicio.write_json_atomic(path, existing)
 
 
+def _clear_workspace_denied(workspace: Path) -> None:
+    """Drop a local override so this desk inherits the global list."""
+    path = _workspace_denied_path(workspace)
+    if not path.is_file():
+        return
+    existing: dict[str, Any] = {}
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            existing = loaded
+    except (OSError, json.JSONDecodeError):
+        existing = {}
+    existing.pop("denied_models", None)
+    if existing:
+        atomicio.write_json_atomic(path, existing)
+        return
+    try:
+        path.unlink()
+    except OSError:
+        atomicio.write_json_atomic(path, existing)
+
+
+def _global_denied_models() -> list[str]:
+    from .. import app_settings
+    return _clean_model_keys(app_settings.load().get("orchestration_denied_models"))
+
+
+def _save_global_denied_models(keys: list[str]) -> list[str]:
+    from .. import app_settings
+    data = app_settings.load()
+    if keys:
+        data["orchestration_denied_models"] = keys
+    else:
+        data.pop("orchestration_denied_models", None)
+    app_settings.save(data)
+    return keys
+
+
+def get_denied_models_scope(workspace: Path | None = None) -> str:
+    """``local`` when this workspace has its own allowlist, else ``global``."""
+    if workspace is not None and _read_workspace_denied(workspace) is not None:
+        return "local"
+    return "global"
+
+
+def set_denied_models_scope(workspace: Path, scope: str) -> str:
+    """Switch this workspace between the global list and a local override.
+
+    Local copies the current effective list so the checkboxes do not
+    jump. Global clears the override and restores inheritance. The
+    global list itself is left unchanged.
+    """
+    want = "local" if str(scope or "").strip().lower() == "local" else "global"
+    if want == "local":
+        if _read_workspace_denied(workspace) is None:
+            _write_workspace_denied(workspace, get_denied_models(workspace))
+        return "local"
+    _clear_workspace_denied(workspace)
+    return "global"
+
+
 def get_denied_models(workspace: Path | None = None) -> list[str]:
     """``provider/model`` keys the chief of staff may not use.
 
-    Per workspace (``.workbench/state/orchestration.json``). Empty = every
-    keyed catalog row is allowed. New catalog entries stay allowed until
-    the user unchecks them on that workspace's Agent Dashboard. Desks
-    without a file inherit the global ``settings.json`` seed.
+    Global by default (``settings.json``). A workspace with a local
+    override in ``.workbench/state/orchestration.json`` uses that list
+    instead. Empty = every keyed catalog row is allowed. New catalog
+    entries stay allowed until the user unchecks them.
     """
     if workspace is not None:
         loaded = _read_workspace_denied(workspace)
         if loaded is not None:
             return loaded
-    from .. import app_settings
-    return _clean_model_keys(app_settings.load().get("orchestration_denied_models"))
+    return _global_denied_models()
 
 
 def set_denied_models(
     keys: list[str] | tuple[str, ...] | None,
     workspace: Path | None = None,
+    *,
+    scope: str | None = None,
 ) -> list[str]:
     cleaned = _clean_model_keys(keys)
-    if workspace is not None:
+    target = str(scope or "").strip().lower() or None
+    if target == "local":
+        if workspace is None:
+            return _save_global_denied_models(cleaned)
         _write_workspace_denied(workspace, cleaned)
         return cleaned
-    from .. import app_settings
-    data = app_settings.load()
-    if cleaned:
-        data["orchestration_denied_models"] = cleaned
-    else:
-        data.pop("orchestration_denied_models", None)
-    app_settings.save(data)
-    return cleaned
+    if target == "global" or workspace is None:
+        return _save_global_denied_models(cleaned)
+    if _read_workspace_denied(workspace) is not None:
+        _write_workspace_denied(workspace, cleaned)
+        return cleaned
+    return _save_global_denied_models(cleaned)
 
 
 def model_allowed(
@@ -1042,8 +1110,8 @@ def allocate_models(
       or token efficiency;
     * local backends are maximally token-efficient (quality/speed
       depend on the box and the weights);
-    * per-workspace dashboard denylist is the user-facing allowlist
-      for those extra slots;
+    * the Auto-mode allowlist (global, or a workspace local override)
+      is the user-facing allowlist for those extra slots;
     * last-good desk roster is a sort hint among allowed remotes;
     * cooled-down probes (weekly limit, dead local server) are skipped;
     * the effort slider picks a strength band for **workers**

@@ -12,7 +12,7 @@ Shape (all keys optional; absent → documented default):
     "rail_history_local": true,   # see below
     "workspaces_home": "~/Workspaces",   # see below
     "orchestration_preference": 0.5,  # 0 Economy … 1 Maximum
-    "orchestration_denied_models": []  # seed until a workspace file exists
+    "orchestration_denied_models": []  # global Auto-mode allowlist; workspaces inherit unless they set a local override
     "proxied_skill_embeds": false  # Phase 4a: Graph/Agents via /embed/*
     "wiki_health_checks": true,   # background link + asset checks
     "wiki_health_model_check": true,   # cheap model call for unclear findings
