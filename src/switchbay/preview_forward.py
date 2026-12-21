@@ -24,7 +24,7 @@ from .preview_security import (
     strip_daemon_cookies,
     upstream_host_header,
 )
-from .preview_types import (
+from .preview_proxy_types import (
     HtmlTransform,
     PreviewRoute,
     PreviewTarget,

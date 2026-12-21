@@ -52,7 +52,7 @@ from .preview_security import (
     stamp_security_headers,
 )
 from .preview_static import StaticPreviewServer
-from .preview_types import (
+from .preview_proxy_types import (
     CONFIG_KEY,
     HTTP_KEY,
     RESOLVER_KEY,
