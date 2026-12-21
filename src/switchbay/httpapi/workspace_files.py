@@ -279,6 +279,7 @@ def _compose_mode(workspace: Path) -> dict[str, Any]:
     `core`; the user-extended ones get `user` by convention if
     they don't already carry a source field."""
     mode = modestore.load(workspace)
+    wiki_on = bool((mode.get("wiki") or {}).get("enabled")) if isinstance(mode.get("wiki"), dict) else modestore.wiki_enabled(workspace)
     raw_tabs = list(mode.get("tabs") or [])
     tabs: list[dict[str, Any]] = []
     for t in raw_tabs:
@@ -294,13 +295,15 @@ def _compose_mode(workspace: Path) -> dict[str, Any]:
             if tid and not tabstore.is_enabled(workspace, tid):
                 continue
         tabs.append(t)
-    # Self-heal: when DEFAULT_MODE grows a new core tab (e.g. Slides
-    # added in Stage 2), splice it into the composed list at its
-    # canonical position from DEFAULT_MODE so existing mode.json
-    # files don't need a manual migration to see the new tab. Skip
-    # if the user has explicitly disabled it via tabs-state.
+    # Self-heal: when the default tab set grows a new core tab, splice
+    # it into the composed list at its canonical position so existing
+    # mode.json files don't need a manual migration. Skip if the user
+    # has explicitly disabled it via tabs-state. Plain workspaces
+    # self-heal only the plain defaults; wiki-oriented tabs stay
+    # unpinned unless the user pinned them.
+    kind_defaults = modestore.default_mode_for(workspace, mode)
     default_tabs = [
-        t for t in modestore.DEFAULT_MODE.get("tabs", [])
+        t for t in kind_defaults.get("tabs", [])
         if isinstance(t, dict) and t.get("id")
     ]
     pinned_ids = {str(t.get("id")) for t in tabs if isinstance(t, dict)}
@@ -334,4 +337,19 @@ def _compose_mode(workspace: Path) -> dict[str, Any]:
     for pt in pack_tabs:
         if pt.get("id") not in pinned_ids:
             tabs.append(pt)
-    return {**mode, "tabs": tabs}
+    pinned_ids = {str(t.get("id")) for t in tabs if isinstance(t, dict)}
+    unpinned_wiki_tabs = []
+    if not wiki_on:
+        for spec in modestore.wiki_oriented_tabs():
+            tid = str(spec.get("id") or "")
+            if tid and tid not in pinned_ids:
+                unpinned_wiki_tabs.append(spec)
+    return {
+        **mode,
+        "tabs": tabs,
+        "workspace_kind": mode.get("workspace_kind") or (
+            modestore.WORKSPACE_KIND_WIKI if wiki_on else modestore.WORKSPACE_KIND_PLAIN
+        ),
+        "wiki": {"enabled": wiki_on},
+        "unpinned_wiki_tabs": unpinned_wiki_tabs,
+    }

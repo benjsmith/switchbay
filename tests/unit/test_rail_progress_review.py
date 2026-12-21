@@ -290,6 +290,7 @@ def test_outline_is_kept_in_the_work_plan_and_ticked(tmp_path: Path) -> None:
 
 
 def test_ui_state_reports_tabs_and_the_active_one(tmp_path: Path) -> None:
+    (tmp_path / "wiki").mkdir()
     ui_focus.save(tmp_path, "tabs", {"active_id": "library", "active_kind": "library",
                                      "active_title": "Library", "mode": "power"})
     out = tools.execute("ui_state", tmp_path, {})
@@ -299,6 +300,7 @@ def test_ui_state_reports_tabs_and_the_active_one(tmp_path: Path) -> None:
 
 
 def test_open_tab_only_focuses_existing_tabs(tmp_path: Path) -> None:
+    (tmp_path / "wiki").mkdir()
     ok = tools.execute("open_tab", tmp_path, {"tab": "Library"})
     assert isinstance(ok, dict) and ok["ok"] and ok["kind"] == "library"
     missing = tools.execute("open_tab", tmp_path, {"tab": "reviews"})
@@ -321,8 +323,11 @@ async def test_after_ui_tool_navigates_and_reopens(tmp_path: Path, monkeypatch) 
     await daemon._after_ui_tool({}, tmp_path, "open_tab", {"tab": "agents"}, None)
     assert sent[-1]["value"]["tab_kind"] == "agents" if "value" in sent[-1] else sent[-1]["tab_kind"] == "agents"
     await daemon._after_ui_tool({}, tmp_path, "open_reviews", {}, None)
+    from switchbay import modestore
+    mode_path = modestore.existing_mode_path(tmp_path)
+    assert mode_path is not None
     assert "report" in [t.get("kind") for t in json.loads(
-        (tmp_path / ".workbench" / "mode.json").read_text())["tabs"]]
+        mode_path.read_text())["tabs"]]
 
 
 def test_interface_skill_lists_every_slash_command(tmp_path: Path) -> None:

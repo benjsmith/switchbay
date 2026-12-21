@@ -10,11 +10,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from switchbay import tabstore
+from switchbay import modestore, tabstore
 
 
 def _tabs(ws: Path) -> list[dict]:
-    data = json.loads((ws / ".workbench" / "mode.json").read_text())
+    path = modestore.existing_mode_path(ws)
+    assert path is not None
+    data = json.loads(path.read_text())
     return [t for t in data["tabs"] if isinstance(t, dict)]
 
 
@@ -78,6 +80,7 @@ def test_add_creates_one_tab_per_file(tmp_path: Path) -> None:
 
 
 def test_does_not_reuse_core_editor_tab(tmp_path: Path) -> None:
+    (tmp_path / "wiki").mkdir()
     tabstore.add_vault_doc_tab(tmp_path, "vault/src.extracted.md")
     kinds = [t.get("kind") for t in _tabs(tmp_path)]
     # DEFAULT_MODE already has a core markdown Editor; the vault tab
@@ -89,6 +92,7 @@ def test_does_not_reuse_core_editor_tab(tmp_path: Path) -> None:
 
 
 def test_remove_vault_doc_tab(tmp_path: Path) -> None:
+    (tmp_path / "wiki").mkdir()
     tab = tabstore.add_vault_doc_tab(tmp_path, "vault/x.extracted.md")
     assert tab is not None
     assert tabstore.remove_vault_doc_tab(tmp_path, tab["id"]) is True

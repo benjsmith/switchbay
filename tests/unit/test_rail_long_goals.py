@@ -8,12 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from switchbay import daemon, library, reports, tabstore, tools, verbs
+from switchbay import daemon, library, modestore, reports, tabstore, tools, verbs
 from switchbay.agents import rail_default
 
 
 def _tab_kinds(ws: Path) -> list[str]:
-    data = json.loads((ws / ".workbench" / "mode.json").read_text())
+    path = modestore.existing_mode_path(ws)
+    assert path is not None
+    data = json.loads(path.read_text())
     return [t.get("kind") for t in data["tabs"]]
 
 

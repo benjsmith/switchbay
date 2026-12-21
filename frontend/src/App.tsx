@@ -2458,8 +2458,14 @@ export default function App() {
             ]);
           })
           .catch(() => { /* older daemon — no cards to re-offer */ });
-        void fetch("/api/wiki-health/pending")
+        void fetch("/api/mode")
           .then((r) => (r.ok ? r.json() : null))
+          .then((modeBody: Mode | null) => {
+            if (seq !== hydrateSeqRef.current) return null;
+            if (modeBody?.wiki && modeBody.wiki.enabled === false) return null;
+            return fetch("/api/wiki-health/pending");
+          })
+          .then((r) => (r && r.ok ? r.json() : null))
           .then((b: { pending: WikiHealthReview[] } | null) => {
             if (!b || seq !== hydrateSeqRef.current) return;
             if (!Array.isArray(b.pending) || !b.pending.length) return;

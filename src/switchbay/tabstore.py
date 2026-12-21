@@ -29,6 +29,27 @@ from . import atomicio
 _STATE_FILE = "tabs-state.json"
 
 
+def _mode_exists(workspace: Path) -> bool:
+    return modestore.existing_mode_path(workspace) is not None
+
+
+def _load_mode_doc(workspace: Path, *, create: bool) -> dict[str, Any] | None:
+    """Load mode.json for a tabstore mutation.
+
+    ``create=True`` seeds the workspace-kind default when the file is
+    missing. Unreadable files return None.
+    """
+    if not _mode_exists(workspace):
+        if not create:
+            return None
+        return modestore.load(workspace)
+    return modestore.load_for_write(workspace)
+
+
+def _save_mode_doc(workspace: Path, data: dict[str, Any]) -> None:
+    modestore.save(workspace, data)
+
+
 # ── Core-id detection ──────────────────────────────────────────────
 
 
@@ -105,12 +126,8 @@ def set_thread_scope(
     """Scope a user tab to a thread, or back to workspace-wide with
     None. Edits mode.json in place. False when the tab is missing or
     isn't user-source."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _load_mode_doc(workspace, create=False)
+    if data is None:
         return False
     tabs = data.get("tabs") if isinstance(data, dict) else None
     if not isinstance(tabs, list):
@@ -123,7 +140,7 @@ def set_thread_scope(
                 t["thread"] = thread_id
             else:
                 t.pop("thread", None)
-            atomicio.write_json_atomic(path, data)
+            _save_mode_doc(workspace, data)
             return True
     return False
 
@@ -133,12 +150,8 @@ def strip_thread_scopes(workspace: Path) -> int:
     the wipe deletes all threads, and reverting tabs to workspace-wide
     beats orphaning them behind ids that can never focus again.
     Returns how many tabs were unscoped."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return 0
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _load_mode_doc(workspace, create=False)
+    if data is None:
         return 0
     tabs = data.get("tabs") if isinstance(data, dict) else None
     if not isinstance(tabs, list):
@@ -149,7 +162,7 @@ def strip_thread_scopes(workspace: Path) -> int:
             t.pop("thread", None)
             n += 1
     if n:
-        atomicio.write_json_atomic(path, data)
+        _save_mode_doc(workspace, data)
     return n
 
 
@@ -192,14 +205,7 @@ def add_intro_tab(
     iframe. Idempotent. `pin_first` inserts it leftmost (used to greet
     on first install); `/intro` re-adds it (appended) after a close.
     Returns the tab dict, or None when mode.json is unreadable."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
+    data = _load_mode_doc(workspace, create=True)
     if not isinstance(data, dict):
         return None
     tabs = data.setdefault("tabs", [])
@@ -214,21 +220,13 @@ def add_intro_tab(
         tabs.insert(0, tab)
     else:
         tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return tab
 
 
 def add_history_tab(workspace: Path) -> dict[str, Any] | None:
     """Ensure the transient History tab exists. Idempotent; appends."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
+    data = _load_mode_doc(workspace, create=True)
     if not isinstance(data, dict):
         return None
     tabs = data.setdefault("tabs", [])
@@ -245,19 +243,14 @@ def add_history_tab(workspace: Path) -> dict[str, Any] | None:
         "payload": {},
     }
     tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return tab
 
 
 def remove_history_tab(workspace: Path) -> bool:
     """Drop the transient History tab from mode.json."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _load_mode_doc(workspace, create=False)
+    if data is None:
         return False
     tabs = data.get("tabs") if isinstance(data, dict) else None
     if not isinstance(tabs, list):
@@ -269,7 +262,7 @@ def remove_history_tab(workspace: Path) -> bool:
     if len(kept) == len(tabs):
         return False
     data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return True
 
 
@@ -278,12 +271,8 @@ def remove_intro_tab(workspace: Path) -> bool:
     Returns True if a tab was removed. The global first-install marker
     stays set, so it won't reappear on the next boot — `/intro` is how
     you bring it back."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _load_mode_doc(workspace, create=False)
+    if data is None:
         return False
     tabs = data.get("tabs") if isinstance(data, dict) else None
     if not isinstance(tabs, list):
@@ -295,7 +284,7 @@ def remove_intro_tab(workspace: Path) -> bool:
     if len(kept) == len(tabs):
         return False
     data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return True
 
 
@@ -312,14 +301,7 @@ def add_thrusters_tab(workspace: Path) -> dict[str, Any] | None:
     """Ensure the temporary Hopper tab exists (Settings easter egg).
     Idempotent; appends. Returns the tab dict, or None on unreadable
     mode.json."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
+    data = _load_mode_doc(workspace, create=True)
     if not isinstance(data, dict):
         return None
     tabs = data.setdefault("tabs", [])
@@ -338,19 +320,14 @@ def add_thrusters_tab(workspace: Path) -> dict[str, Any] | None:
         "payload": {},
     }
     tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return tab
 
 
 def remove_thrusters_tab(workspace: Path) -> bool:
     """Drop the Hopper easter-egg tab. Returns True if removed."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _load_mode_doc(workspace, create=False)
+    if data is None:
         return False
     tabs = data.get("tabs") if isinstance(data, dict) else None
     if not isinstance(tabs, list):
@@ -362,20 +339,13 @@ def remove_thrusters_tab(workspace: Path) -> bool:
     if len(kept) == len(tabs):
         return False
     data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return True
 
 
 def add_comms_tab(workspace: Path) -> dict[str, Any] | None:
     """Ensure the Comms review tab exists (email/Teams/Slack queue)."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
+    data = _load_mode_doc(workspace, create=True)
     if not isinstance(data, dict):
         return None
     tabs = data.setdefault("tabs", [])
@@ -389,18 +359,13 @@ def add_comms_tab(workspace: Path) -> dict[str, Any] | None:
         "source": "user", "payload": {},
     }
     tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return tab
 
 
 def remove_comms_tab(workspace: Path) -> bool:
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _load_mode_doc(workspace, create=False)
+    if data is None:
         return False
     tabs = data.get("tabs") if isinstance(data, dict) else None
     if not isinstance(tabs, list):
@@ -412,7 +377,7 @@ def remove_comms_tab(workspace: Path) -> bool:
     if len(kept) == len(tabs):
         return False
     data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return True
 
 
@@ -421,14 +386,7 @@ def add_report_tab(workspace: Path) -> dict[str, Any] | None:
     `create_report` output renders here). Idempotent — one tab hosts
     whatever report the latest `open_report` points at. Returns the tab
     dict, or None when mode.json is unreadable."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
+    data = _load_mode_doc(workspace, create=True)
     if not isinstance(data, dict):
         return None
     tabs = data.setdefault("tabs", [])
@@ -438,24 +396,19 @@ def add_report_tab(workspace: Path) -> dict[str, Any] | None:
         if isinstance(t, dict) and t.get("kind") == REPORT_TAB_KIND:
             if t.get("title") != "Reviews":
                 t["title"] = "Reviews"
-                atomicio.write_json_atomic(path, data)
+                _save_mode_doc(workspace, data)
             return t
     tab = {"id": REPORT_TAB_ID, "title": "Reviews", "kind": REPORT_TAB_KIND,
            "source": "user", "payload": {}}
     tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return tab
 
 
 def remove_report_tab(workspace: Path) -> bool:
     """Drop the Reviews tab from mode.json (the tab's own ✕ close)."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _load_mode_doc(workspace, create=False)
+    if data is None:
         return False
     tabs = data.get("tabs") if isinstance(data, dict) else None
     if not isinstance(tabs, list):
@@ -467,7 +420,7 @@ def remove_report_tab(workspace: Path) -> bool:
     if len(kept) == len(tabs):
         return False
     data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return True
 
 
@@ -475,14 +428,7 @@ def add_html_deck_tab(workspace: Path) -> dict[str, Any] | None:
     """Ensure the reusable Slideshow tab exists (workspace
     ``slideshows/`` HTML presentations). Idempotent — one tab hosts
     whichever show the latest ``open_html_deck`` points at."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
+    data = _load_mode_doc(workspace, create=True)
     if not isinstance(data, dict):
         return None
     tabs = data.setdefault("tabs", [])
@@ -499,8 +445,7 @@ def add_html_deck_tab(workspace: Path) -> dict[str, Any] | None:
         "payload": {},
     }
     tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return tab
 
 
@@ -508,12 +453,8 @@ def remove_html_deck_tab(workspace: Path) -> bool:
     """Drop the Slideshow tab from mode.json (the tab's own ✕ close).
     Returns True if a tab was removed. Reopen via `/slideshow <slug>`
     or a ``[[slideshow:…]]`` link."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _load_mode_doc(workspace, create=False)
+    if data is None:
         return False
     tabs = data.get("tabs") if isinstance(data, dict) else None
     if not isinstance(tabs, list):
@@ -525,20 +466,13 @@ def remove_html_deck_tab(workspace: Path) -> bool:
     if len(kept) == len(tabs):
         return False
     data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return True
 
 
 def add_report_doc_tab(workspace: Path) -> dict[str, Any] | None:
     """Ensure the durable report-doc viewer tab exists."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
+    data = _load_mode_doc(workspace, create=True)
     if not isinstance(data, dict):
         return None
     tabs = data.setdefault("tabs", [])
@@ -555,18 +489,13 @@ def add_report_doc_tab(workspace: Path) -> dict[str, Any] | None:
         "payload": {},
     }
     tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return tab
 
 
 def remove_report_doc_tab(workspace: Path) -> bool:
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _load_mode_doc(workspace, create=False)
+    if data is None:
         return False
     tabs = data.get("tabs") if isinstance(data, dict) else None
     if not isinstance(tabs, list):
@@ -578,20 +507,13 @@ def remove_report_doc_tab(workspace: Path) -> bool:
     if len(kept) == len(tabs):
         return False
     data["tabs"] = kept
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return True
 
 
 def add_library_tab(workspace: Path) -> dict[str, Any] | None:
     """Ensure Library tab exists (core in DEFAULT_MODE; idempotent add)."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
+    data = _load_mode_doc(workspace, create=True)
     if not isinstance(data, dict):
         return None
     tabs = data.setdefault("tabs", [])
@@ -614,8 +536,7 @@ def add_library_tab(workspace: Path) -> dict[str, Any] | None:
         len(tabs),
     )
     tabs.insert(idx, tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return tab
 
 
@@ -625,16 +546,7 @@ def add_terminal_tab(
     """Add a user tab hosting a pty thread. Idempotent by thread —
     popping the same terminal out twice returns the existing tab.
     Returns the tab dict, or None when mode.json is unreadable."""
-    path = workspace / ".workbench" / "mode.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        # Deep-copy DEFAULT_MODE — appending to a shallow copy's tabs
-        # list would mutate the shared default in-process.
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
+    data = _load_mode_doc(workspace, create=True)
     if not isinstance(data, dict):
         return None
     tabs = data.setdefault("tabs", [])
@@ -658,8 +570,7 @@ def add_terminal_tab(
     if tab["id"] in taken:
         tab["id"] = f"term-{thread_id[:12]}"
     tabs.append(tab)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(path, data)
+    _save_mode_doc(workspace, data)
     return tab
 
 
@@ -731,14 +642,7 @@ def add_vault_doc_tab(
     rel = normalize_vault_source_path(path)
     if not rel:
         return None
-    mode_path = workspace / ".workbench" / "mode.json"
-    if mode_path.is_file():
-        try:
-            data = json.loads(mode_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-    else:
-        data = json.loads(json.dumps(modestore.DEFAULT_MODE))
+    data = _load_mode_doc(workspace, create=True)
     if not isinstance(data, dict):
         return None
     tabs = data.setdefault("tabs", [])
@@ -764,19 +668,14 @@ def add_vault_doc_tab(
         "payload": {"path": rel},
     }
     tabs.append(tab)
-    mode_path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_json_atomic(mode_path, data)
+    _save_mode_doc(workspace, data)
     return tab
 
 
 def remove_vault_doc_tab(workspace: Path, tab_id: str) -> bool:
     """Drop one dedicated vault-source Editor tab. True if removed."""
-    mode_path = workspace / ".workbench" / "mode.json"
-    if not mode_path.is_file():
-        return False
-    try:
-        data = json.loads(mode_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _load_mode_doc(workspace, create=False)
+    if data is None:
         return False
     tabs = data.get("tabs") if isinstance(data, dict) else None
     if not isinstance(tabs, list):
@@ -796,7 +695,7 @@ def remove_vault_doc_tab(workspace: Path, tab_id: str) -> bool:
             kept.append(t)
     if removed:
         data["tabs"] = kept
-        atomicio.write_json_atomic(mode_path, data)
+        _save_mode_doc(workspace, data)
     return removed
 
 
@@ -810,12 +709,8 @@ def remove_terminal_tabs(
     thread id (thread archived), or ALL when neither is given
     (/clear-rail-history — every thread is gone). Returns the removed
     tab ids ([] when nothing matched)."""
-    path = workspace / ".workbench" / "mode.json"
-    if not path.is_file():
-        return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _load_mode_doc(workspace, create=False)
+    if data is None:
         return []
     tabs = data.get("tabs") if isinstance(data, dict) else None
     if not isinstance(tabs, list):
@@ -842,7 +737,7 @@ def remove_terminal_tabs(
             kept.append(t)
     if removed:
         data["tabs"] = kept
-        atomicio.write_json_atomic(path, data)
+        _save_mode_doc(workspace, data)
     return removed
 
 

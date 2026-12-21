@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from switchbay import tabstore
+from switchbay import modestore, tabstore
 from switchbay.daemon import _mars_hopper_dir, _MARS_HOPPER_FILES
 
 
 def _kinds(ws: Path) -> list[str]:
-    data = json.loads((ws / ".workbench" / "mode.json").read_text())
+    path = modestore.existing_mode_path(ws)
+    assert path is not None
+    data = json.loads(path.read_text())
     return [t.get("kind") for t in data["tabs"]]
 
 

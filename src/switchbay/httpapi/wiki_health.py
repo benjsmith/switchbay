@@ -515,7 +515,10 @@ async def _wiki_health_loop(app: web.Application) -> None:
         while True:
             ws = app.get("workspace")
             want = Path(ws) if ws and app_settings.get_wiki_health_checks() else None
-            if want is not None and not (want / "wiki").is_dir():
+            if want is not None and (
+                not (want / "wiki").is_dir()
+                or not modestore.wiki_enabled(want)
+            ):
                 want = None
             have = svc.workspace if svc is not None else None
             if want != have:

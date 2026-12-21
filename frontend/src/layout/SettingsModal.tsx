@@ -513,6 +513,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           <WorkspacesHomePanel open={open} />
           <CuratorPanel open={open} />
           <StoragePanel open={open} />
+          <WorkspaceWikiPanel open={open} />
           <WikiHealthPanel open={open} />
           {feat(info, "watch_folders") && (
             <WatchFoldersPanel open={open} />
@@ -4653,16 +4654,147 @@ type WikiHealthBody = {
   total: number;
 };
 
+type WorkspaceModeBody = {
+  workspace_kind?: string;
+  wiki?: { enabled?: boolean };
+  unpinned_wiki_tabs?: { id: string; title: string; kind: string }[];
+  tabs?: { id: string; title: string }[];
+};
+
+/** Wiki scaffolding is opt-in. Plain workspaces hide wiki tabs and
+ *  chrome until the user turns the wiki on or pins a tab back. */
+function WorkspaceWikiPanel({ open }: { open: boolean }) {
+  const [body, setBody] = useState<WorkspaceModeBody | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const r = await fetch("/api/mode");
+      if (!r.ok) return;
+      const b = (await r.json()) as WorkspaceModeBody;
+      if (!b || typeof b !== "object") return;
+      setBody(b);
+    } catch { /* older daemon — panel stays hidden */ }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void reload();
+  }, [open, reload]);
+
+  if (!body) return null;
+  const wikiOn = body.wiki?.enabled !== false && body.workspace_kind !== "plain";
+  const unpinned = Array.isArray(body.unpinned_wiki_tabs) ? body.unpinned_wiki_tabs : [];
+
+  const setWiki = async (enabled: boolean) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await fetch("/api/workspaces/wiki", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        setMsg(String((b as { error?: string }).error || r.status));
+        return;
+      }
+      await reload();
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pinTab = async (id: string) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await fetch("/api/tabs/pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      if (!r.ok) {
+        const b = await r.json().catch(() => ({}));
+        setMsg(String((b as { error?: string }).error || r.status));
+        return;
+      }
+      await reload();
+    } catch (e) {
+      setMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <h3 className="sy-settings-h3">Wiki</h3>
+      <p className="sy-settings-blurb">
+        Curiosity Engine wiki scaffolding is opt-in. A folder without a
+        wiki stays a plain workspace until you turn the wiki on.
+        Turning it off hides wiki tabs and chrome and leaves any wiki
+        files on disk.
+      </p>
+      <label
+        style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}
+      >
+        <input
+          type="checkbox"
+          checked={wikiOn}
+          disabled={busy}
+          onChange={(e) => void setWiki(e.target.checked)}
+        />
+        Enable wiki for this workspace
+      </label>
+      {!wikiOn && unpinned.length > 0 && (
+        <div className="sy-settings-blurb">
+          Pin wiki tabs back:
+          <div className="sy-settings-pack-howto">
+            {unpinned.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className="sy-settings-pack-toggle"
+                disabled={busy}
+                onClick={() => void pinTab(t.id)}
+              >
+                Pin {t.title}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {msg && <p className="sy-settings-blurb">{msg}</p>}
+    </>
+  );
+}
+
 /** Wiki health: background link and asset checks, and whether a fix
  *  starts on its own or asks first (the curate usage cap). */
 function WikiHealthPanel({ open }: { open: boolean }) {
   const [body, setBody] = useState<WikiHealthBody | null>(null);
+  const [wikiOn, setWikiOn] = useState(true);
   const [capText, setCapText] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
+      const modeRes = await fetch("/api/mode");
+      if (modeRes.ok) {
+        const mode = (await modeRes.json()) as WorkspaceModeBody;
+        const enabled = !(mode?.wiki && mode.wiki.enabled === false);
+        setWikiOn(enabled);
+        if (!enabled) {
+          setBody(null);
+          return;
+        }
+      }
       const r = await fetch("/api/wiki-health?limit=8");
       if (!r.ok) return;
       const b = (await r.json()) as WikiHealthBody;
@@ -4723,7 +4855,7 @@ function WikiHealthPanel({ open }: { open: boolean }) {
     }
   };
 
-  if (body === null) return null;
+  if (!wikiOn || body === null) return null;
   const st = body.status;
   const when = st.checked_at ? new Date(st.checked_at * 1000).toLocaleString() : null;
   const line = st.state === "unchecked"

@@ -191,6 +191,7 @@ from .httpapi.workspaces_open import (
     handle_workspaces_get,
     handle_workspaces_add,
     handle_workspaces_switch,
+    handle_workspace_wiki_set,
     handle_db_introspect,
     handle_db_query,
 )
@@ -433,6 +434,8 @@ from .httpapi.verbs_tabs import (
     handle_tab_terminal_remove,
     handle_tab_vault_doc_add,
     handle_tab_vault_doc_remove,
+    handle_tab_pin,
+    handle_tab_unpin,
     handle_shell_detect,
     handle_rail_events,
     handle_llm_reset,
@@ -1367,6 +1370,7 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_get("/api/workspaces", handle_workspaces_get)
     app.router.add_post("/api/workspaces/add", handle_workspaces_add)
     app.router.add_post("/api/workspaces/switch", handle_workspaces_switch)
+    app.router.add_post("/api/workspaces/wiki", handle_workspace_wiki_set)
     app.router.add_post("/api/workspaces/pick", handle_workspaces_pick)
     app.router.add_post("/api/workspaces/unregister", handle_workspaces_unregister)
     app.router.add_post("/api/workspaces/archive", handle_workspaces_archive)
@@ -1638,6 +1642,8 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/tabs/terminal/remove", handle_tab_terminal_remove)
     app.router.add_post("/api/tabs/vault-doc", handle_tab_vault_doc_add)
     app.router.add_post("/api/tabs/vault-doc/remove", handle_tab_vault_doc_remove)
+    app.router.add_post("/api/tabs/pin", handle_tab_pin)
+    app.router.add_post("/api/tabs/unpin", handle_tab_unpin)
     app.router.add_get("/ws", handle_ws)
     # Phase 4a: same-origin reverse proxy for CE (:8766) and okstratr
     # (:8767). Must register BEFORE the SPA catch-all.
@@ -1841,8 +1847,11 @@ def build_app(workspace: Path) -> web.Application:
     # this covers the workspace the daemon boots into. Fire-and-forget
     # (startup hooks must not block before the socket binds).
     async def _startup_figures_migration(_app: web.Application) -> None:
-        asyncio.create_task(_migrate_figures(_app, _app["workspace"]))
-        asyncio.create_task(_migrate_legacy_decks(_app, _app["workspace"]))
+        ws: Path = _app["workspace"]
+        if not modestore.wiki_enabled(ws):
+            return
+        asyncio.create_task(_migrate_figures(_app, ws))
+        asyncio.create_task(_migrate_legacy_decks(_app, ws))
     app.on_startup.append(_startup_figures_migration)
 
     # Derived pages and caches the read routes only read. Built once for
