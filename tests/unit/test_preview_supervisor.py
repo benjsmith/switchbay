@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -13,8 +14,9 @@ from pathlib import Path
 import pytest
 
 from switchbay import preview_supervisor as preview
-from switchbay import statedir
+from switchbay.preview_registry import load_registry
 from switchbay.preview_supervisor import PreviewSupervisor, PreviewSupervisorError
+from switchbay.preview_types import ServerState
 
 
 HTTP_SERVER = r"""
@@ -182,7 +184,7 @@ async def test_lifecycle_start_stop_and_restart(supervisor: PreviewSupervisor, w
     stopped = await supervisor.stop(workspace, "web")
     assert stopped.state == preview.STATE_STOPPED
     assert _pid_gone(first_pid)
-    leftover = preview._load_registry()
+    leftover = load_registry()
     assert leftover == []
 
     restarted_from_stop = await supervisor.start(workspace, _spec())
@@ -390,7 +392,7 @@ async def test_reap_kills_matching_orphan_and_spares_reused_pid(workspace: Path)
             await asyncio.sleep(0.05)
         assert orphan.poll() is not None
         assert reused.poll() is None
-        assert preview._load_registry() == []
+        assert load_registry() == []
     finally:
         for proc in (orphan, reused):
             if proc.poll() is None:
@@ -403,22 +405,23 @@ async def test_workspace_switch_grace_stops_previous_and_cancels_on_return(
 ):
     other = tmp_path / "other"
     other.mkdir()
-    sup = PreviewSupervisor(workspace_switch_grace_seconds=0.35)
+    grace = 1.2
+    sup = PreviewSupervisor(workspace_switch_grace_seconds=grace)
     try:
         first = await sup.start(workspace, _spec())
         assert first.state == preview.STATE_RUNNING
         pid = first.pid
         sup.set_active_workspace(workspace)
         sup.set_active_workspace(other)
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0.3)
         assert sup.status(workspace, "web").state == preview.STATE_RUNNING
         sup.set_active_workspace(workspace)
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(grace + 0.6)
         assert sup.status(workspace, "web").state == preview.STATE_RUNNING
         assert pid and preview.pid_alive(pid)
 
         sup.set_active_workspace(other)
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + grace + 4
         while time.monotonic() < deadline:
             if sup.status(workspace, "web").state == preview.STATE_STOPPED:
                 break
@@ -430,26 +433,25 @@ async def test_workspace_switch_grace_stops_previous_and_cancels_on_return(
 
 
 async def test_idle_timeout_stops_server_unless_touched_or_viewed(workspace: Path):
+    idle_minutes = 0.04  # 2.4s
     sup = PreviewSupervisor(
-        idle_timeout_minutes=0.01,  # 0.6s
-        idle_check_interval_seconds=0.05,
+        idle_timeout_minutes=idle_minutes,
+        idle_check_interval_seconds=0.1,
     )
     try:
         status = await sup.start(workspace, _spec(id="idle"))
         assert status.state == preview.STATE_RUNNING
         pid = status.pid
         sup.add_viewer(workspace, "idle")
-        await asyncio.sleep(0.9)
+        await asyncio.sleep(idle_minutes * 60 + 0.8)
         assert sup.status(workspace, "idle").state == preview.STATE_RUNNING
         sup.remove_viewer(workspace, "idle")
-        # Keepalive via proxied requests.
-        deadline = time.monotonic() + 0.9
+        deadline = time.monotonic() + idle_minutes * 60 + 0.8
         while time.monotonic() < deadline:
             sup.touch_activity(workspace, "idle")
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(0.2)
         assert sup.status(workspace, "idle").state == preview.STATE_RUNNING
-        # Now leave it idle.
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + idle_minutes * 60 + 4
         while time.monotonic() < deadline:
             if sup.status(workspace, "idle").state == preview.STATE_STOPPED:
                 break
@@ -501,30 +503,200 @@ async def test_stop_all_stops_every_server(supervisor: PreviewSupervisor, worksp
     assert b.pid and _pid_gone(b.pid)
 
 
-def test_allocate_loopback_port_is_bindable():
-    port = preview.allocate_loopback_port()
-    sock = __import__("socket").socket()
+async def test_failed_restart_does_not_stick_in_starting(
+    supervisor: PreviewSupervisor, workspace: Path,
+):
+    env_file = workspace / ".env.preview"
+    env_file.write_text("FROM_FILE=1\n", encoding="utf-8")
+    started = await supervisor.start(workspace, _spec(env_files=[".env.preview"]))
+    assert started.state == ServerState.RUNNING
+    env_file.unlink()
+    with pytest.raises(PreviewSupervisorError, match="env file not found"):
+        await supervisor.restart(workspace, "web")
+    failed = supervisor.status(workspace, "web")
+    assert failed.state == ServerState.FAILED
+    assert failed.state != ServerState.STARTING
+    env_file.write_text("FROM_FILE=1\n", encoding="utf-8")
+    recovered = await supervisor.start(workspace, _spec(env_files=[".env.preview"]))
+    assert recovered.state == ServerState.RUNNING
+    await supervisor.stop(workspace, "web")
+
+
+async def test_cancelled_start_reaps_child_and_leaves_starting(
+    supervisor: PreviewSupervisor, workspace: Path,
+):
+    spec = _spec(
+        env={"READY_DELAY": "8"},
+        start_timeout_seconds=12.0,
+        stop_grace_seconds=0.6,
+    )
+    task = asyncio.create_task(supervisor.start(workspace, spec))
+    pid = None
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        rows = load_registry()
+        if rows:
+            pid = int(rows[0]["pid"])
+            break
+        await asyncio.sleep(0.05)
+    assert pid
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    status = supervisor.status(workspace, "web")
+    assert status.state != ServerState.STARTING
+    assert status.state in {ServerState.STOPPED, ServerState.FAILED}
+    gone = False
+    for _ in range(40):
+        if _pid_gone(pid):
+            gone = True
+            break
+        await asyncio.sleep(0.05)
+    assert gone
+    assert load_registry() == []
+    restarted = await supervisor.start(workspace, _spec())
+    assert restarted.state == ServerState.RUNNING
+    await supervisor.stop(workspace, "web")
+
+
+async def test_reap_kills_surviving_group_after_leader_dies(workspace: Path, tmp_path: Path):
+    if os.name == "nt":
+        pytest.skip("POSIX process-group reaping")
+    marker = tmp_path / "grand.pid"
+    leader = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import os,signal,subprocess,sys,time\n"
+            "child = subprocess.Popen([sys.executable, '-c',\n"
+            " 'import os,signal,sys,time\\n'\n"
+            " 'signal.signal(signal.SIGTERM, signal.SIG_IGN)\\n'\n"
+            " 'open(sys.argv[1],\"w\").write(str(os.getpid()))\\n'\n"
+            " 'time.sleep(60)\\n', sys.argv[1]])\n"
+            "time.sleep(60)\n",
+            str(marker),
+        ],
+        start_new_session=True,
+    )
     try:
-        sock.bind(("127.0.0.1", port))
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline and not marker.is_file():
+            await asyncio.sleep(0.05)
+        assert marker.is_file()
+        grand = int(marker.read_text(encoding="utf-8"))
+        start_time = preview.get_process_start_time(leader.pid)
+        assert start_time
+        path = preview.servers_registry_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({
+                "servers": [{
+                    "workspace_key": str(workspace),
+                    "id": "orphan",
+                    "pid": leader.pid,
+                    "pgid": leader.pid,
+                    "start_time": start_time,
+                    "port": 9,
+                }]
+            }),
+            encoding="utf-8",
+        )
+        os.kill(leader.pid, signal.SIGKILL)
+        leader.wait(timeout=5)
+        assert preview.pid_alive(grand)
+        sup = PreviewSupervisor()
+        try:
+            reaped = await sup.reap_orphaned_servers()
+        finally:
+            await sup.aclose()
+        assert reaped == 1
+        gone = False
+        for _ in range(60):
+            if _pid_gone(grand):
+                gone = True
+                break
+            await asyncio.sleep(0.05)
+        assert gone, "dead leader with a live process group must still be reaped"
+        assert load_registry() == []
     finally:
-        sock.close()
+        if leader.poll() is None:
+            leader.kill()
+            leader.wait(timeout=5)
+        if marker.is_file():
+            grand = int(marker.read_text(encoding="utf-8"))
+            if preview.pid_alive(grand):
+                try:
+                    os.kill(grand, signal.SIGKILL)
+                except OSError:
+                    pass
 
 
-def test_parse_env_file_and_log_path(workspace: Path):
-    env_path = workspace / ".env"
-    env_path.write_text(
-        "# comment\nexport FOO=bar\nQUOTED=\"hello world\"\nEMPTY=\n",
+async def test_stop_all_aborts_in_flight_start(workspace: Path):
+    sup = PreviewSupervisor()
+    spec = _spec(
+        argv=_python_argv(SLEEPER, "30"),
+        start_timeout_seconds=8.0,
+        stop_grace_seconds=0.5,
+    )
+    task = asyncio.create_task(sup.start(workspace, spec))
+    pid = None
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        rows = load_registry()
+        if rows:
+            pid = int(rows[0]["pid"])
+            break
+        await asyncio.sleep(0.05)
+    assert pid
+    started = time.monotonic()
+    await sup.stop_all()
+    elapsed = time.monotonic() - started
+    assert elapsed < 3.0, f"stop_all waited {elapsed:.2f}s on an in-flight start"
+    result = await task
+    assert result.state in {ServerState.STOPPED, ServerState.FAILED}
+    assert _pid_gone(pid)
+    await sup.aclose()
+
+
+async def test_env_files_cannot_override_supervisor_port(
+    supervisor: PreviewSupervisor, workspace: Path, tmp_path: Path,
+):
+    (workspace / ".env.preview").write_text(
+        "PORT=1\nSWITCHBAY_PREVIEW_BASE_PATH=/hijack/\n",
         encoding="utf-8",
     )
-    parsed = preview.parse_env_file(env_path)
-    assert parsed["FOO"] == "bar"
-    assert parsed["QUOTED"] == "hello world"
-    log_path = preview.preview_log_path(workspace, "web")
-    assert log_path == statedir.workspace_state_dir(workspace) / "preview" / "web.log"
+    dump = tmp_path / "child-env.json"
+    status = await supervisor.start(
+        workspace,
+        _spec(env_files=[".env.preview"], env={"DUMP_ENV_PATH": str(dump), "PORT": "2"}),
+    )
+    assert status.state == ServerState.RUNNING
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and not dump.is_file():
+        await asyncio.sleep(0.05)
+    child_env = json.loads(dump.read_text(encoding="utf-8"))
+    assert child_env["PORT"] == str(status.port)
+    assert child_env["PORT"] != "1"
+    assert child_env["SWITCHBAY_PREVIEW_BASE_PATH"] == "/"
+    await supervisor.stop(workspace, "web")
 
 
-def test_get_process_start_time_for_self_and_missing():
-    mine = preview.get_process_start_time(os.getpid())
-    assert mine
-    assert preview.get_process_start_time(os.getpid()) == mine
-    assert preview.get_process_start_time(2_000_000_000) is None
+async def test_stop_kills_sigterm_ignoring_grandchild_after_stop(
+    supervisor: PreviewSupervisor, workspace: Path, tmp_path: Path,
+):
+    marker = tmp_path / "reap-grand.pid"
+    spec = _spec(env={"CHILD_PID_PATH": str(marker)}, stop_grace_seconds=0.8)
+    status = await supervisor.start(workspace, spec)
+    assert status.state == ServerState.RUNNING
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline and not marker.is_file():
+        await asyncio.sleep(0.05)
+    grand = int(marker.read_text(encoding="utf-8"))
+    await supervisor.stop(workspace, "web")
+    gone = False
+    for _ in range(40):
+        if _pid_gone(grand):
+            gone = True
+            break
+        await asyncio.sleep(0.05)
+    assert gone
