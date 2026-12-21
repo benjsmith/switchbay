@@ -164,6 +164,7 @@ def list_preview_servers(workspace: Path) -> list[dict[str, str]]:
 
     Live Preview origin/supervisor work will populate this list. Until
     then an empty list is the honest default.
+    TODO: migrate this reader to preview.json in local state (PR 7).
     """
     mode = modestore.load(workspace)
     raw = mode.get("preview_servers")

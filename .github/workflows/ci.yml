@@ -227,7 +227,7 @@ jobs:
               raise SystemExit(f"expected 15 passing local voice tests, no skips: {meta}")
           print("local voice: 15/15 (no skips)")
           PY
-      - name: Custom tab target Node tests (8)
+      - name: Custom tab target Node tests (12)
         working-directory: frontend
         run: |
           set -euo pipefail
@@ -244,9 +244,9 @@ jobs:
                   if ln.startswith(f"# {key} "):
                       meta[key] = int(ln.split()[-1])
           bad = any(meta.get(k, 0) for k in ("fail", "skipped", "todo", "cancelled"))
-          if bad or meta.get("pass") != 8 or "1..8" not in lines:
-              raise SystemExit(f"expected 8 passing custom tab target tests, no skips: {meta}")
-          print("custom tab target: 8/8 (no skips)")
+          if bad or meta.get("pass") != 12 or "1..12" not in lines:
+              raise SystemExit(f"expected 12 passing custom tab target tests, no skips: {meta}")
+          print("custom tab target: 12/12 (no skips)")
           PY
       - name: Plot search Node tests (4)
         working-directory: frontend

@@ -5,7 +5,9 @@ import {
   fileBindPayload,
   isCustomTab,
   isHtmlPath,
+  isImagePath,
   isUnboundOrBroken,
+  mapFileLoadResponse,
   normalizeFileTargetPath,
   parseCustomTabTarget,
   previewBindNote,
@@ -98,4 +100,41 @@ test("preview bind helpers and empty-server note", () => {
 test("html paths are detected for read-only preview", () => {
   assert.equal(isHtmlPath("dist/game.html"), true);
   assert.equal(isHtmlPath("notes.md"), false);
+});
+
+test("file load 415 maps images to image and other binaries to unavailable", () => {
+  assert.equal(isImagePath("art/logo.png"), true);
+  assert.deepEqual(mapFileLoadResponse("art/logo.png", 415, { error: "binary file" }), {
+    kind: "image",
+    src: "/api/fs/raw?path=art%2Flogo.png",
+  });
+  assert.deepEqual(mapFileLoadResponse("dist/app.wasm", 415, { error: "binary file" }), {
+    kind: "unavailable",
+    reason: "Cannot preview this file type",
+  });
+});
+
+test("file load 413 maps to unavailable file-too-large", () => {
+  assert.deepEqual(mapFileLoadResponse("dist/big.txt", 413, { error: "file too large" }), {
+    kind: "unavailable",
+    reason: "File too large to preview: `dist/big.txt`",
+  });
+});
+
+test("file load 404 maps to broken file-not-found", () => {
+  assert.deepEqual(mapFileLoadResponse("dist/gone.html", 404, { error: "not found" }), {
+    kind: "broken",
+    reason: "File not found: `dist/gone.html`",
+  });
+});
+
+test("file load 202 maps to syncing instead of empty text", () => {
+  assert.deepEqual(
+    mapFileLoadResponse("docs/readme.md", 202, { path: "docs/readme.md", syncing: true, service: "Dropbox" }),
+    { kind: "syncing", service: "Dropbox" },
+  );
+  assert.deepEqual(
+    mapFileLoadResponse("docs/readme.md", 202, { syncing: true }),
+    { kind: "syncing", service: null },
+  );
 });

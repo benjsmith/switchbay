@@ -113,3 +113,60 @@ export function previewBindPayload(server: string): CustomTabTarget | null {
 export function isHtmlPath(path: string): boolean {
   return /\.html?$/i.test(path);
 }
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|ico|svg)$/i;
+
+export function isImagePath(path: string): boolean {
+  return IMAGE_EXT_RE.test(path);
+}
+
+export function rawFileUrl(path: string): string {
+  return `/api/fs/raw?path=${encodeURIComponent(path)}`;
+}
+
+export type FileTabLoadState =
+  | { kind: "loading" }
+  | { kind: "text"; text: string }
+  | { kind: "image"; src: string }
+  | { kind: "unavailable"; reason: string }
+  | { kind: "syncing"; service: string | null }
+  | { kind: "broken"; reason: string };
+
+/** Map a `/api/file` response onto a bound-file tab load state. */
+export function mapFileLoadResponse(
+  path: string,
+  status: number,
+  body: unknown,
+): FileTabLoadState {
+  const rec = body && typeof body === "object"
+    ? body as Record<string, unknown>
+    : {};
+  if (status === 202 || rec.syncing === true) {
+    const service = typeof rec.service === "string" && rec.service.trim()
+      ? rec.service.trim()
+      : null;
+    return { kind: "syncing", service };
+  }
+  if (status === 404) {
+    return { kind: "broken", reason: `File not found: \`${path}\`` };
+  }
+  if (status === 413) {
+    return {
+      kind: "unavailable",
+      reason: `File too large to preview: \`${path}\``,
+    };
+  }
+  if (status === 415) {
+    if (isImagePath(path)) {
+      return { kind: "image", src: rawFileUrl(path) };
+    }
+    return { kind: "unavailable", reason: "Cannot preview this file type" };
+  }
+  if (status >= 200 && status < 300 && typeof rec.text === "string") {
+    return { kind: "text", text: rec.text };
+  }
+  const err = typeof rec.error === "string" && rec.error.trim()
+    ? rec.error.trim()
+    : `Could not load \`${path}\``;
+  return { kind: "unavailable", reason: err };
+}

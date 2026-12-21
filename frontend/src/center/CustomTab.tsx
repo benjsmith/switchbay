@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import type { TabContext } from "./tabRegistry";
 import type { CustomTabTarget, CustomTabTargetStatus } from "../ws";
-import { isHtmlPath, isUnboundOrBroken, type PreviewServer } from "./customTabTarget";
+import {
+  isHtmlPath,
+  isUnboundOrBroken,
+  mapFileLoadResponse,
+  type FileTabLoadState,
+  type PreviewServer,
+} from "./customTabTarget";
 import UnboundTargetPanel from "./UnboundTargetPanel";
 
 type CustomTabRow = {
@@ -16,7 +22,7 @@ export default function CustomTab({ tab }: TabContext) {
     tab.target_status ?? null,
   );
   const [previewServers, setPreviewServers] = useState<PreviewServer[]>([]);
-  const [fileText, setFileText] = useState<string | null>(null);
+  const [fileLoad, setFileLoad] = useState<FileTabLoadState>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,27 +55,52 @@ export default function CustomTab({ tab }: TabContext) {
   const target = status?.target ?? tab.target;
   const unbound = isUnboundOrBroken({ ...tab, target }, status);
 
+  const loadFile = useCallback(async (path: string, cancelled: () => boolean) => {
+    setFileLoad({ kind: "loading" });
+    try {
+      const r = await fetch(`/api/file?path=${encodeURIComponent(path)}`);
+      let body: unknown = null;
+      try {
+        body = await r.json();
+      } catch {
+        body = null;
+      }
+      if (cancelled()) return;
+      const next = mapFileLoadResponse(path, r.status, body);
+      if (next.kind === "broken") {
+        setStatus({
+          state: "broken",
+          reason: next.reason,
+          target: { type: "file", path },
+        });
+      }
+      setFileLoad(next);
+      if (next.kind === "syncing") {
+        void fetch("/api/file/hydrate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path, kind: "file" }),
+        });
+      }
+    } catch {
+      if (!cancelled()) {
+        setFileLoad({
+          kind: "unavailable",
+          reason: `Could not load \`${path}\``,
+        });
+      }
+    }
+  }, []);
+
   useEffect(() => {
     if (unbound || !target || target.type !== "file") {
-      setFileText(null);
+      setFileLoad({ kind: "loading" });
       return;
     }
     let cancelled = false;
-    void (async () => {
-      try {
-        const r = await fetch(`/api/file?path=${encodeURIComponent(target.path)}`);
-        if (!r.ok) {
-          if (!cancelled) setFileText(null);
-          return;
-        }
-        const body = (await r.json()) as { text?: string };
-        if (!cancelled) setFileText(typeof body.text === "string" ? body.text : "");
-      } catch {
-        if (!cancelled) setFileText(null);
-      }
-    })();
+    void loadFile(target.path, () => cancelled);
     return () => { cancelled = true; };
-  }, [unbound, target]);
+  }, [unbound, target, loadFile]);
 
   const onBind = async (next: CustomTabTarget) => {
     setBusy(true);
@@ -114,37 +145,90 @@ export default function CustomTab({ tab }: TabContext) {
     }
   };
 
-  if (unbound) {
-    return (
-      <UnboundTargetPanel
-        tab={tab}
-        status={status}
-        previewServers={previewServers}
-        busy={busy}
-        error={error}
-        onBind={onBind}
-        onRemove={onRemove}
-      />
+  const recoveryPanel = (heading?: string, reason?: string) => (
+    <UnboundTargetPanel
+      tab={tab}
+      status={status}
+      previewServers={previewServers}
+      busy={busy}
+      error={error}
+      onBind={onBind}
+      onRemove={onRemove}
+      heading={heading}
+      reason={reason}
+    />
+  );
+
+  if (unbound || fileLoad.kind === "broken") {
+    return recoveryPanel(
+      (status?.state === "broken" || fileLoad.kind === "broken")
+        ? "Broken target"
+        : "Unbound target",
+      fileLoad.kind === "broken" ? fileLoad.reason : undefined,
     );
   }
 
   if (target?.type === "file") {
-    if (fileText === null) {
+    if (fileLoad.kind === "loading") {
       return <div className="sy-placeholder"><p>Loading {target.path}…</p></div>;
     }
-    if (isHtmlPath(target.path)) {
+    if (fileLoad.kind === "syncing") {
+      const from = fileLoad.service ? ` from ${fileLoad.service}` : "";
       return (
-        <iframe
-          className="sy-custom-frame"
-          title={tab.title}
-          sandbox="allow-scripts"
-          srcDoc={fileText}
-        />
+        <div className="sy-unbound-panel">
+          <h2>{tab.title}</h2>
+          <p className="sy-unbound-kicker">Syncing</p>
+          <p>
+            Downloading <code>{target.path}</code>{from}…
+          </p>
+          <div className="sy-unbound-actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => { void loadFile(target.path, () => false); }}
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              className="sy-unbound-remove"
+              disabled={busy}
+              onClick={() => { void onRemove(); }}
+            >
+              Remove tab
+            </button>
+          </div>
+        </div>
       );
     }
-    return (
-      <pre className="sy-custom-file">{fileText}</pre>
-    );
+    if (fileLoad.kind === "unavailable") {
+      return recoveryPanel("Cannot preview file", fileLoad.reason);
+    }
+    if (fileLoad.kind === "image") {
+      return (
+        <div className="sy-custom-image-wrap">
+          <img className="sy-custom-image" src={fileLoad.src} alt={target.path} />
+        </div>
+      );
+    }
+    if (fileLoad.kind === "text") {
+      if (isHtmlPath(target.path)) {
+        // srcDoc keeps an opaque origin (sandbox without allow-same-origin).
+        // Relative assets beside the HTML file will not load until the
+        // Live Preview origin lands.
+        return (
+          <iframe
+            className="sy-custom-frame"
+            title={tab.title}
+            sandbox="allow-scripts"
+            srcDoc={fileLoad.text}
+          />
+        );
+      }
+      return (
+        <pre className="sy-custom-file">{fileLoad.text}</pre>
+      );
+    }
   }
 
   if (target?.type === "report") {
@@ -173,15 +257,5 @@ export default function CustomTab({ tab }: TabContext) {
     );
   }
 
-  return (
-    <UnboundTargetPanel
-      tab={tab}
-      status={status}
-      previewServers={previewServers}
-      busy={busy}
-      error={error}
-      onBind={onBind}
-      onRemove={onRemove}
-    />
-  );
+  return recoveryPanel();
 }

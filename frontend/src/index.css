@@ -6033,6 +6033,20 @@ a.sy-source-cite { color: var(--accent-text); }
   font-size: var(--fs-sm);
   white-space: pre-wrap;
 }
+.sy-custom-image-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 16px;
+  overflow: auto;
+  background: var(--bg);
+}
+.sy-custom-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
 
 /* ── Rail ────────────────────────────────────────────────────────── */
 .sy-rail {

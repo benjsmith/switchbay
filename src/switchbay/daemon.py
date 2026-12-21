@@ -440,7 +440,6 @@ from .httpapi.verbs_tabs import (
     handle_custom_tab_add,
     handle_custom_tab_bind,
     handle_custom_tab_remove,
-    _mode_unreadable,
     handle_shell_detect,
     handle_rail_events,
     handle_llm_reset,

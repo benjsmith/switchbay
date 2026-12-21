@@ -17,15 +17,19 @@ type Props = {
   error: string | null;
   onBind: (target: CustomTabTarget) => Promise<void>;
   onRemove: () => Promise<void>;
+  heading?: string;
+  reason?: string;
 };
 
 export default function UnboundTargetPanel({
   tab, status, previewServers, busy, error, onBind, onRemove,
+  heading: headingProp, reason: reasonProp,
 }: Props) {
   const [filePath, setFilePath] = useState("");
   const [fileError, setFileError] = useState<string | null>(null);
-  const reason = unboundReason(tab, status);
-  const heading = status?.state === "broken" ? "Broken target" : "Unbound target";
+  const reason = reasonProp ?? unboundReason(tab, status);
+  const heading = headingProp
+    ?? (status?.state === "broken" ? "Broken target" : "Unbound target");
   const note = previewBindNote(previewServers);
 
   const bindFile = async () => {
