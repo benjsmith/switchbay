@@ -58,11 +58,17 @@ def _mutate_mode(
 
 
 def _core_ids() -> set[str]:
-    return {
+    ids = {
         str(t.get("id"))
         for t in modestore.DEFAULT_MODE.get("tabs", [])
         if isinstance(t, dict) and t.get("id")
     }
+    ids.update(
+        str(t.get("id"))
+        for t in modestore.PLAIN_DEFAULT_MODE.get("tabs", [])
+        if isinstance(t, dict) and t.get("id")
+    )
+    return ids
 
 
 def classify_source(tab: dict[str, Any]) -> str:

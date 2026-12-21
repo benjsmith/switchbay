@@ -53,6 +53,7 @@ def test_plain_folder_resolves_without_writing(tmp_path: Path) -> None:
     assert composed["workspace_kind"] == "plain"
     assert composed["wiki"]["enabled"] is False
     assert WIKI_TAB_IDS.isdisjoint(_tab_ids(composed))
+    assert _tab_ids(composed)[0] == "overview"
     assert "projects" in _tab_ids(composed)
     assert "agents" in _tab_ids(composed)
     assert _workspace_files(ws) == before
@@ -235,6 +236,7 @@ async def test_api_add_plain_folder_writes_nothing_inside(
     assert mode["workspace_kind"] == "plain"
     assert mode["wiki"]["enabled"] is False
     assert WIKI_TAB_IDS.isdisjoint(_tab_ids(mode))
+    assert _tab_ids(mode)[0] == "overview"
     assert _workspace_files(plain) == before
     assert not (plain / "wiki").exists()
     assert not (plain / ".workbench").exists()

@@ -117,30 +117,31 @@ def set_choice(
     """Persist choice. ``provider=None`` or empty clears the modality."""
     if modality not in MODALITIES:
         raise ValueError(f"unknown modality {modality!r}")
-    data = app_settings.load()
-    media = data.get("media")
-    if not isinstance(media, dict):
-        media = {}
-    media = dict(media)
     pid = (provider or "").strip()
-    if not pid:
-        media.pop(modality, None)
-        data["media"] = media
-        app_settings.save(data)
-        return None
-    if pid not in CATALOG or modality not in CATALOG[pid]:
+    if pid and (pid not in CATALOG or modality not in CATALOG[pid]):
         raise ValueError(
             f"provider {pid!r} does not support {modality}"
         )
-    models = CATALOG[pid][modality]
+    models = CATALOG[pid][modality] if pid else []
     mid = (model or "").strip() or (models[0] if models else "")
-    if mid and mid not in models:
+    if mid and models and mid not in models:
         # Allow forward-compat ids the user pastes later; still persist.
         pass
-    media[modality] = {"provider": pid, "model": mid}
-    data["media"] = media
-    app_settings.save(data)
-    return {"provider": pid, "model": mid}
+
+    def mutate(data: dict) -> dict[str, str] | None:
+        media = data.get("media")
+        if not isinstance(media, dict):
+            media = {}
+        media = dict(media)
+        if not pid:
+            media.pop(modality, None)
+            data["media"] = media
+            return None
+        media[modality] = {"provider": pid, "model": mid}
+        data["media"] = media
+        return {"provider": pid, "model": mid}
+
+    return app_settings.update(mutate)
 
 
 def provider_has_key(provider_id: str) -> bool:
