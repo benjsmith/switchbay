@@ -382,6 +382,11 @@ def _compose_mode(workspace: Path) -> dict[str, Any]:
                 for key, value in project_kg.public_status(workspace).items()
                 if key != "enabled"
             },
+            **(
+                {"sources": mode["wiki"]["sources"]}
+                if isinstance(mode.get("wiki"), dict) and "sources" in mode["wiki"]
+                else {}
+            ),
         },
         "unpinned_wiki_tabs": unpinned_wiki_tabs,
     }
