@@ -252,6 +252,38 @@ def shared_wiki_enabled(workspace: Path) -> bool:
     return bool(marker and marker.get("wiki_enabled") is True)
 
 
+def backfill_legacy_wiki_enabled(
+    workspace: Path, data: dict[str, Any] | None = None,
+) -> bool:
+    """Write ``wiki_enabled: true`` onto a v0.43.0 marker that omitted the key.
+
+    v0.43.0 wrote ``companion.json`` only after a successful Enable, but
+    without the flag. A workspace whose own ``mode.json`` already has
+    ``wiki.enabled: true`` is the upgrade signal. Folder existence is
+    not used.
+    """
+    resolved = _resolve(workspace)
+    if is_in_repo_wiki_workspace(resolved):
+        return False
+    raw = data if data is not None else modestore._read_raw(resolved)
+    if modestore._explicit_wiki_enabled(raw) is not True:
+        return False
+    wrote = False
+    for marker in _companion_marker_paths(resolved):
+        if not marker.is_file():
+            continue
+        try:
+            payload = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(payload, dict) or "wiki_enabled" in payload:
+            continue
+        payload["wiki_enabled"] = True
+        atomicio.write_json_atomic(marker, payload)
+        wrote = True
+    return wrote
+
+
 def write_shared_wiki_enabled(workspace: Path, enabled: bool) -> None:
     """Persist the repo-level Wiki flag after a successful enable or disable.
 

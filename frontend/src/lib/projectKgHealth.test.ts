@@ -293,3 +293,36 @@ test("Check now reports a timeout instead of claiming the page updated", async (
   assert.equal(result.error, "Health pass still running");
   assert.equal(result.reloaded, false);
 });
+
+test("Check now reports a page-state fetch failure instead of claiming Updated", async () => {
+  const fetchImpl = (async (url: string) => {
+    const href = String(url);
+    if (href === PROJECT_KG_CHECK_NOW_URL) {
+      return new Response(JSON.stringify({ ok: true, started: true, running: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (href === PROJECT_KG_HEALTH_STATUS_URL) {
+      return new Response(JSON.stringify({ running: false }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ error: "unavailable" }), {
+      status: 503,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  const result = await refreshAfterCheckNow({
+    page: "preview.md",
+    fetchImpl,
+    intervalMs: 1,
+    sleep: async () => {},
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "HTTP 503");
+  assert.equal(result.pageState, null);
+});

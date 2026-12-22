@@ -633,3 +633,58 @@ def test_disable_wiki_on_main_is_respected_by_worktrees(tmp_path: Path) -> None:
     _git(main, "worktree", "add", "-b", "fresh", str(fresh))
     assert modestore.wiki_enabled(fresh) is False
     assert project_kg.public_status(fresh)["enabled"] is False
+
+
+def _write_legacy_v043_marker(workspace: Path) -> Path:
+    marker = project_kg.default_state_store(workspace) / "companion.json"
+    payload = json.loads(marker.read_text(encoding="utf-8"))
+    payload.pop("wiki_enabled", None)
+    marker.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    assert "wiki_enabled" not in json.loads(marker.read_text(encoding="utf-8"))
+    return marker
+
+
+def test_legacy_v043_marker_backfills_and_worktree_inherits(tmp_path: Path) -> None:
+    main = _init_repo(
+        tmp_path / "legacy-main",
+        origin="git@github.com:Org/Repo.git",
+    )
+    project_kg.prepare_store(main)
+    project_kg.record_wiki_store(main, enabled=True)
+    marker = _write_legacy_v043_marker(main)
+
+    other = tmp_path / "legacy-feature"
+    _git(main, "worktree", "add", "-b", "feature", str(other))
+    assert modestore.wiki_enabled(other) is False
+
+    modestore.load(main)
+    saved = json.loads(marker.read_text(encoding="utf-8"))
+    assert saved.get("wiki_enabled") is True
+    assert modestore.wiki_enabled(main) is True
+    assert modestore.wiki_enabled(other) is True
+    assert project_kg.public_status(other)["enabled"] is True
+
+
+def test_legacy_v043_marker_disable_turns_worktrees_off(tmp_path: Path) -> None:
+    main = _init_repo(
+        tmp_path / "legacy-disable",
+        origin="git@github.com:Org/Repo.git",
+    )
+    project_kg.prepare_store(main)
+    project_kg.record_wiki_store(main, enabled=True)
+    marker = _write_legacy_v043_marker(main)
+    modestore.load(main)
+
+    inheriting = tmp_path / "legacy-inherit"
+    _git(main, "worktree", "add", "-b", "inherit", str(inheriting))
+    assert modestore.wiki_enabled(inheriting) is True
+
+    modestore.set_wiki_enabled(main, False)
+    saved = json.loads(marker.read_text(encoding="utf-8"))
+    assert saved.get("wiki_enabled") is False
+    assert modestore.wiki_enabled(main) is False
+    assert modestore.wiki_enabled(inheriting) is False
+
+    fresh = tmp_path / "legacy-fresh"
+    _git(main, "worktree", "add", "-b", "fresh", str(fresh))
+    assert modestore.wiki_enabled(fresh) is False

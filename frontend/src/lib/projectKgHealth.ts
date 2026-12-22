@@ -229,8 +229,16 @@ export async function refreshAfterCheckNow(opts: {
   if (startedPage) {
     try {
       pageState = await fetchPageCurrentState(startedPage, fetchImpl);
-    } catch {
-      pageState = null;
+    } catch (err) {
+      return {
+        ok: false,
+        started: posted.started,
+        error: err instanceof Error ? err.message : "Could not refresh Current State",
+        pageState: null,
+        reloaded: false,
+        reloadPrompt: false,
+        discarded: false,
+      };
     }
   }
   if (opts.isActive && !opts.isActive()) {

@@ -72,6 +72,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import threading
 import weakref
 from collections.abc import Callable
@@ -80,6 +81,8 @@ from typing import Any
 
 from . import atomicio
 from . import statedir
+
+log = logging.getLogger(__name__)
 
 
 DIFFICULTIES = ("trivial", "normal", "hard")
@@ -252,6 +255,8 @@ def resolve_workspace_kind(
     enabled = _explicit_wiki_enabled(data)
     kind = _explicit_workspace_kind(data)
     if enabled is not None:
+        if enabled:
+            _backfill_legacy_companion_wiki(workspace, data)
         return (WORKSPACE_KIND_WIKI if enabled else WORKSPACE_KIND_PLAIN), enabled
     if kind == WORKSPACE_KIND_WIKI:
         return WORKSPACE_KIND_WIKI, True
@@ -262,6 +267,17 @@ def resolve_workspace_kind(
     if kind is not None:
         return kind, kind == WORKSPACE_KIND_WIKI
     return WORKSPACE_KIND_PLAIN, False
+
+
+def _backfill_legacy_companion_wiki(
+    workspace: Path, data: dict[str, Any] | None = None,
+) -> None:
+    from . import project_kg
+
+    try:
+        project_kg.backfill_legacy_wiki_enabled(workspace, data)
+    except (OSError, ValueError, TypeError, project_kg.ProjectKgError) as exc:
+        log.warning("could not backfill companion wiki_enabled for %s: %s", workspace, exc)
 
 
 def _inherit_companion_wiki(
@@ -631,8 +647,11 @@ def _sync_shared_companion_wiki(workspace: Path, enabled: bool) -> None:
 
     try:
         project_kg.write_shared_wiki_enabled(workspace, enabled)
-    except (OSError, ValueError, TypeError, project_kg.ProjectKgError):
-        return
+    except (OSError, ValueError, TypeError, project_kg.ProjectKgError) as exc:
+        log.warning(
+            "could not sync shared companion wiki_enabled=%s for %s: %s",
+            enabled, workspace, exc,
+        )
 
 
 def pin_core_tab(workspace: Path, tab_id: str) -> dict[str, Any] | None:
