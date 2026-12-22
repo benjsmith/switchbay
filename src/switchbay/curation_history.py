@@ -94,7 +94,8 @@ def _is_wiki_md(rel: str) -> bool:
 
 
 def _wiki_dir(workspace: Path) -> Path:
-    return workspace / "wiki"
+    from . import project_kg
+    return project_kg.wiki_root(workspace)
 
 
 async def _run_git(

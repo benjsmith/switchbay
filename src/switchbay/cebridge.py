@@ -136,14 +136,31 @@ def graph_availability(workspace: Path) -> dict[str, bool]:
     }
 
 
+def _ce_workspace(workspace: Path) -> Path:
+    """Coding workspaces with companion Wiki resolve to the shared store."""
+    from . import project_kg
+    try:
+        return project_kg.ce_workspace(Path(workspace))
+    except project_kg.ProjectKgError:
+        return Path(workspace)
+
+
+def _bundle_dir(workspace: Path) -> Path:
+    cache = Path.home() / ".cache" / "curiosity-engine" / "wiki-view"
+    return cache / Path(workspace).name
+
+
+def _wiki_present(workspace: Path) -> bool:
+    return (Path(workspace) / "wiki").is_dir()
+
+
 def output_dir(workspace: Path) -> Path:
     """Where viewer.sh writes the bundle for this workspace."""
-    cache = Path.home() / ".cache" / "curiosity-engine" / "wiki-view"
-    return cache / workspace.name
+    return _bundle_dir(_ce_workspace(workspace))
 
 
 def has_wiki(workspace: Path) -> bool:
-    return (workspace / "wiki").is_dir()
+    return _wiki_present(_ce_workspace(workspace))
 
 
 def _ce_python_pin() -> str:
@@ -151,7 +168,7 @@ def _ce_python_pin() -> str:
 
 
 def _workspace_venv_python(workspace: Path) -> Path | None:
-    ws = Path(workspace)
+    ws = _ce_workspace(workspace)
     for rel in (
         Path(".venv") / "bin" / "python",
         Path(".venv") / "bin" / "python3",
@@ -311,7 +328,7 @@ async def ensure_pinned_venv(workspace: Path) -> tuple[bool, str]:
     install into. We create/rebuild the venv with `uv venv --python
     3.13` first so setup.sh only has to `uv pip install kuzu`.
     """
-    ws = Path(workspace)
+    ws = _ce_workspace(workspace)
     _write_workspace_python_pin(ws)
     ver = workspace_venv_version(ws)
     if ver is not None and not venv_python_too_new(ver):
@@ -355,6 +372,9 @@ async def setup(workspace: Path) -> tuple[bool, str]:
     Pins the workspace venv to Python 3.13 so kuzu can install.
     """
     from . import admin_policy
+    if not workspace.is_dir():
+        return False, f"workspace path is not a directory: {workspace}"
+    workspace = _ce_workspace(workspace)
     if not workspace.is_dir():
         return False, f"workspace path is not a directory: {workspace}"
     workspace = workspace.resolve(strict=True)
@@ -473,6 +493,7 @@ def read_cached(
 
     Returns None when no cached build is on disk yet OR the file
     parses badly OR the workspace has no wiki/."""
+    workspace = _ce_workspace(workspace)
     if not has_wiki(workspace):
         return None
     data_path = output_dir(workspace) / "data.json"
@@ -506,6 +527,7 @@ def enrich_from_disk(workspace: Path, data: dict[str, Any]) -> dict[str, int]:
     by ``/api/graph/data``.
     """
     from . import wiki_sync
+    workspace = _ce_workspace(workspace)
     decks_n = int(inject_deck_nodes(workspace, data) or 0)
     pages_n = int(wiki_sync.inject_on_disk_pages(workspace, data) or 0)
     _override_palette(data)
@@ -521,7 +543,7 @@ def has_workspace_venv(workspace: Path) -> bool:
     nodes-only (0 edges). Used as a self-heal guard after migrate
     (which deliberately skips `.venv`) and for any env-less wiki.
     """
-    ws = Path(workspace)
+    ws = _ce_workspace(workspace)
     # Common layouts: plain `.venv/bin/python` (Unix) and
     # `.venv/Scripts/python.exe` (Windows). Presence of either is enough
     # to attempt the build; if kuzu is still missing, viewer.sh fails
@@ -549,7 +571,7 @@ async def ensure_venv(workspace: Path) -> tuple[bool, str]:
 
 def graph_db_path(workspace: Path) -> Path:
     """CE's kuzu graph for this workspace."""
-    return workspace / ".curator" / "graph.kuzu"
+    return _ce_workspace(workspace) / ".curator" / "graph.kuzu"
 
 
 def _scrubbed_env() -> dict[str, str]:
@@ -933,6 +955,7 @@ async def graph_rebuild(workspace: Path) -> tuple[bool, str]:
     Idempotent — CE skips when the graph is newer than every page.
     Fail-soft: returns (ok, output) and never raises.
     """
+    workspace = _ce_workspace(workspace)
     if not has_wiki(workspace):
         return False, "no wiki/ in workspace"
     script = ce_root() / "scripts" / "graph.py"
@@ -968,6 +991,7 @@ async def build(
     edges are emitted. Migrate excludes `.venv` by design; this is the
     self-heal path for that (and any other env-less wiki).
     """
+    workspace = _ce_workspace(workspace)
     if not has_wiki(workspace):
         return None
     render_py = ce_root() / "scripts" / "wiki_render.py"
@@ -1201,6 +1225,7 @@ def inject_deck_nodes(workspace: Path, data: dict[str, Any]) -> int:
     live at `wiki/analyses/<slug>.md` with a `[deck]` title. Render-
     time only; never rewrites disk. Returns the number of nodes added
     or updated."""
+    workspace = _ce_workspace(workspace)
     wiki = workspace / "wiki"
     if not wiki.is_dir() or not isinstance(data, dict):
         return 0

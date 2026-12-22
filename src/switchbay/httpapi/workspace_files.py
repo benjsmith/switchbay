@@ -22,6 +22,7 @@ from switchbay import file_state
 from switchbay import fileops
 from switchbay import modestore
 from switchbay import packstore
+from switchbay import project_kg
 from switchbay import protocol
 from switchbay import statedir
 from switchbay import tab_targets
@@ -374,6 +375,18 @@ def _compose_mode(workspace: Path) -> dict[str, Any]:
         "workspace_kind": mode.get("workspace_kind") or (
             modestore.WORKSPACE_KIND_WIKI if wiki_on else modestore.WORKSPACE_KIND_PLAIN
         ),
-        "wiki": {"enabled": wiki_on},
+        "wiki": {
+            "enabled": wiki_on,
+            **{
+                key: value
+                for key, value in project_kg.public_status(workspace).items()
+                if key != "enabled"
+            },
+            **(
+                {"sources": mode["wiki"]["sources"]}
+                if isinstance(mode.get("wiki"), dict) and "sources" in mode["wiki"]
+                else {}
+            ),
+        },
         "unpinned_wiki_tabs": unpinned_wiki_tabs,
     }

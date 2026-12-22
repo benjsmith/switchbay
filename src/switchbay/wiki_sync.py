@@ -61,8 +61,13 @@ def _display_title(title: str) -> str:
     return _PREFIX.sub("", (title or "").strip().strip('"').strip("'")).strip()
 
 
+def _wiki_dir(workspace: Path) -> Path:
+    from . import project_kg
+    return project_kg.wiki_root(workspace)
+
+
 def _iter_wiki_md(workspace: Path) -> list[Path]:
-    wiki = workspace / "wiki"
+    wiki = _wiki_dir(workspace)
     if not wiki.is_dir():
         return []
     out: list[Path] = []
@@ -74,7 +79,7 @@ def _iter_wiki_md(workspace: Path) -> list[Path]:
 
 
 def page_id_for(workspace: Path, md: Path) -> str | None:
-    wiki = workspace / "wiki"
+    wiki = _wiki_dir(workspace)
     try:
         rel = md.resolve().relative_to(wiki.resolve())
     except ValueError:
@@ -103,7 +108,7 @@ def _page_meta(text: str) -> tuple[str, str]:
 
 def catalog(workspace: Path) -> list[dict[str, str]]:
     """Every wiki page as {id, path, stem, title, display, type}."""
-    wiki = workspace / "wiki"
+    wiki = _wiki_dir(workspace)
     out: list[dict[str, str]] = []
     for md in _iter_wiki_md(workspace):
         pid = page_id_for(workspace, md)
@@ -201,7 +206,7 @@ def prune_missing_pages(workspace: Path, data: dict[str, Any]) -> int:
     """
     if not isinstance(data, dict):
         return 0
-    wiki = workspace / "wiki"
+    wiki = _wiki_dir(workspace)
     if not wiki.is_dir():
         return 0
     pages = data.get("pages")
@@ -282,7 +287,7 @@ def inject_on_disk_pages(workspace: Path, data: dict[str, Any]) -> int:
         stem_to_id.setdefault(Path(rec["path"]).stem.casefold(), rec["id"])
 
     changed = 0
-    wiki = workspace / "wiki"
+    wiki = _wiki_dir(workspace)
     for rec in catalog(workspace):
         pid = rec["id"]
         md = wiki / rec["path"]
@@ -438,11 +443,13 @@ def wire_new_page(workspace: Path, rel: str) -> dict[str, Any]:
     not invent facts — only wraps text that is already there.
     """
     rel = (rel or "").strip().lstrip("/")
+    from . import project_kg
+    ce_ws = project_kg.ce_workspace(workspace)
     if rel.startswith("wiki/"):
-        path = workspace / rel
+        path = ce_ws / rel
         wiki_rel = rel[5:]
     else:
-        path = workspace / "wiki" / rel
+        path = _wiki_dir(workspace) / rel
         wiki_rel = rel
     if not path.is_file() or ".." in Path(wiki_rel).parts:
         return {"ok": False, "error": f"not a wiki page: {rel}"}
@@ -473,7 +480,7 @@ def wire_new_page(workspace: Path, rel: str) -> dict[str, Any]:
     self_display = _display_title(self_title) or Path(wiki_rel).stem.replace("-", " ")
     self_stem = Path(wiki_rel).stem
     inbound = 0
-    wiki = workspace / "wiki"
+    wiki = _wiki_dir(workspace)
     rec_needles = [
         (n, self_stem)
         for n in (self_display, self_stem.replace("-", " "), self_stem)

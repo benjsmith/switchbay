@@ -15,6 +15,7 @@ import logging
 from aiohttp import web
 from switchbay import cebridge
 from switchbay import conversations
+from switchbay import project_kg
 from switchbay import protocol
 from switchbay import tabstore
 
@@ -81,14 +82,29 @@ async def _handle_setup_wiki(
     the viewer, then dispatches the curator agent to ingest any raw
     sources in `vault/` (which the agent CAN do via the CE skill)."""
     workspace: Path = app["workspace"]
+    companion = not project_kg.is_in_repo_wiki_workspace(workspace)
+    setup_target = workspace
+    if companion:
+        try:
+            setup_target = await asyncio.to_thread(project_kg.prepare_store, workspace)
+        except project_kg.ProjectKgError as exc:
+            await _daemon_ns._broadcast(app, protocol.notice(
+                f"Wiki setup failed: {exc}", kind="error",
+            ))
+            return
     await _daemon_ns._broadcast(app, protocol.notice(
         "Setting up a curiosity-engine wiki (running setup.sh)…", kind="chat",
     ))
-    ok, output = await cebridge.setup(workspace)
+    ok, output = await cebridge.setup(setup_target)
     if ok:
         from switchbay import modestore
         try:
-            await asyncio.to_thread(modestore.set_wiki_enabled, workspace, True)
+            if companion:
+                await asyncio.to_thread(
+                    project_kg.record_wiki_store, workspace, enabled=True,
+                )
+            else:
+                await asyncio.to_thread(modestore.set_wiki_enabled, workspace, True)
         except modestore.ModeFileUnreadable as exc:
             await _daemon_ns._broadcast(app, protocol.notice(
                 f"Wiki setup wrote files but mode.json is unreadable: {exc.path}",
@@ -105,7 +121,7 @@ async def _handle_setup_wiki(
     await _handle_rescan(app, ws)
     # If there are raw sources to ingest, kick the curator (agent work,
     # not shell work — the agent can drive the CE skill here).
-    vault = workspace / "vault"
+    vault = project_kg.vault_root(workspace)
     has_sources = vault.is_dir() and any(p.is_file() for p in vault.rglob("*"))
     if has_sources:
         prompt = (

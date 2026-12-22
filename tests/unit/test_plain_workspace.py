@@ -280,7 +280,10 @@ async def test_api_mode_wiki_toggle_and_pin(home: Path, monkeypatch) -> None:
             assert body["workspace_kind"] == "wiki"
             mode = await (await client.get("/api/mode")).json()
             assert WIKI_TAB_IDS <= set(_tab_ids(mode))
-            assert (ws / "wiki" / "index.md").is_file()
+            assert not (ws / "wiki").exists()
+            store = Path(body["project_kg"]["path"])
+            assert (store / "wiki" / "index.md").is_file()
+            assert store != ws
 
             disabled = await client.post(
                 "/api/workspaces/wiki", json={"enabled": False},
@@ -291,7 +294,8 @@ async def test_api_mode_wiki_toggle_and_pin(home: Path, monkeypatch) -> None:
             assert body["workspace_kind"] == "plain"
             mode = await (await client.get("/api/mode")).json()
             assert WIKI_TAB_IDS.isdisjoint(_tab_ids(mode))
-            assert (ws / "wiki" / "index.md").read_text(encoding="utf-8") == "# Wiki\n"
+            assert (store / "wiki" / "index.md").read_text(encoding="utf-8") == "# Wiki\n"
+            assert not (ws / "wiki").exists()
             assert (ws / "notes.txt").is_file()
 
 
