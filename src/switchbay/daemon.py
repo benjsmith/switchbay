@@ -441,6 +441,13 @@ from .httpapi.llm_http import (
     handle_llm_refresh_models,
 )
 
+from .httpapi.saved_prompts import (
+    handle_prompts,
+    handle_prompts_expand,
+    handle_prompts_file_get,
+    handle_prompts_file_save,
+    handle_prompts_ensure,
+)
 from .httpapi.verbs_tabs import (
     handle_verbs,
     _detect_shellish,
@@ -1687,6 +1694,11 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     app.router.add_post("/api/desks/{desk_id}/dismiss", handle_desks_dismiss)
     app.router.add_post("/api/fs/hydrate", handle_fs_hydrate)
     app.router.add_get("/api/verbs", handle_verbs)
+    app.router.add_get("/api/prompts", handle_prompts)
+    app.router.add_get("/api/prompts/expand", handle_prompts_expand)
+    app.router.add_get("/api/prompts/file", handle_prompts_file_get)
+    app.router.add_post("/api/prompts/file", handle_prompts_file_save)
+    app.router.add_post("/api/prompts/ensure", handle_prompts_ensure)
     app.router.add_get("/api/shell/detect", handle_shell_detect)
     app.router.add_post("/api/tabs/scope", handle_tab_scope)
     app.router.add_post("/api/tabs/terminal", handle_tab_terminal_add)

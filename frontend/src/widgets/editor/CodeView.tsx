@@ -161,7 +161,7 @@ const EXT_LANG: Record<string, CodeLanguage> = {
   ".jsx": "javascript",
   ".ts": "typescript", ".tsx": "typescript",
   ".html": "html", ".htm": "html",
-  ".json": "json", ".jsonl": "json", ".geojson": "json",
+  ".json": "json", ".jsonl": "plain", ".geojson": "json",
   ".rs": "rust",
   ".go": "go",
   ".swift": "swift",

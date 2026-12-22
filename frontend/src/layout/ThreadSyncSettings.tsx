@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { lockedUrl, statusReason, type SyncStatus } from "../lib/threadShare";
+import SettingsMoreInfo from "./SettingsMoreInfo";
 
 function backendLabel(name: string): string {
   if (name === "e2ee") return "End-to-end encrypted";
@@ -8,7 +9,7 @@ function backendLabel(name: string): string {
   return name;
 }
 
-export default function ThreadSyncSettings({ open }: { open: boolean }) {
+export default function ThreadSyncSettings({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [url, setUrl] = useState("");
   const [backend, setBackend] = useState("e2ee");
@@ -60,10 +61,26 @@ export default function ThreadSyncSettings({ open }: { open: boolean }) {
     <section className="sy-settings-section">
       <h3 className="sy-settings-h">Thread sharing</h3>
       <p className="sy-settings-blurb">
-        Shared threads sync through a server you run, or through an
-        enterprise backend. Message text and files are encrypted on
-        this machine before they are uploaded. Tool calls stay here
-        unless you share a trace.
+        Sharing lets collaborators work together on a shared thread.
+        Messages and files are encrypted on this machine before they
+        leave. To enable it, paste the URL of a sync server on a shared
+        network such as Tailscale, or start your own sync server and
+        share an invite link with collaborators. Then choose Share on
+        the thread bar.
+      </p>
+      <SettingsMoreInfo section="sharing" onClose={onClose} />
+      <p className="sy-settings-help">
+        Saved prompts, including this help, live in one JSONL file.{" "}
+        <button
+          type="button"
+          className="sy-settings-more-btn"
+          onClick={() => {
+            onClose();
+            window.dispatchEvent(new CustomEvent("sy:open-prompts-file"));
+          }}
+        >
+          Open saved prompts
+        </button>
       </p>
       {reason && <p className="sy-share-note">{reason}</p>}
       <div className="sy-settings-fields">

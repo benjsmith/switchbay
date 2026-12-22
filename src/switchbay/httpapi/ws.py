@@ -16,6 +16,7 @@ import logging
 from aiohttp import WSMsgType
 from aiohttp import web
 from switchbay import commands
+from switchbay import saved_prompts
 from switchbay import html_decks
 from switchbay import library
 from switchbay import llmgateway
@@ -743,6 +744,34 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                         if verb is not None:
                             asyncio.create_task(
                                 _daemon_ns._dispatch_verb(request.app, ws, verb, sargs)
+                            )
+                            continue
+                        if sname.lower() == "prompts":
+                            result = await asyncio.to_thread(
+                                saved_prompts.run_slash, sargs,
+                            )
+                            excerpt = f"/prompts {sargs}".rstrip()
+                            _daemon_ns._log_event(
+                                request.app, "slash", excerpt,
+                                source="rail", actor="user",
+                                payload={"parsed": parsed, "saved_prompt": True},
+                            )
+                            if not result.get("ok"):
+                                await ws.send_json(protocol.notice(
+                                    str(result.get("error") or "could not run /prompts"),
+                                    kind="slash",
+                                    thread_id=request.app.get("thread_id"),
+                                ))
+                                continue
+                            t = asyncio.create_task(_daemon_ns._dispatch_chat(
+                                request.app, ws,
+                                str(result["prompt"]),
+                                input_excerpt=excerpt[:120],
+                                command="prompts",
+                                command_template=str(result["prompt"]),
+                            ))
+                            t.add_done_callback(
+                                _daemon_ns._make_dispatch_error_surface(request.app, ws),
                             )
                             continue
                         # User-defined commands (.workbench/commands/ +

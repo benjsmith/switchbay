@@ -7,6 +7,7 @@ import { getFocusedThreadId } from "../lib/focusedThread";
 import { ExclusionRules, PresidioSetting } from "./LeakageControls";
 import LocalVoicePanel from "./LocalVoicePanel";
 import ThreadSyncSettings from "./ThreadSyncSettings";
+import SettingsMoreInfo from "./SettingsMoreInfo";
 import OrchModelAllowlist from "../widgets/agents/OrchModelAllowlist";
 import { refreshEmbedSettings } from "../widgets/embed/useProxiedSkillEmbeds";
 import { wikiEnabled, wikiToggleBody } from "../lib/wikiMode";
@@ -487,8 +488,10 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           {feat(info, "media_generation") && (
             <MediaPanel open={open} />
           )}
+          <SettingsMoreInfo section="models" onClose={onClose} />
           <h2 className="sy-settings-group" id="sy-settings-voice">Voice</h2>
           <LocalVoicePanel open={open} downloadAllowed={feat(info, "local_voice_download")} />
+          <SettingsMoreInfo section="voice" onClose={onClose} />
           <h2 className="sy-settings-group" id="sy-settings-agents">Agents and tools</h2>
           <PiHarnessPanel
             open={open}
@@ -513,6 +516,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           <PermissionsPanel open={open} />
           <OrchestrationPolicyPanel open={open} />
           <AutoModelAllowlistPanel open={open} />
+          <SettingsMoreInfo section="agents" onClose={onClose} />
           <h2 className="sy-settings-group" id="sy-settings-workspace">Workspace</h2>
           <WorkspacesHomePanel open={open} />
           <CuratorPanel open={open} />
@@ -523,12 +527,14 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           {feat(info, "watch_folders") && (
             <WatchFoldersPanel open={open} />
           )}
+          <SettingsMoreInfo section="workspace" onClose={onClose} />
           <h2 className="sy-settings-group" id="sy-settings-sharing">Sharing and history</h2>
-          <ThreadSyncSettings open={open} />
+          <ThreadSyncSettings open={open} onClose={onClose} />
           {feat(info, "comms_streams") && (
             <StreamsPanel open={open} />
           )}
           <HistoryPanel open={open} />
+          <SettingsMoreInfo section="sharing" onClose={onClose} />
           <ThrustersEgg open={open} onClose={onClose} />
         </div>
         <div className="sy-confirm-actions sy-settings-footer">

@@ -126,11 +126,18 @@ box, and you send it yourself.
 
 ## Set a server
 
-Sharing stays off until a server URL is saved.
+Sharing stays off until a server URL is saved. Sharing lets
+collaborators work together on a shared thread.
 
-1. Run a sync server (below).
-2. In Settings → Thread sharing, set the server URL and save.
-3. On the thread bar, choose Share, then Share this thread.
+1. Run a sync server (below), or use one already reachable on a
+   shared network such as Tailscale.
+2. In Settings → Thread sharing, paste the server URL and save.
+3. On the thread bar, choose Share, then Share this thread. Share
+   an invite link with collaborators who are not already in the
+   server directory.
+
+Settings → Thread sharing → **more info** opens a rail thread that
+asks for this page at the installed version's docs tag.
 
 The Share button stays off the rail when an admin file sets
 `features.thread_sharing` to false, unless that thread is already
