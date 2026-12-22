@@ -321,15 +321,22 @@ def test_enterprise_on_device_residency_refuses_copilot(tmp_path: Path, monkeypa
     assert ok["ok"] is True
 
 
-def test_ingestion_job_refuses_code_paths(tmp_path: Path) -> None:
+def test_ingestion_job_skips_code_paths_and_keeps_valid_docs(tmp_path: Path) -> None:
     ws = _wiki_ws(tmp_path)
-    with pytest.raises(pks.IngestionPolicyError, match="never ingested"):
-        pks.authorize_ingestion_job(
-            ws,
-            provider="anthropic",
-            model="claude-sonnet-4-6",
-            paths=["vault/notes.md", "src/app.py"],
-        )
+    (ws / "vault").mkdir()
+    (ws / "vault" / "notes.md").write_text("contract notes\n", encoding="utf-8")
+    (ws / "src").mkdir()
+    (ws / "src" / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    result = pks.authorize_ingestion_job(
+        ws,
+        provider="anthropic",
+        model="claude-sonnet-4-6",
+        paths=["vault/notes.md", "src/app.py"],
+    )
+    assert result["ok"] is True
+    assert result["accepted_paths"] == ["vault/notes.md"]
+    assert len(result["refused_paths"]) == 1
+    assert result["refused_paths"][0]["code_file"] is True
 
 
 def test_denied_model_fails_closed(tmp_path: Path, monkeypatch) -> None:
@@ -450,3 +457,155 @@ async def test_http_unreadable_mode_json_is_409(tmp_path: Path) -> None:
             )
             assert patched.status == 409
     assert path.read_text(encoding="utf-8") == "{not json"
+
+
+def test_symlink_to_code_is_refused(tmp_path: Path) -> None:
+    target = tmp_path / "app.py"
+    target.write_text("print('hi')\n", encoding="utf-8")
+    link = tmp_path / "notes.md"
+    link.symlink_to(target)
+    assert pks.is_code_file(link) is True
+    verdict = pks.classify_ingestion_candidate(link, source="local_docs")
+    assert verdict["ingest_as_content"] is False
+    assert verdict["code_file"] is True
+
+
+def test_code_named_symlink_to_doc_is_refused(tmp_path: Path) -> None:
+    target = tmp_path / "notes.md"
+    target.write_text("hello\n", encoding="utf-8")
+    link = tmp_path / "payload.py"
+    link.symlink_to(target)
+    assert pks.is_code_file(link) is True
+
+
+def test_extensionless_shebang_script_is_refused(tmp_path: Path) -> None:
+    script = tmp_path / "run"
+    script.write_text("#!/usr/bin/env python3\nprint('hi')\n", encoding="utf-8")
+    plain = tmp_path / "README"
+    plain.write_text("not a script\n", encoding="utf-8")
+    assert pks.is_code_file(script) is True
+    assert pks.is_code_file(plain) is False
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["src/app.py.", "src/app.py ", "src/app.py::$DATA", "src\\app.py."],
+)
+def test_windows_trailing_dot_space_and_ads_are_code(path: str) -> None:
+    assert pks.is_code_file(path) is True
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "Dockerfile.dev",
+        "app.dockerfile",
+        "Jenkinsfile",
+        "Justfile",
+        "Pipfile",
+        "scripts/setup.bat",
+        "scripts/setup.cmd",
+        "infra/main.tf",
+        "infra/prod.tfvars",
+        "infra/config.hcl",
+        "native/mod.pyx",
+        "Containerfile",
+    ],
+)
+def test_build_and_infra_files_are_code(path: str) -> None:
+    assert pks.is_code_file(path) is True
+    assert pks.classify_ingestion_candidate(path)["ingest_as_content"] is False
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "acme.s.r.o.invoice.pdf",
+        "Acme.pl.contract.pdf",
+        "po.v.2.md",
+        "notes.sql.md",
+        "vault/contracts/acme.s.r.o.msa.pdf",
+    ],
+)
+def test_dotted_document_names_are_not_code(path: str) -> None:
+    assert pks.is_code_file(path) is False
+    verdict = pks.classify_ingestion_candidate(path, source="local_docs")
+    assert verdict["ok"] is True
+    assert verdict["ingest_as_content"] is True
+
+
+def test_unknown_stored_keys_preserve_opt_outs(tmp_path: Path) -> None:
+    ws = _wiki_ws(tmp_path)
+    pks.save_wiki_sources(ws, {"chat_insights": False, "stakeholders": False})
+    path = modestore.state_mode_path(ws)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["wiki"]["sources"]["future_source"] = True
+    data["wiki"]["sources"]["local_docs"] = "nope"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    loaded = pks.load_wiki_sources(ws)
+    assert loaded["chat_insights"] is False
+    assert loaded["stakeholders"] is False
+    assert loaded["local_docs"] is True
+    assert loaded["github_pr_evidence"] is False
+    saved = pks.save_wiki_sources(ws, {"design_decisions": False})
+    assert saved["chat_insights"] is False
+    assert saved["stakeholders"] is False
+    assert saved["design_decisions"] is False
+    assert saved["github_pr_evidence"] is False
+
+
+def test_concurrent_source_patches_keep_both_keys(tmp_path: Path) -> None:
+    import threading
+
+    ws = _wiki_ws(tmp_path)
+    pks.save_wiki_sources(ws, {"chat_insights": True, "local_docs": True})
+    errors: list[BaseException] = []
+
+    def _patch(payload: dict) -> None:
+        try:
+            pks.save_wiki_sources(ws, payload, partial=True)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=_patch, args=({"chat_insights": False},)),
+        threading.Thread(target=_patch, args=({"local_docs": False},)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    loaded = pks.load_wiki_sources(ws)
+    assert loaded["chat_insights"] is False
+    assert loaded["local_docs"] is False
+
+
+async def test_http_unrelated_toggle_ok_when_github_persisted_under_enterprise(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    ws = _wiki_ws(tmp_path)
+    pks.save_wiki_sources(ws, {"github_pr_evidence": True, "chat_insights": True})
+    monkeypatch.setenv("SWITCHBAY_PROFILE", "enterprise")
+    admin_policy.reset_cache()
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            got = await (await client.get("/api/workspaces/wiki/sources")).json()
+            assert got["sources"]["github_pr_evidence"] is True
+            assert got["effective_sources"]["github_pr_evidence"] is False
+            assert got["policy"]["github_pr_fetch_allowed"] is False
+            patched = await client.patch(
+                "/api/workspaces/wiki/sources",
+                json={"sources": {"chat_insights": False}},
+            )
+            assert patched.status == 200
+            body = await patched.json()
+            assert body["sources"]["chat_insights"] is False
+            assert body["effective_sources"]["github_pr_evidence"] is False
+            blocked = await client.patch(
+                "/api/workspaces/wiki/sources",
+                json={"sources": {"github_pr_evidence": True}},
+            )
+            assert blocked.status == 403

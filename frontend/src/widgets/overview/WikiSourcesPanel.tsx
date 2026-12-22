@@ -33,7 +33,7 @@ export default function WikiSourcesPanel({ wikiOn }: Props) {
       }
       const parsed = b as WikiSourcesBody;
       setBody(parsed);
-      setSources(normalizeWikiSources(parsed.sources));
+      setSources(normalizeWikiSources(parsed.effective_sources || parsed.sources));
       setError(null);
     } catch (e) {
       setError(String(e));
@@ -61,7 +61,7 @@ export default function WikiSourcesPanel({ wikiOn }: Props) {
       }
       const parsed = b as WikiSourcesBody;
       setBody(parsed);
-      setSources(normalizeWikiSources(parsed.sources));
+      setSources(normalizeWikiSources(parsed.effective_sources || parsed.sources));
     } catch (e) {
       setError(String(e));
     } finally {

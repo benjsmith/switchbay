@@ -23,7 +23,7 @@ export const DEFAULT_WIKI_SOURCES: WikiSourcesMap = {
 };
 
 export const WIKI_SOURCE_LABELS: Record<WikiSourceKey, string> = {
-  chat_insights: "Chat insights — decisions, constraints, and preferences stated in threads",
+  chat_insights: "Chat insights: decisions, constraints, and preferences stated in threads",
   local_docs: "Local docs, contracts, invoices, and POs",
   stakeholders: "Stakeholder networks",
   design_decisions: "Design decisions, including rejected alternatives and their reasons",
@@ -42,6 +42,7 @@ export type WikiSourcesPolicy = {
 
 export type WikiSourcesBody = {
   sources: WikiSourcesMap;
+  effective_sources?: WikiSourcesMap;
   defaults?: WikiSourcesMap;
   labels?: Partial<Record<WikiSourceKey, string>>;
   code_ingestion?: { allowed?: boolean; note?: string };

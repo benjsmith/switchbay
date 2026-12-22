@@ -49,17 +49,11 @@ async def handle_wiki_sources_set(request: web.Request) -> web.Response:
         return parsed
     workspace: Path = request.app["workspace"]
     try:
-        current = await asyncio.to_thread(pks.load_wiki_sources, workspace)
-        merged = pks.sanitize_wiki_sources(parsed, base=current, partial=True)
+        pks.sanitize_wiki_sources(parsed, partial=True)
     except pks.WikiSourcesError as exc:
         return web.json_response({"error": str(exc)}, status=400)
-    except modestore.ModeFileUnreadable as exc:
-        return web.json_response(
-            {"error": "mode.json unreadable", "path": str(exc.path)},
-            status=409,
-        )
 
-    if merged.get(pks.SOURCE_GITHUB_PR_EVIDENCE):
+    if parsed.get(pks.SOURCE_GITHUB_PR_EVIDENCE) is True:
         allowed, reason = pks.github_pr_fetch_allowed()
         if not allowed:
             return web.json_response(
@@ -68,7 +62,9 @@ async def handle_wiki_sources_set(request: web.Request) -> web.Response:
             )
 
     try:
-        await asyncio.to_thread(pks.save_wiki_sources, workspace, merged, partial=False)
+        await asyncio.to_thread(
+            pks.save_wiki_sources, workspace, parsed, partial=True,
+        )
     except modestore.ModeFileUnreadable as exc:
         return web.json_response(
             {"error": "mode.json unreadable", "path": str(exc.path)},

@@ -71,7 +71,7 @@ CODE_CONTENT_NOTE = (
 # Extensions that are source code. Content ingestion refuses these even
 # when a caller names the path explicitly.
 CODE_EXTENSIONS: frozenset[str] = frozenset({
-    ".py", ".pyi", ".pyw",
+    ".py", ".pyw",
     ".ts", ".tsx", ".mts", ".cts",
     ".js", ".jsx", ".mjs", ".cjs",
     ".go",
@@ -84,7 +84,10 @@ CODE_EXTENSIONS: frozenset[str] = frozenset({
     ".php",
     ".cs",
     ".sh", ".bash", ".zsh", ".ksh", ".fish",
-    ".ps1", ".psm1",
+    ".ps1", ".psm1", ".psd1",
+    ".bat", ".cmd",
+    ".tf", ".tfvars", ".hcl",
+    ".pyx", ".pxd", ".pyi",
     ".r",
     ".m", ".mm",
     ".scala", ".sc",
@@ -120,10 +123,26 @@ CODE_FILENAMES: frozenset[str] = frozenset({
     "makefile",
     "gnumakefile",
     "dockerfile",
+    "containerfile",
+    "jenkinsfile",
+    "justfile",
+    "pipfile",
     "rakefile",
     "gemfile",
+    "vagrantfile",
     "cmakelists.txt",
 })
+
+CODE_FILENAME_PREFIXES: tuple[str, ...] = (
+    "dockerfile.",
+    "containerfile.",
+    "jenkinsfile.",
+)
+
+CODE_FILENAME_SUFFIXES: tuple[str, ...] = (
+    ".dockerfile",
+    ".containerfile",
+)
 
 ON_DEVICE_PROVIDERS: frozenset[str] = frozenset({
     "llamacpp",
@@ -225,43 +244,110 @@ def _normalize_code_path(raw: Any) -> str:
     return "/".join(parts)
 
 
-def _suffixes(name: str) -> list[str]:
-    lower = name.lower()
-    out: list[str] = []
-    while True:
-        suffix = Path(lower).suffix
-        if not suffix:
-            break
-        out.append(suffix)
-        lower = lower[: -len(suffix)]
-        if not lower or lower.endswith("."):
-            break
-    return out
+def _clean_filename(name: str) -> str:
+    """Windows-normalized basename: drop ADS suffix, trailing dots and spaces."""
+    text = str(name or "").replace("\\", "/").split("/")[-1]
+    if "::" in text:
+        text = text.split("::", 1)[0]
+    return text.rstrip(" .")
 
 
-def is_code_file(path: str | Path | None) -> bool:
-    """True when ``path`` is source code and must not be ingested as content."""
+def _filename_is_code(name: str) -> bool:
+    cleaned = _clean_filename(name)
+    if not cleaned or cleaned in (".", ".."):
+        return False
+    lower = cleaned.lower()
+    if lower in CODE_FILENAMES:
+        return True
+    if any(lower.startswith(prefix) for prefix in CODE_FILENAME_PREFIXES):
+        return True
+    if any(lower.endswith(suffix) for suffix in CODE_FILENAME_SUFFIXES):
+        return True
+    suffix = Path(lower).suffix
+    return bool(suffix) and suffix in CODE_EXTENSIONS
+
+
+def _resolve_candidate(path: str | Path, base: Path | None) -> Path | None:
+    raw = Path(str(path))
+    try:
+        if raw.is_absolute():
+            return raw
+        if base is not None:
+            return Path(base) / raw
+        if raw.exists() or raw.is_symlink():
+            return raw
+    except OSError:
+        return None
+    return None
+
+
+def _has_shebang(path: Path) -> bool:
+    try:
+        if not path.is_file():
+            return False
+        with path.open("rb") as handle:
+            head = handle.read(128)
+    except OSError:
+        return False
+    if head.startswith(b"\xef\xbb\xbf"):
+        head = head[3:]
+    return head.lstrip().startswith(b"#!")
+
+
+def is_code_file(
+    path: str | Path | None,
+    *,
+    base: Path | None = None,
+) -> bool:
+    """True when ``path`` is source code and must not be ingested as content.
+
+    Checks the given name, a resolved symlink target when the path exists,
+    and a ``#!`` shebang on extensionless files.
+    """
     if path is None:
         return False
     text = str(path).strip().replace("\\", "/")
     if not text or text.endswith("/"):
         return False
     name = Path(text).name
-    if not name or name in (".", ".."):
-        return False
-    if name.lower() in CODE_FILENAMES:
+    if _filename_is_code(name):
         return True
-    suffixes = _suffixes(name)
-    if not suffixes:
+
+    resolved = _resolve_candidate(text, base)
+    if resolved is None:
         return False
-    # `.d.ts` → `.ts`; `.min.js` → `.js`. Any code suffix in the chain counts.
-    return any(suf in CODE_EXTENSIONS for suf in suffixes)
+    try:
+        is_link = resolved.is_symlink()
+    except OSError:
+        is_link = False
+    if is_link:
+        try:
+            target = resolved.resolve()
+        except OSError:
+            target = None
+        if target is not None and _filename_is_code(target.name):
+            return True
+        if target is not None and not Path(_clean_filename(target.name)).suffix:
+            if _has_shebang(target):
+                return True
+    cleaned = _clean_filename(name)
+    if cleaned and not Path(cleaned).suffix:
+        probe = resolved
+        try:
+            if resolved.is_symlink():
+                probe = resolved.resolve()
+        except OSError:
+            probe = resolved
+        if _has_shebang(probe):
+            return True
+    return False
 
 
 def classify_ingestion_candidate(
     path: str | Path | None,
     *,
     source: str | None = None,
+    base: Path | None = None,
 ) -> dict[str, Any]:
     """Decide whether a path may be ingested as content.
 
@@ -278,7 +364,7 @@ def classify_ingestion_candidate(
             "code_file": False,
             "source": source,
         }
-    if is_code_file(text):
+    if is_code_file(text, base=base):
         return {
             "ok": False,
             "ingest_as_content": False,
@@ -334,6 +420,30 @@ def sanitize_wiki_sources(
     return out
 
 
+def parse_stored_wiki_sources(raw: Any) -> dict[str, bool]:
+    """Load-time parse: keep valid booleans, default only invalid keys.
+
+    Unknown keys are ignored so a newer or hand-edited ``mode.json``
+    cannot reset saved opt-outs. ``github_pr_evidence`` turns on only
+    when the stored value is the boolean ``true``.
+    """
+    out = default_wiki_sources()
+    if not isinstance(raw, dict):
+        return out
+    for key in SOURCE_KEYS:
+        if key not in raw:
+            continue
+        value = raw[key]
+        if isinstance(value, bool):
+            out[key] = value
+            continue
+        if key == SOURCE_GITHUB_PR_EVIDENCE:
+            out[key] = False
+        else:
+            out[key] = DEFAULT_WIKI_SOURCES[key]
+    return out
+
+
 def _wiki_obj(data: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(data, dict):
         return {}
@@ -347,12 +457,7 @@ def load_wiki_sources(workspace: Path) -> dict[str, bool]:
     raw = _wiki_obj(data).get("sources")
     if raw is None:
         return default_wiki_sources()
-    try:
-        return sanitize_wiki_sources(raw, partial=True)
-    except WikiSourcesError:
-        # A corrupt sources object falls back to defaults rather than
-        # enabling github_pr_evidence or dropping the first four sources.
-        return default_wiki_sources()
+    return parse_stored_wiki_sources(raw)
 
 
 def save_wiki_sources(
@@ -364,11 +469,7 @@ def save_wiki_sources(
     """Persist wiki.sources. Creates mode.json in the state dir if needed."""
     def mutate(current: dict[str, Any]) -> dict[str, bool]:
         wiki = _wiki_obj(current)
-        existing_raw = wiki.get("sources")
-        try:
-            existing = sanitize_wiki_sources(existing_raw, partial=True)
-        except WikiSourcesError:
-            existing = default_wiki_sources()
+        existing = parse_stored_wiki_sources(wiki.get("sources"))
         merged = sanitize_wiki_sources(patch, base=existing, partial=partial)
         wiki["sources"] = merged
         if "enabled" not in wiki:
@@ -382,9 +483,13 @@ def save_wiki_sources(
 def sources_public_view(workspace: Path) -> dict[str, Any]:
     sources = load_wiki_sources(workspace)
     github_ok, github_reason = github_pr_fetch_allowed()
+    effective = dict(sources)
+    if not github_ok:
+        effective[SOURCE_GITHUB_PR_EVIDENCE] = False
     profile = admin_policy.profile()
     return {
         "sources": sources,
+        "effective_sources": effective,
         "defaults": default_wiki_sources(),
         "labels": dict(SOURCE_LABELS),
         "code_ingestion": {
@@ -582,16 +687,11 @@ def authorize_ingestion_job(
     refused: list[dict[str, Any]] = []
     accepted: list[str] = []
     for raw in paths or []:
-        verdict = classify_ingestion_candidate(raw)
+        verdict = classify_ingestion_candidate(raw, base=workspace)
         if verdict["ingest_as_content"]:
             accepted.append(str(verdict.get("path") or raw))
         else:
             refused.append(verdict)
-    if refused:
-        raise IngestionPolicyError(
-            CODE_CONTENT_NOTE,
-            code="code_file",
-        )
     enabled = [key for key in SOURCE_KEYS if resolved.get(key)]
     if not enabled:
         raise IngestionPolicyError(
@@ -603,14 +703,15 @@ def authorize_ingestion_job(
         "sources": resolved,
         "enabled": enabled,
         "accepted_paths": accepted,
+        "refused_paths": refused,
         "model": model_info,
         "github_pr_fetch_allowed": github_ok,
         "profile": admin_policy.profile(),
     }
 
 
-def assert_content_path(path: str | Path) -> None:
+def assert_content_path(path: str | Path, *, base: Path | None = None) -> None:
     """Raise WikiSourcesError when ``path`` is a code file."""
-    verdict = classify_ingestion_candidate(path)
+    verdict = classify_ingestion_candidate(path, base=base)
     if not verdict["ingest_as_content"]:
         raise WikiSourcesError(str(verdict.get("reason") or CODE_CONTENT_NOTE))
