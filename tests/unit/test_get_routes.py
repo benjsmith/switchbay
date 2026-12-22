@@ -118,6 +118,7 @@ READ = {
     "/api/verbs", "/api/voice/models", "/api/walkthrough/status", "/api/watch-folders",
     "/api/web-policy", "/api/worksheets", "/api/worksheets/snapshot",
     "/api/workspaces", "/api/workspaces/overview", "/api/workspaces/home",
+    "/api/workspaces/wiki/sources",
     "/api/workspaces/merge/status",
     "/api/workspaces/split/status", "/figures/{path}",
 }

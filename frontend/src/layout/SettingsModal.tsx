@@ -10,6 +10,7 @@ import ThreadSyncSettings from "./ThreadSyncSettings";
 import OrchModelAllowlist from "../widgets/agents/OrchModelAllowlist";
 import { refreshEmbedSettings } from "../widgets/embed/useProxiedSkillEmbeds";
 import { wikiEnabled, wikiToggleBody } from "../lib/wikiMode";
+import WikiSourcesPanel from "../widgets/overview/WikiSourcesPanel";
 import { EDITOR_PRESETS } from "../lib/overview";
 
 type ProviderInfo = {
@@ -4779,6 +4780,7 @@ function WorkspaceWikiPanel({ open }: { open: boolean }) {
         </div>
       )}
       {msg && <p className="sy-settings-blurb">{msg}</p>}
+      {wikiOn && <WikiSourcesPanel wikiOn={wikiOn} />}
     </>
   );
 }
