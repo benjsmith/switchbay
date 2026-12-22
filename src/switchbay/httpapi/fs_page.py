@@ -17,6 +17,7 @@ from aiohttp import web
 from switchbay import cebridge
 from switchbay import file_state
 from switchbay import fileops
+from switchbay import project_kg
 from switchbay import protocol
 from switchbay import selection
 from switchbay import statedir
@@ -38,20 +39,7 @@ def _resolve_wiki_md(workspace: Path, rel: str) -> Path | None:
     Switch Bay allows editing of any .md page in wiki/; CE only
     allowed notes/* and todos/*.
     """
-    if not rel or rel.startswith("/") or not rel.endswith(".md"):
-        return None
-    parts = Path(rel).parts
-    if not parts or parts[0] != "wiki":
-        rel = f"wiki/{rel}"
-    target = _daemon_ns._safe_resolve(workspace, rel)
-    if target is None:
-        return None
-    wiki = workspace / "wiki"
-    try:
-        target.relative_to(wiki)
-    except ValueError:
-        return None
-    return target
+    return project_kg.resolve_wiki_markdown(workspace, rel)
 
 async def handle_page_get(request: web.Request) -> web.Response:
     workspace: Path = request.app["workspace"]

@@ -239,7 +239,12 @@ def _spawn_argv(workspace: Path, port: int) -> tuple[list[str], str]:
 
 def start(workspace: Path) -> dict[str, Any]:
     """Start CE viewer for ``workspace``. Retargets if healthy but mistargeted."""
+    from . import project_kg
     workspace = Path(workspace).expanduser().resolve()
+    try:
+        workspace = project_kg.ce_workspace(workspace)
+    except project_kg.ProjectKgError:
+        pass
     with _start_lock:
         return _start_unlocked(workspace)
 
@@ -419,7 +424,12 @@ def status(workspace: Path | None = None) -> dict[str, Any]:
 
 def rebuild_bundle(workspace: Path) -> dict[str, Any]:
     """Run viewer.sh build so the served bundle picks up wiki edits."""
+    from . import project_kg
     workspace = Path(workspace).expanduser().resolve()
+    try:
+        workspace = project_kg.ce_workspace(workspace)
+    except project_kg.ProjectKgError:
+        pass
     if not cebridge.has_wiki(workspace):
         _set_wiki_build("failed", detail="no wiki/")
         return {"ok": False, "error": "no wiki/"}

@@ -408,7 +408,9 @@ class WikiIndex:
     a changed path re-checks only the pages that could resolve to it."""
 
     def __init__(self, workspace: Path):
-        self.workspace = Path(workspace)
+        from . import project_kg
+        coding = Path(workspace)
+        self.workspace = project_kg.ce_workspace(coding)
         self.wiki = self.workspace / "wiki"
         self.vault = self.workspace / "vault"
         self.tables_db = self.workspace / ".curator" / "tables.db"

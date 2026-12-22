@@ -47,7 +47,8 @@ log = logging.getLogger("switchbay.analyses")
 
 
 def _wiki_dir(workspace: Path) -> Path:
-    return workspace / "wiki"
+    from . import project_kg
+    return project_kg.wiki_root(workspace)
 
 
 def _analyses_dir(workspace: Path) -> Path:
@@ -56,7 +57,7 @@ def _analyses_dir(workspace: Path) -> Path:
     `→ Slides`) land here too — distinguished by `kind: deck` in
     frontmatter and a `[deck]` title prefix so they don't get
     swept up by the curator's analysis pipeline."""
-    return workspace / "wiki" / "analyses"
+    return _wiki_dir(workspace) / "analyses"
 
 
 # Title prefix for deck-mode analyses. Mirrors CE's `[ana]`, `[ent]`,

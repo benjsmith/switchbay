@@ -196,6 +196,7 @@ from .httpapi.workspaces_open import (
     handle_workspaces_add,
     handle_workspaces_switch,
     handle_workspace_wiki_set,
+    handle_project_kg_get,
     handle_workspace_overview,
     handle_workspace_open_editor,
     handle_db_introspect,
@@ -1407,6 +1408,7 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     app.router.add_post("/api/workspaces/add", handle_workspaces_add)
     app.router.add_post("/api/workspaces/switch", handle_workspaces_switch)
     app.router.add_post("/api/workspaces/wiki", handle_workspace_wiki_set)
+    app.router.add_get("/api/workspaces/project-kg", handle_project_kg_get)
     app.router.add_post("/api/workspaces/open-editor", handle_workspace_open_editor)
     app.router.add_post("/api/workspaces/pick", handle_workspaces_pick)
     app.router.add_post("/api/workspaces/unregister", handle_workspaces_unregister)
@@ -1891,7 +1893,8 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     # (startup hooks must not block before the socket binds).
     async def _startup_figures_migration(_app: web.Application) -> None:
         ws: Path = _app["workspace"]
-        if not modestore.wiki_enabled(ws):
+        from . import project_kg
+        if not project_kg.allow_in_repo_wiki_writes(ws):
             return
         asyncio.create_task(_migrate_figures(_app, ws))
         asyncio.create_task(_migrate_legacy_decks(_app, ws))

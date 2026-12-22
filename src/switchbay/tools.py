@@ -2480,15 +2480,22 @@ register(Tool(
 
 
 def _wiki_root(workspace: Path) -> Path:
-    return workspace / "wiki"
+    from . import project_kg
+    return project_kg.wiki_root(workspace)
+
+
+def _wiki_base(workspace: Path) -> Path:
+    from . import project_kg
+    return project_kg.ce_workspace(workspace)
 
 
 def _iter_wiki_pages(workspace: Path):
     root = _wiki_root(workspace)
     if not root.is_dir():
         return
+    base = _wiki_base(workspace)
     for p in sorted(root.rglob("*.md")):
-        yield p.relative_to(workspace).as_posix(), p
+        yield p.relative_to(base).as_posix(), p
 
 
 _FM_TITLE = re.compile(r"^title:\s*(.+)$", re.M)
@@ -2816,7 +2823,7 @@ def _wiki_files(workspace: Path, prefix: str):
                     subdirs.append(Path(e.path))
             elif e.name.endswith(".md"):
                 p = Path(e.path)
-                yield p.relative_to(workspace).as_posix(), p
+                yield p.relative_to(_wiki_base(workspace)).as_posix(), p
         stack.extend(reversed(subdirs))
 
 

@@ -22,6 +22,7 @@ from switchbay import conversations
 from switchbay import curation_history
 from switchbay import html_decks
 from switchbay import modestore
+from switchbay import project_kg
 from switchbay import proposals
 from switchbay import protocol
 from switchbay import sketches
@@ -197,7 +198,7 @@ async def _restore_dest_thread(
 
 async def _seed_workspace_plan(app: web.Application, new_path: Path) -> None:
     from switchbay import workspace_plan
-    if not await asyncio.to_thread(modestore.wiki_enabled, new_path):
+    if not await asyncio.to_thread(project_kg.allow_in_repo_wiki_writes, new_path):
         return
     await _to_thread_locked(app, new_path, workspace_plan.ensure, new_path)
 
@@ -206,7 +207,7 @@ async def _mirror_workspace_skills(app: web.Application, new_path: Path) -> None
     from switchbay import skillkit
     # Skill mirrors live under `.workbench/`; skip them for a plain
     # workspace so opening a coding repo does not dirty git status.
-    if not await asyncio.to_thread(modestore.wiki_enabled, new_path):
+    if not await asyncio.to_thread(project_kg.allow_in_repo_wiki_writes, new_path):
         return
     await _to_thread_locked(app, new_path, skillkit.mirror_into_workspace, new_path)
 
@@ -290,7 +291,7 @@ async def _run_hydrate_steps(
         return "faulted"
     if not _switch_current(app, seq, new_path):
         return "superseded"
-    if modestore.wiki_enabled(new_path):
+    if project_kg.allow_in_repo_wiki_writes(new_path):
         asyncio.create_task(_migrate_figures(app, new_path))
         asyncio.create_task(_migrate_legacy_decks(app, new_path))
     try:

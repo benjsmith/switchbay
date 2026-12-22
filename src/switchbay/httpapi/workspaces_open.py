@@ -22,6 +22,7 @@ from switchbay import cebridge
 from switchbay import dbintrospect
 from switchbay import external_editor
 from switchbay import modestore
+from switchbay import project_kg
 from switchbay import protocol
 from switchbay import share
 from switchbay import workspace_overview
@@ -169,12 +170,43 @@ async def handle_workspaces_add(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "workspaces": workspaces.load()})
 
 
+def _optional_store_fields(body: dict) -> tuple[str | None, str | None] | web.Response:
+    store = body.get("store")
+    path = body.get("path")
+    if store is not None and not isinstance(store, str):
+        return web.json_response({"error": "store must be a string"}, status=400)
+    if path is not None and not isinstance(path, str):
+        return web.json_response({"error": "path must be a string"}, status=400)
+    return store, path
+
+
+async def handle_project_kg_get(request: web.Request) -> web.Response:
+    """Inspect the companion project-intelligence graph for this workspace."""
+    workspace: Path = request.app["workspace"]
+    raw = request.query.get("workspace")
+    if raw:
+        resolved = workspace_overview.registered_workspace(
+            raw, default=workspace, workspaces_mod=workspaces,
+        )
+        if isinstance(resolved, tuple):
+            err_body, status = resolved
+            return web.json_response(err_body, status=status)
+        workspace = resolved
+    try:
+        payload = await asyncio.to_thread(project_kg.public_status, workspace)
+    except project_kg.ProjectKgError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    return web.json_response(payload)
+
+
 async def handle_workspace_wiki_set(request: web.Request) -> web.Response:
     """Enable or disable the wiki for the active workspace.
 
-    Body: {enabled: bool}. Enabling sets wiki.enabled and
-    workspace_kind wiki, and runs CE setup.sh when wiki/ is missing.
-    Disabling hides wiki surfaces and leaves existing wiki files on disk.
+    Body: {enabled: bool, store?: "state"|"repo", path?: str}.
+    Enabling a plain coding workspace attaches the companion KG
+    outside git. Existing in-repo wiki workspaces keep setup.sh in
+    the workspace folder. Disabling hides wiki surfaces and leaves
+    existing wiki files on disk.
     """
     try:
         body = await request.json()
@@ -187,6 +219,10 @@ async def handle_workspace_wiki_set(request: web.Request) -> web.Response:
         return web.json_response(
             {"error": "enabled must be a JSON boolean"}, status=400,
         )
+    store_fields = _optional_store_fields(body)
+    if isinstance(store_fields, web.Response):
+        return store_fields
+    store_mode, store_path = store_fields
     workspace: Path = request.app["workspace"]
     locks: dict[str, asyncio.Lock] = request.app.setdefault("wiki_toggle_locks", {})
     try:
@@ -197,26 +233,58 @@ async def handle_workspace_wiki_set(request: web.Request) -> web.Response:
     if lock is None:
         lock = asyncio.Lock()
         locks[key] = lock
+    setup_ran = False
     async with lock:
-        if enabled and not (workspace / "wiki").is_dir():
-            ok, output = await cebridge.setup(workspace)
+        companion = enabled and not project_kg.is_in_repo_wiki_workspace(workspace)
+        setup_target = workspace
+        if companion:
+            try:
+                setup_target = await asyncio.to_thread(
+                    project_kg.prepare_store,
+                    workspace,
+                    store=store_mode,
+                    path=store_path,
+                )
+            except project_kg.ProjectKgError as exc:
+                return web.json_response({"error": str(exc)}, status=400)
+        if enabled and not (setup_target / "wiki").is_dir():
+            ok, output = await cebridge.setup(setup_target)
+            setup_ran = True
+            if not ok:
+                return web.json_response(
+                    {"error": "setup.sh failed", "detail": output}, status=500
+                )
+        elif companion:
+            ok, output = await cebridge.setup(setup_target)
+            setup_ran = True
             if not ok:
                 return web.json_response(
                     {"error": "setup.sh failed", "detail": output}, status=500
                 )
         try:
-            mode = await asyncio.to_thread(
-                modestore.set_wiki_enabled, workspace, enabled,
-            )
+            if companion:
+                mode = await asyncio.to_thread(
+                    project_kg.record_wiki_store,
+                    workspace,
+                    enabled=True,
+                    store=store_mode,
+                    path=store_path,
+                )
+            else:
+                mode = await asyncio.to_thread(
+                    modestore.set_wiki_enabled, workspace, enabled,
+                )
         except modestore.ModeFileUnreadable as exc:
             return web.json_response(
                 {
                     "error": "mode.json unreadable",
                     "path": str(exc.path),
-                    "setup_ran": bool(enabled and (workspace / "wiki").is_dir()),
+                    "setup_ran": setup_ran,
                 },
                 status=409,
             )
+        except project_kg.ProjectKgError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
         except OSError as exc:
             return web.json_response(
                 {"error": f"could not write mode.json: {exc}"}, status=500,
@@ -242,10 +310,20 @@ async def handle_workspace_wiki_set(request: web.Request) -> web.Response:
                     viewer_started = True
     await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
     await _daemon_ns._broadcast(request.app, protocol.files_changed())
+    status = await asyncio.to_thread(project_kg.public_status, workspace)
     payload = {
         "ok": True,
         "workspace_kind": mode.get("workspace_kind"),
-        "wiki": mode.get("wiki"),
+        "wiki": {**(mode.get("wiki") or {}), **{
+            "location": status.get("location"),
+            "companion": status.get("companion"),
+            "repo_key": status.get("repo_key"),
+            "store": status.get("store"),
+            "path": status.get("path"),
+            "worktree_path": status.get("worktree_path"),
+            "branch": status.get("branch"),
+        }},
+        "project_kg": status,
         "mode": await asyncio.to_thread(_daemon_ns._compose_mode, workspace),
     }
     if enabled:
