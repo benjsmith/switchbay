@@ -338,6 +338,32 @@ def test_add_page_is_exclusive(tmp_path):
         kgh.add_page(ws, "preview.md", "other\n")
 
 
+def test_health_pass_takes_the_store_lock_once(tmp_path, monkeypatch):
+    ws, repo = _workspace(tmp_path)
+    _commit_file(repo, "README.md", UPDATED + "\n", "preview origin")
+    depth = {"n": 0}
+    real_lock = kgh.store_lock
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def once(workspace):
+        depth["n"] += 1
+        assert depth["n"] == 1, "store lock acquired while already held"
+        try:
+            with real_lock(workspace):
+                yield
+        finally:
+            depth["n"] -= 1
+
+    monkeypatch.setattr(kgh, "store_lock", once)
+    monkeypatch.setattr("switchbay.project_kg_health_pages.store_lock", once)
+    result = kgh.run_health_pass(ws)
+    assert result["ok"] is True
+    assert result["appended"] >= 1
+    kgh.add_page(ws, "extra.md", "# Extra\n\nThe daemon listens on port 8765.\n")
+
+
 def test_current_state_delete_and_rebuild_is_deterministic(tmp_path):
     ws, repo = _workspace(tmp_path)
     kgh.add_page(ws, "daemon.md", "# Daemon\n\nThe daemon listens on port 8765.\n")

@@ -41,6 +41,7 @@ from switchbay.project_kg_health_git import (
 from switchbay.project_kg_health_pages import (
     add_page as _add_page,
     append_errata_block as _append_errata_block,
+    append_errata_block_unlocked,
     claim_matches_line,
     extract_claims,
     format_errata_block,
@@ -292,7 +293,7 @@ def _run_health_pass_locked(workspace: Path) -> dict[str, Any]:
                 branch=provenance.get("branch") or "",
                 worktree=provenance.get("worktree") or "",
             )
-            _append_errata_block(workspace, rel, block, rebuild=False)
+            append_errata_block_unlocked(workspace, rel, block)
             appended += 1
         after = path.read_bytes()
         if after[:len(parsed.original_bytes)] != parsed.original_bytes:

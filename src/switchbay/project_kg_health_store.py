@@ -2,7 +2,6 @@
 
 The store lives outside the code repo:
 ``statedir.state_root() / "project-kg" / <repo-key>``.
-When ``switchbay.project_kg`` is present, its store path and lock are used.
 
 Run: python -m switchbay serve --workspace PATH
 """
@@ -36,9 +35,6 @@ _THREAD_LOCKS: weakref.WeakValueDictionary[str, threading.RLock] = (
     weakref.WeakValueDictionary()
 )
 _THREAD_LOCKS_GUARD = threading.Lock()
-_LOCK_DEPTH: dict[str, int] = {}
-
-
 @dataclass(frozen=True)
 class HealthState:
     watermark: str = ""
@@ -126,11 +122,6 @@ def _normalize_origin(url: str) -> str:
 
 def repo_key(workspace: Path, repo: Path | None = None) -> str:
     """Stable key so worktrees of the same repo share one store."""
-    try:
-        from switchbay import project_kg
-        return project_kg.repo_key(workspace)
-    except ImportError:
-        pass
     target = repo or workspace
     remote = origin_url(target) if (target / ".git").exists() or target.exists() else None
     if remote:
@@ -145,20 +136,10 @@ def repo_key(workspace: Path, repo: Path | None = None) -> str:
 
 
 def store_dir(workspace: Path, repo: Path | None = None) -> Path:
-    try:
-        from switchbay import project_kg
-        return project_kg.store_path(workspace)
-    except ImportError:
-        pass
     return statedir.state_root() / "project-kg" / repo_key(workspace, repo)
 
 
 def pages_dir(workspace: Path) -> Path:
-    try:
-        from switchbay import project_kg
-        return project_kg.wiki_root(workspace)
-    except ImportError:
-        pass
     return store_dir(workspace) / "wiki"
 
 
@@ -180,6 +161,7 @@ def decisions_path(workspace: Path) -> Path:
 
 def ensure_store(workspace: Path) -> Path:
     root = store_dir(workspace)
+    root.mkdir(parents=True, exist_ok=True)
     pages_dir(workspace).mkdir(parents=True, exist_ok=True)
     return root
 
@@ -290,34 +272,21 @@ def _unlock_handle(handle) -> None:
 @contextlib.contextmanager
 def store_lock(workspace: Path) -> Iterator[None]:
     """Exclusive cross-process lock for one companion store."""
-    try:
-        from switchbay import project_kg
-        with project_kg.store_lock(store_dir(workspace)):
-            yield
-        return
-    except ImportError:
-        pass
     store = store_dir(workspace)
     store.mkdir(parents=True, exist_ok=True)
-    key = str(_resolve(store))
     lock_path = store / _LOCK_NAME
     thread_lock = _thread_lock(store)
     with thread_lock:
-        depth = _LOCK_DEPTH.get(key, 0)
-        handle = None
+        handle = lock_path.open("a+b")
         locked = False
         try:
-            if depth == 0:
-                handle = lock_path.open("a+b")
-                _lock_handle(handle)
-                locked = True
-            _LOCK_DEPTH[key] = depth + 1
+            _lock_handle(handle)
+            locked = True
             yield
         finally:
-            _LOCK_DEPTH[key] = max(0, _LOCK_DEPTH.get(key, 1) - 1)
-            if locked and handle is not None:
+            if locked:
                 try:
                     _unlock_handle(handle)
                 except OSError:
                     pass
-                handle.close()
+            handle.close()

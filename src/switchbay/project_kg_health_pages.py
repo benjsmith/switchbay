@@ -482,8 +482,8 @@ def write_bytes_atomic(path: Path, data: bytes) -> None:
         raise
 
 
-def add_page(workspace: Path, rel: str, text: str) -> Path:
-    """Create a companion page exclusively. Rebuild is the caller's job if batched."""
+def add_page_unlocked(workspace: Path, rel: str, text: str) -> Path:
+    """Create a companion page exclusively. Caller must already hold the store lock."""
     page_id = validate_page_id(rel)
     if page_id is None:
         raise ValueError(f"invalid companion page id: {rel!r}")
@@ -494,14 +494,50 @@ def add_page(workspace: Path, rel: str, text: str) -> Path:
     if hasattr(os, "O_BINARY"):
         flags |= os.O_BINARY
     payload = _lf_bytes(text)
-    with store_lock(workspace):
-        fd = os.open(str(path), flags, 0o644)
-        try:
-            os.write(fd, payload)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+    fd = os.open(str(path), flags, 0o644)
+    try:
+        os.write(fd, payload)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     return path
+
+
+def add_page(workspace: Path, rel: str, text: str) -> Path:
+    """Create a companion page exclusively. Rebuild is the caller's job if batched."""
+    with store_lock(workspace):
+        return add_page_unlocked(workspace, rel, text)
+
+
+def append_errata_block_unlocked(
+    workspace: Path,
+    rel: str,
+    block: str,
+) -> ParsedPage:
+    """Append one errata block. Caller must already hold the store lock."""
+    path = resolve_page_path(workspace, rel)
+    if path is None:
+        raise FileNotFoundError(rel)
+    before = path.read_bytes()
+    parsed = split_page(before.decode("utf-8"), rel=rel)
+    original = parsed.original_bytes
+    if before[:len(original)] != original:
+        raise RuntimeError(f"companion page prefix drifted before append: {rel}")
+    addition = _lf_bytes(block)
+    if before and not before.endswith(b"\n"):
+        new = before + b"\n\n" + addition
+    elif before.endswith(b"\n\n") or not before:
+        new = before + addition
+    else:
+        new = before + b"\n" + addition
+    if new[:len(before)] != before or new[:len(original)] != original:
+        raise RuntimeError(f"errata append would rewrite existing page bytes: {rel}")
+    write_bytes_atomic(path, new)
+    after = path.read_bytes()
+    if after[:len(original)] != original or after[:len(before)] != before:
+        write_bytes_atomic(path, before)
+        raise RuntimeError(f"refusing to keep a mutated companion page: {rel}")
+    return split_page(after.decode("utf-8"), rel=rel)
 
 
 def append_errata_block(
@@ -512,30 +548,9 @@ def append_errata_block(
     rebuild: bool = False,
 ) -> ParsedPage:
     """Append one errata block via temp file + replace. Original bytes stay a prefix."""
-    path = resolve_page_path(workspace, rel)
-    if path is None:
-        raise FileNotFoundError(rel)
     with store_lock(workspace):
-        before = path.read_bytes()
-        parsed = split_page(before.decode("utf-8"), rel=rel)
-        original = parsed.original_bytes
-        if before[:len(original)] != original:
-            raise RuntimeError(f"companion page prefix drifted before append: {rel}")
-        addition = _lf_bytes(block)
-        if before and not before.endswith(b"\n"):
-            new = before + b"\n\n" + addition
-        elif before.endswith(b"\n\n") or not before:
-            new = before + addition
-        else:
-            new = before + b"\n" + addition
-        if new[:len(before)] != before or new[:len(original)] != original:
-            raise RuntimeError(f"errata append would rewrite existing page bytes: {rel}")
-        write_bytes_atomic(path, new)
-        after = path.read_bytes()
-        if after[:len(original)] != original or after[:len(before)] != before:
-            write_bytes_atomic(path, before)
-            raise RuntimeError(f"refusing to keep a mutated companion page: {rel}")
+        parsed = append_errata_block_unlocked(workspace, rel, block)
     if rebuild:
         from switchbay.project_kg_health_view import rebuild_current_state
         rebuild_current_state(workspace)
-    return split_page(after.decode("utf-8"), rel=rel)
+    return parsed
