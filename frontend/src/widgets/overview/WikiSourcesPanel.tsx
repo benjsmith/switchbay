@@ -1,0 +1,111 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  CODE_CONTENT_NOTE,
+  DEFAULT_WIKI_SOURCES,
+  githubPrToggleLocked,
+  normalizeWikiSources,
+  WIKI_SOURCE_KEYS,
+  WIKI_SOURCE_LABELS,
+  WIKI_SOURCES_URL,
+  wikiSourcesPatch,
+  type WikiSourceKey,
+  type WikiSourcesBody,
+  type WikiSourcesMap,
+} from "../../lib/wikiSources";
+
+type Props = {
+  wikiOn: boolean;
+};
+
+export default function WikiSourcesPanel({ wikiOn }: Props) {
+  const [sources, setSources] = useState<WikiSourcesMap>(DEFAULT_WIKI_SOURCES);
+  const [body, setBody] = useState<WikiSourcesBody | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<WikiSourceKey | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const r = await fetch(WIKI_SOURCES_URL);
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        setError(String((b as { error?: string }).error || r.status));
+        return;
+      }
+      const parsed = b as WikiSourcesBody;
+      setBody(parsed);
+      setSources(normalizeWikiSources(parsed.sources));
+      setError(null);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!wikiOn) return;
+    void reload();
+  }, [wikiOn, reload]);
+
+  const setSource = async (key: WikiSourceKey, enabled: boolean) => {
+    setBusyKey(key);
+    setError(null);
+    try {
+      const r = await fetch(WIKI_SOURCES_URL, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(wikiSourcesPatch(key, enabled)),
+      });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        setError(String((b as { error?: string }).error || r.status));
+        return;
+      }
+      const parsed = b as WikiSourcesBody;
+      setBody(parsed);
+      setSources(normalizeWikiSources(parsed.sources));
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  if (!wikiOn) return null;
+
+  const githubLocked = githubPrToggleLocked(body?.policy);
+  const note = body?.code_ingestion?.note || CODE_CONTENT_NOTE;
+  const labels = { ...WIKI_SOURCE_LABELS, ...(body?.labels || {}) };
+
+  return (
+    <section className="sy-overview-section sy-wiki-sources">
+      <h3>Project graph sources</h3>
+      <p className="sy-overview-hint">
+        These sources feed the companion project graph for this workspace.
+        GitHub pull requests stay off until you opt in, and they are stored
+        only as linked evidence.
+      </p>
+      <ul className="sy-wiki-sources-list">
+        {WIKI_SOURCE_KEYS.map((key) => {
+          const locked = key === "github_pr_evidence" && githubLocked;
+          return (
+            <li key={key}>
+              <label className="sy-wiki-sources-row">
+                <input
+                  type="checkbox"
+                  checked={Boolean(sources[key]) && !locked}
+                  disabled={busyKey !== null || locked}
+                  onChange={(e) => void setSource(key, e.target.checked)}
+                />
+                <span>{labels[key]}</span>
+              </label>
+              {locked && body?.policy?.github_pr_fetch_reason ? (
+                <p className="sy-overview-hint">{body.policy.github_pr_fetch_reason}</p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="sy-wiki-sources-code-note">{note}</p>
+      {error ? <p className="sy-overview-error">{error}</p> : null}
+    </section>
+  );
+}

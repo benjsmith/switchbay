@@ -559,6 +559,11 @@ from .httpapi.wiki_health import (
     handle_wiki_health_decide,
 )
 
+from .httpapi.project_kg_sources import (
+    handle_wiki_sources_get,
+    handle_wiki_sources_set,
+)
+
 from .httpapi.dispatch_surface import (
     _make_dispatch_error_surface,
     _dispatch_verb,
@@ -1396,6 +1401,9 @@ def build_app(workspace: Path) -> web.Application:
     app.router.add_post("/api/workspaces/add", handle_workspaces_add)
     app.router.add_post("/api/workspaces/switch", handle_workspaces_switch)
     app.router.add_post("/api/workspaces/wiki", handle_workspace_wiki_set)
+    app.router.add_get("/api/workspaces/wiki/sources", handle_wiki_sources_get)
+    app.router.add_post("/api/workspaces/wiki/sources", handle_wiki_sources_set)
+    app.router.add_patch("/api/workspaces/wiki/sources", handle_wiki_sources_set)
     app.router.add_post("/api/workspaces/open-editor", handle_workspace_open_editor)
     app.router.add_post("/api/workspaces/pick", handle_workspaces_pick)
     app.router.add_post("/api/workspaces/unregister", handle_workspaces_unregister)

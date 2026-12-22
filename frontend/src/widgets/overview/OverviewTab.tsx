@@ -12,6 +12,7 @@ import {
   type PreviewServerRow,
 } from "../../lib/livePreview";
 import { refreshEmbedSettings } from "../embed/useProxiedSkillEmbeds";
+import WikiSourcesPanel from "./WikiSourcesPanel";
 
 type ActiveRun = {
   thread_id: string;
@@ -336,6 +337,8 @@ export default function OverviewTab() {
           </button>
         )}
       </section>
+
+      <WikiSourcesPanel wikiOn={wikiOn} />
     </div>
   );
 }
