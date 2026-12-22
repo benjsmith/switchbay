@@ -5711,6 +5711,16 @@ a.sy-source-cite { color: var(--accent-text); }
   padding: 6px 12px 8px;
   flex-shrink: 0;
 }
+.sy-current-state-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sy-current-state-note {
+  margin-left: 6px;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+}
 .sy-current-state-toggle {
   background: transparent;
   border: 0;

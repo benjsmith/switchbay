@@ -67,6 +67,12 @@ PROBES = {
     "/api/localllm/status",
     "/api/okstratr/harness",
     "/api/orchestration/models",
+    "/api/wiki/health",
+    "/api/wiki/health/current-state",
+    "/api/wiki/health/page",
+    "/api/workspaces/{ws}/wiki/health",
+    "/api/workspaces/{ws}/wiki/health/current-state",
+    "/api/workspaces/{ws}/wiki/health/page",
 }
 PROXIES = {
     "/embed/ce", "/embed/ce/", "/embed/ce/{tail}",
@@ -79,10 +85,6 @@ READ = {
     "/api/copilot/login/status", "/api/curation/history", "/api/curator-profile",
     "/api/db/introspect", "/api/decisions/pending", "/api/decks",
     "/api/wiki-health", "/api/wiki-health/pending",
-    "/api/wiki/health", "/api/wiki/health/current-state", "/api/wiki/health/page",
-    "/api/workspaces/{ws}/wiki/health",
-    "/api/workspaces/{ws}/wiki/health/current-state",
-    "/api/workspaces/{ws}/wiki/health/page",
     "/api/curate-usage", "/api/curate-cap/pending",
     "/api/decks/{slug}", "/api/decks/{slug}/{path}", "/api/desks", "/api/digest",
     "/api/duckdb/starters", "/api/easter/mars-hopper",
