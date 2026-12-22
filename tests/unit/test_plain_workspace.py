@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from switchbay import daemon, micro_edits, modestore, statedir, thread_modes, workspaces
+from switchbay import daemon, micro_edits, modestore, selection, statedir, thread_modes, ui_focus, workspaces
 from switchbay.httpapi.workspace_files import _compose_mode
 
 
@@ -489,3 +491,103 @@ async def test_api_micro_edit_feedback_corrupt_mode_returns_409(home: Path) -> N
             assert body["error"] == "mode.json unreadable"
     assert path.read_text(encoding="utf-8") == "{not json"
     micro_edits.pop_pending_feedback("fb-corrupt")
+
+
+def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
+    }
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+
+
+@pytest.mark.asyncio
+async def test_plain_git_repo_stays_clean_after_tabs_wiki_and_page(
+    home: Path, monkeypatch,
+) -> None:
+    repo = home / "coding-git"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    (repo / "README.md").write_text("code\n", encoding="utf-8")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-m", "init")
+    assert _git(repo, "status", "--porcelain").stdout == ""
+
+    async def fake_setup(path: Path):
+        wiki = Path(path) / "wiki"
+        wiki.mkdir(parents=True, exist_ok=True)
+        (wiki / "index.md").write_text("# Companion\n", encoding="utf-8")
+        return True, "ok"
+
+    monkeypatch.setattr(
+        "switchbay.httpapi.workspaces_open.cebridge.setup", fake_setup,
+    )
+    monkeypatch.setattr(
+        "switchbay.ce_viewer_supervisor.start",
+        lambda _ws: {"ok": True},
+    )
+
+    app = daemon.build_app(repo)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            mode = await (await client.get("/api/mode")).json()
+            assert mode["wiki"]["enabled"] is False
+
+            focus = await client.post(
+                "/api/ui/focus",
+                json={
+                    "surface": "tabs",
+                    "active_id": "overview",
+                    "active_kind": "overview",
+                    "active_title": "Overview",
+                },
+            )
+            assert focus.status == 200
+            switched = await client.post(
+                "/api/ui/focus",
+                json={
+                    "surface": "tabs",
+                    "active_id": "projects",
+                    "active_kind": "projects",
+                    "active_title": "Projects",
+                },
+            )
+            assert switched.status == 200
+
+            enabled = await client.post(
+                "/api/workspaces/wiki", json={"enabled": True},
+            )
+            assert enabled.status == 200
+            body = await enabled.json()
+            assert body["wiki"]["enabled"] is True
+
+            page = await client.get("/api/page?path=wiki/index.md")
+            assert page.status == 200
+            selection.save(repo, {
+                "kind": "page", "id": "index", "path": "wiki/index.md",
+            })
+            opened = await client.post(
+                "/api/ui/focus",
+                json={
+                    "surface": "tabs",
+                    "active_id": "editor",
+                    "active_kind": "markdown",
+                    "active_title": "Editor",
+                },
+            )
+            assert opened.status == 200
+
+    assert not (repo / ".workbench").exists()
+    assert ui_focus.load(repo, "tabs") is not None
+    assert selection.load(repo) is not None
+    assert _git(repo, "status", "--porcelain").stdout == ""

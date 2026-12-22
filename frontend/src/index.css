@@ -2573,6 +2573,7 @@ a.sy-source-cite { color: var(--accent-text); }
   background: var(--bg-soft);
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
+  overflow-anchor: none;
   scrollbar-width: thin;
   flex-shrink: 0;
 }
@@ -2602,6 +2603,8 @@ a.sy-source-cite { color: var(--accent-text); }
   border-bottom: 2px solid transparent;
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  scroll-margin-inline: 0;
 }
 .sy-tab:hover { color: var(--text); }
 .sy-tab[data-active="true"] {
@@ -5741,6 +5744,14 @@ a.sy-source-cite { color: var(--accent-text); }
   font-size: var(--fs-xs);
 }
 .sy-current-state-empty { color: var(--text-faint); }
+.sy-current-state-reload {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
 .sy-editor-btn--primary {
   border-color: var(--accent);
   color: var(--accent-text);

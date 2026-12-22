@@ -72,6 +72,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import threading
 import weakref
 from collections.abc import Callable
@@ -80,6 +81,8 @@ from typing import Any
 
 from . import atomicio
 from . import statedir
+
+log = logging.getLogger(__name__)
 
 
 DIFFICULTIES = ("trivial", "normal", "hard")
@@ -245,17 +248,47 @@ def resolve_workspace_kind(
     """Return ``(workspace_kind, wiki_enabled)`` for this folder.
 
     Explicit settings win. Otherwise a `wiki/` directory or a legacy
-    `.workbench/mode.json` means wiki; anything else is plain.
+    `.workbench/mode.json` means wiki. A git worktree whose canonical
+    repo already has a companion project KG store inherits Wiki unless
+    this worktree explicitly disabled it. Anything else is plain.
     """
     enabled = _explicit_wiki_enabled(data)
     kind = _explicit_workspace_kind(data)
     if enabled is not None:
+        if enabled:
+            _backfill_legacy_companion_wiki(workspace, data)
         return (WORKSPACE_KIND_WIKI if enabled else WORKSPACE_KIND_PLAIN), enabled
-    if kind is not None:
-        return kind, kind == WORKSPACE_KIND_WIKI
+    if kind == WORKSPACE_KIND_WIKI:
+        return WORKSPACE_KIND_WIKI, True
     if is_legacy_wiki_workspace(workspace):
         return WORKSPACE_KIND_WIKI, True
+    if _inherit_companion_wiki(workspace, data):
+        return WORKSPACE_KIND_WIKI, True
+    if kind is not None:
+        return kind, kind == WORKSPACE_KIND_WIKI
     return WORKSPACE_KIND_PLAIN, False
+
+
+def _backfill_legacy_companion_wiki(
+    workspace: Path, data: dict[str, Any] | None = None,
+) -> None:
+    from . import project_kg
+
+    try:
+        project_kg.backfill_legacy_wiki_enabled(workspace, data)
+    except (OSError, ValueError, TypeError, project_kg.ProjectKgError) as exc:
+        log.warning("could not backfill companion wiki_enabled for %s: %s", workspace, exc)
+
+
+def _inherit_companion_wiki(
+    workspace: Path, data: dict[str, Any] | None = None,
+) -> bool:
+    from . import project_kg
+
+    try:
+        return bool(project_kg.should_inherit_companion_wiki(workspace, data))
+    except (OSError, ValueError, TypeError, project_kg.ProjectKgError):
+        return False
 
 
 def wiki_enabled(workspace: Path) -> bool:
@@ -605,7 +638,20 @@ def set_wiki_enabled(workspace: Path, enabled: bool) -> dict[str, Any]:
         return current
 
     update(workspace, mutate)
+    _sync_shared_companion_wiki(workspace, enabled)
     return load(workspace)
+
+
+def _sync_shared_companion_wiki(workspace: Path, enabled: bool) -> None:
+    from . import project_kg
+
+    try:
+        project_kg.write_shared_wiki_enabled(workspace, enabled)
+    except (OSError, ValueError, TypeError, project_kg.ProjectKgError) as exc:
+        log.warning(
+            "could not sync shared companion wiki_enabled=%s for %s: %s",
+            enabled, workspace, exc,
+        )
 
 
 def pin_core_tab(workspace: Path, tab_id: str) -> dict[str, Any] | None:

@@ -8,6 +8,7 @@ import TabErrorBoundary from "./TabErrorBoundary";
 import { isBareKind, lookupTabKind, onRegistryChange } from "./tabRegistry";
 import CustomTab from "./CustomTab";
 import { isCustomTab } from "./customTabTarget";
+import { nextTabStripScrollLeft } from "./tabStripScroll";
 
 type Props = {
   tabs: TabSpec[];
@@ -129,6 +130,29 @@ export default function TabStrip({
     };
   });
 
+  // Overview is the landing tab; keep the strip pinned to the start so
+  // activating it cannot scroll Graph off the left edge. Focus can
+  // scroll the overflow strip after paint, so re-pin on the next frames.
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const pin = () => {
+      const next = nextTabStripScrollLeft({
+        activeId: active?.id ?? activeId,
+        activeKind: active?.kind,
+        scrollLeft: el.scrollLeft,
+      });
+      if (el.scrollLeft !== next) el.scrollLeft = next;
+    };
+    pin();
+    const frame = window.requestAnimationFrame(pin);
+    const timer = window.setTimeout(pin, 50);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [active?.id, active?.kind, activeId, tabs]);
+
   // If activeId points at a tab that no longer exists (mode/workspace
   // swap removed it), we render tabs[0] but App still thinks the old id
   // is active — keyboard tab-cycling and any activeTab-keyed logic then
@@ -166,6 +190,21 @@ export default function TabStrip({
         + (t.thread ? " sy-tab--scoped" : "")
         + (isPopped ? " sy-tab--popped" : "")
       }
+      onMouseDown={(ev) => {
+        // Keep click-focus from scrolling the overflow strip; keyboard
+        // focus still lands on the tab.
+        if (ev.button === 0) ev.preventDefault();
+      }}
+      onFocus={() => {
+        const el = stripRef.current;
+        if (!el) return;
+        const next = nextTabStripScrollLeft({
+          activeId: t.id,
+          activeKind: t.kind,
+          scrollLeft: el.scrollLeft,
+        });
+        if (el.scrollLeft !== next) el.scrollLeft = next;
+      }}
       onClick={() => {
         if (isPopped) {
           onFocusPopout?.(t.id);

@@ -95,6 +95,39 @@ def workspace_state_dir(workspace: Path) -> Path:
     return state_root() / "workspaces" / f"{slug}-{digest}"
 
 
+def workspace_has_in_repo_workbench(workspace: Path) -> bool:
+    """True when this folder already keeps a classic ``.workbench/`` tree."""
+    try:
+        return (Path(workspace) / ".workbench").is_dir()
+    except OSError:
+        return False
+
+
+def workspace_ui_state_dir(workspace: Path) -> Path:
+    """Directory for UI-focus and selection JSON.
+
+    Classic workspaces that already have ``.workbench/`` keep writing
+    ``<workspace>/.workbench/state``. Plain folders and git repos
+    without that directory store the same files under the machine-local
+    workspace state dir so opening them never dirties git.
+    """
+    if workspace_has_in_repo_workbench(workspace):
+        return Path(workspace) / ".workbench" / "state"
+    return workspace_state_dir(workspace) / "state"
+
+
+def workspace_ui_state_read_paths(workspace: Path, name: str) -> list[Path]:
+    """Preferred UI-state file, then the other location for leftovers."""
+    primary = workspace_ui_state_dir(workspace) / name
+    legacy = Path(workspace) / ".workbench" / "state" / name
+    external = workspace_state_dir(workspace) / "state" / name
+    paths = [primary]
+    for candidate in (legacy, external):
+        if candidate not in paths:
+            paths.append(candidate)
+    return paths
+
+
 def _resolve(workspace: Path) -> Path:
     try:
         return Path(workspace).expanduser().resolve()

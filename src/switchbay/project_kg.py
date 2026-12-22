@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import IO, Any, Iterator
 from urllib.parse import unquote, urlparse
 
+from . import atomicio
 from . import gitinfo
 from . import modestore
 from . import statedir
@@ -216,6 +217,127 @@ def repo_key(workspace: Path) -> str:
 def is_in_repo_wiki_workspace(workspace: Path) -> bool:
     """True when this folder already keeps wiki files in the workspace."""
     return modestore.is_legacy_wiki_workspace(workspace)
+
+
+def _companion_marker_paths(workspace: Path) -> list[Path]:
+    """Candidate companion.json paths for this repo identity."""
+    paths = [default_state_store(workspace) / "companion.json"]
+    raw = modestore._read_raw(workspace)
+    wiki = raw.get("wiki") if isinstance(raw, dict) else None
+    configured = wiki.get("path") if isinstance(wiki, dict) else None
+    if isinstance(configured, str) and configured.strip():
+        extra = Path(configured).expanduser() / "companion.json"
+        if extra not in paths:
+            paths.append(extra)
+    return paths
+
+
+def read_companion_marker(workspace: Path) -> dict[str, Any] | None:
+    """Return the shared companion marker, if one is readable."""
+    for marker in _companion_marker_paths(workspace):
+        if not marker.is_file():
+            continue
+        try:
+            data = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
+
+
+def shared_wiki_enabled(workspace: Path) -> bool:
+    """True when the repo identity recorded a successful Wiki enable."""
+    marker = read_companion_marker(workspace)
+    return bool(marker and marker.get("wiki_enabled") is True)
+
+
+def backfill_legacy_wiki_enabled(
+    workspace: Path, data: dict[str, Any] | None = None,
+) -> bool:
+    """Write ``wiki_enabled: true`` onto a v0.43.0 marker that omitted the key.
+
+    v0.43.0 wrote ``companion.json`` only after a successful Enable, but
+    without the flag. A workspace whose own ``mode.json`` already has
+    ``wiki.enabled: true`` is the upgrade signal. Folder existence is
+    not used.
+    """
+    resolved = _resolve(workspace)
+    if is_in_repo_wiki_workspace(resolved):
+        return False
+    raw = data if data is not None else modestore._read_raw(resolved)
+    if modestore._explicit_wiki_enabled(raw) is not True:
+        return False
+    wrote = False
+    for marker in _companion_marker_paths(resolved):
+        if not marker.is_file():
+            continue
+        try:
+            payload = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(payload, dict) or "wiki_enabled" in payload:
+            continue
+        payload["wiki_enabled"] = True
+        atomicio.write_json_atomic(marker, payload)
+        wrote = True
+    return wrote
+
+
+def write_shared_wiki_enabled(workspace: Path, enabled: bool) -> None:
+    """Persist the repo-level Wiki flag after a successful enable or disable.
+
+    Health bookkeeping may create ``wiki/`` and a failed Enable may leave
+    ``companion.json`` behind. Inheritance keys off this explicit flag,
+    which is written only after Enable succeeds and cleared on disable.
+    """
+    resolved = _resolve(workspace)
+    if is_in_repo_wiki_workspace(resolved):
+        return
+    targets: list[Path] = []
+    for marker in _companion_marker_paths(resolved):
+        if marker.is_file() or enabled:
+            targets.append(marker)
+    if not targets and enabled:
+        targets.append(default_state_store(resolved) / "companion.json")
+    seen: set[Path] = set()
+    for marker in targets:
+        if marker in seen:
+            continue
+        seen.add(marker)
+        if not enabled and not marker.is_file():
+            continue
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        payload: dict[str, Any] = {}
+        if marker.is_file():
+            try:
+                raw = json.loads(marker.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                raw = None
+            if isinstance(raw, dict):
+                payload = dict(raw)
+        payload.setdefault("repo_key", repo_key(resolved))
+        payload["wiki_enabled"] = bool(enabled)
+        atomicio.write_json_atomic(marker, payload)
+
+
+def should_inherit_companion_wiki(
+    workspace: Path, data: dict[str, Any] | None = None,
+) -> bool:
+    """True when a worktree should pick up an already-enabled companion wiki.
+
+    A worktree with no explicit Wiki setting inherits the shared
+    ``wiki_enabled`` flag for its canonical repo identity. Folder
+    existence is not enough: health ticks and failed Enable attempts
+    can leave store directories behind.
+    """
+    resolved = _resolve(workspace)
+    if is_in_repo_wiki_workspace(resolved):
+        return False
+    raw = data if data is not None else modestore._read_raw(resolved)
+    if modestore._explicit_wiki_enabled(raw) is not None:
+        return False
+    return shared_wiki_enabled(resolved)
 
 
 def uses_companion_store(workspace: Path) -> bool:
@@ -493,12 +615,10 @@ def prepare_store(
             payload = {
                 "repo_key": repo_key(workspace),
                 "store": cfg["store"],
+                "wiki_enabled": False,
                 "created": provenance(workspace),
             }
-            marker.write_text(
-                json.dumps(payload, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
+            atomicio.write_json_atomic(marker, payload)
     return target
 
 
@@ -514,6 +634,7 @@ def record_wiki_store(
     if enabled and not is_in_repo_wiki_workspace(workspace):
         cfg = validate_store_config(workspace, store=store, path=path)
     modestore.set_wiki_enabled(workspace, enabled)
+    write_shared_wiki_enabled(workspace, enabled)
     if cfg is None:
         return modestore.load(workspace)
 

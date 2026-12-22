@@ -5,7 +5,11 @@ JSON blob describing what the user is looking at. MCP tools read these
 so the agent can act on the *visible* artifact the way `!fn` / `!sql`
 do — without hunting the wiki for "active work".
 
-Stored at `<workspace>/.workbench/state/ui-focus-<surface>.json`.
+Classic workspaces store this at
+`<workspace>/.workbench/state/ui-focus-<surface>.json`. Plain folders
+and git repos without an in-repo `.workbench/` directory keep the same
+files in Switch Bay's machine-local workspace state dir.
+
 Distinct from the cross-tab `selection` layer (which is about which
 wiki page / CSV / plot *artifact* is selected for navigation).
 """
@@ -18,27 +22,35 @@ from pathlib import Path
 from typing import Any
 
 from . import atomicio
+from . import statedir
 
 FOCUS_STALE_SECONDS = 5 * 60
 MAX_JSON_CHARS = 12_000  # hard cap on a single focus blob
 SURFACES = ("sheet", "table", "plot", "sketch")
 
 
-def _path(workspace: Path, surface: str) -> Path:
+def _filename(surface: str) -> str:
     if surface not in SURFACES and not surface.replace("_", "").isalnum():
         raise ValueError(f"invalid surface: {surface!r}")
-    return workspace / ".workbench" / "state" / f"ui-focus-{surface}.json"
+    return f"ui-focus-{surface}.json"
+
+
+def _path(workspace: Path, surface: str) -> Path:
+    return statedir.workspace_ui_state_dir(workspace) / _filename(surface)
 
 
 def load(workspace: Path, surface: str) -> dict[str, Any] | None:
-    p = _path(workspace, surface)
-    if not p.is_file():
-        return None
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return data if isinstance(data, dict) else None
+    name = _filename(surface)
+    for p in statedir.workspace_ui_state_read_paths(workspace, name):
+        if not p.is_file():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
 
 
 def save(workspace: Path, surface: str, focus: dict[str, Any]) -> dict[str, Any]:

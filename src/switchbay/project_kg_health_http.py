@@ -49,6 +49,10 @@ async def handle_project_kg_health_get(request: web.Request) -> web.Response:
 
     workspace = _request_workspace(request)
     status = await asyncio.to_thread(kgh.public_status, workspace)
+    key = _workspace_key(workspace)
+    task = _bg_tasks.get(key)
+    if task is not None and not task.done():
+        status = {**status, "running": True}
     return web.json_response(status)
 
 
