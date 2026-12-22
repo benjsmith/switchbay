@@ -527,3 +527,40 @@ async def test_existing_wiki_workspace_still_uses_in_repo_setup(
             assert body["project_kg"]["companion"] is False
     assert setup_calls == []
     assert (ws / "wiki" / "index.md").read_text(encoding="utf-8") == "# Keep\n"
+
+
+def test_second_worktree_inherits_enabled_companion_wiki(tmp_path: Path) -> None:
+    from switchbay.httpapi.workspace_files import _compose_mode
+    from switchbay import workspace_overview
+
+    main = _init_repo(
+        tmp_path / "main",
+        origin="git@github.com:Org/Repo.git",
+        branch="main",
+    )
+    project_kg.prepare_store(main)
+    project_kg.record_wiki_store(main, enabled=True)
+    wiki = project_kg.default_state_store(main) / "wiki"
+    wiki.mkdir(parents=True, exist_ok=True)
+    (wiki / "index.md").write_text("# Shared\n", encoding="utf-8")
+
+    other = tmp_path / "feature"
+    _git(main, "worktree", "add", "-b", "feature", str(other))
+
+    assert modestore.wiki_enabled(other) is True
+    composed = _compose_mode(other)
+    assert composed["wiki"]["enabled"] is True
+    assert composed["wiki"]["companion"] is True
+    status = project_kg.public_status(other)
+    assert status["enabled"] is True
+    assert status["companion"] is True
+    overview = workspace_overview.snapshot(other)
+    assert overview["wiki"]["enabled"] is True
+    page = project_kg.resolve_wiki_markdown(other, "wiki/index.md")
+    assert page is not None and page.is_file()
+    assert page.read_text(encoding="utf-8") == "# Shared\n"
+    assert _porcelain(other) == ""
+
+    modestore.set_wiki_enabled(other, False)
+    assert modestore.wiki_enabled(other) is False
+    assert _compose_mode(other)["wiki"]["enabled"] is False

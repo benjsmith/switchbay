@@ -218,6 +218,34 @@ def is_in_repo_wiki_workspace(workspace: Path) -> bool:
     return modestore.is_legacy_wiki_workspace(workspace)
 
 
+def companion_store_exists(workspace: Path) -> bool:
+    """True when this repo identity already has a companion store on disk."""
+    root = default_state_store(workspace)
+    try:
+        return (root / "companion.json").is_file() or (root / "wiki").is_dir()
+    except OSError:
+        return False
+
+
+def should_inherit_companion_wiki(workspace: Path) -> bool:
+    """True when a worktree should pick up an already-enabled companion wiki.
+
+    A worktree that has not explicitly disabled Wiki inherits the shared
+    companion store for its canonical repo identity, so a second
+    ``git worktree`` shows the same pages without another Enable click.
+    """
+    resolved = _resolve(workspace)
+    if is_in_repo_wiki_workspace(resolved):
+        return False
+    raw = modestore._read_raw(resolved)
+    explicit = modestore._explicit_wiki_enabled(raw)
+    if explicit is False:
+        return False
+    if explicit is True:
+        return False
+    return companion_store_exists(resolved)
+
+
 def uses_companion_store(workspace: Path) -> bool:
     """True when Wiki is on and the graph lives outside the code tree."""
     if is_in_repo_wiki_workspace(workspace):

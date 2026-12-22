@@ -112,6 +112,7 @@ export default function EditorTab({ tab }: { tab?: TabSpec } = {}) {
 
   // In-flight lock for HTML slideshow creation.
   const [creatingSlideshow, setCreatingSlideshow] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
   // Code-mode language. Auto-detected from path + content on each
   // new load; the toolbar selector lets the user override.
   const [langOverride, setLangOverride] = useState<CodeLanguage | null>(null);
@@ -333,7 +334,7 @@ export default function EditorTab({ tab }: { tab?: TabSpec } = {}) {
       cancelled = true;
       if (retry) clearTimeout(retry);
     };
-  }, [path, isMarkdownPage]);
+  }, [path, isMarkdownPage, reloadNonce]);
 
   const onSave = async () => {
     if (state.kind !== "ready" || !path) return;
@@ -546,7 +547,13 @@ export default function EditorTab({ tab }: { tab?: TabSpec } = {}) {
           </button>
         )}
       </header>
-      {isMarkdownPage && <CurrentStateBanner page={path} />}
+      {isMarkdownPage && (
+        <CurrentStateBanner
+          page={path}
+          dirty={dirty}
+          onReloadPage={() => { setReloadNonce((n) => n + 1); }}
+        />
+      )}
       {isMarkdownPage && String(properties.kind || "").toLowerCase() === "deck" && (
         <div className="sy-vega-banner">
           This is a leftover sketch-deck page. Its drawings remain in the

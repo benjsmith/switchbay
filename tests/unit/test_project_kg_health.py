@@ -338,6 +338,19 @@ def test_add_page_is_exclusive(tmp_path):
         kgh.add_page(ws, "preview.md", "other\n")
 
 
+def test_health_store_uses_companion_kg_lock_file(tmp_path):
+    from switchbay import project_kg
+    from switchbay.project_kg_health_store import store_dir, store_lock
+
+    ws, _repo = _workspace(tmp_path)
+    store = store_dir(ws)
+    with store_lock(ws):
+        assert (store / ".project-kg.lock").is_file()
+        assert not (store / ".project-kg-health.lock").exists()
+    with project_kg.store_lock(store):
+        assert (store / ".project-kg.lock").is_file()
+
+
 def test_health_pass_takes_the_store_lock_once(tmp_path, monkeypatch):
     ws, repo = _workspace(tmp_path)
     _commit_file(repo, "README.md", UPDATED + "\n", "preview origin")

@@ -245,17 +245,34 @@ def resolve_workspace_kind(
     """Return ``(workspace_kind, wiki_enabled)`` for this folder.
 
     Explicit settings win. Otherwise a `wiki/` directory or a legacy
-    `.workbench/mode.json` means wiki; anything else is plain.
+    `.workbench/mode.json` means wiki. A git worktree whose canonical
+    repo already has a companion project KG store inherits Wiki unless
+    this worktree explicitly disabled it. Anything else is plain.
     """
     enabled = _explicit_wiki_enabled(data)
     kind = _explicit_workspace_kind(data)
     if enabled is not None:
         return (WORKSPACE_KIND_WIKI if enabled else WORKSPACE_KIND_PLAIN), enabled
-    if kind is not None:
-        return kind, kind == WORKSPACE_KIND_WIKI
+    if kind == WORKSPACE_KIND_WIKI:
+        return WORKSPACE_KIND_WIKI, True
     if is_legacy_wiki_workspace(workspace):
         return WORKSPACE_KIND_WIKI, True
+    if _inherit_companion_wiki(workspace):
+        return WORKSPACE_KIND_WIKI, True
+    if kind is not None:
+        return kind, kind == WORKSPACE_KIND_WIKI
     return WORKSPACE_KIND_PLAIN, False
+
+
+def _inherit_companion_wiki(workspace: Path) -> bool:
+    try:
+        from . import project_kg
+    except Exception:  # noqa: BLE001
+        return False
+    try:
+        return bool(project_kg.should_inherit_companion_wiki(workspace))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def wiki_enabled(workspace: Path) -> bool:

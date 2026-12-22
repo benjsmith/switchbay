@@ -12,10 +12,6 @@ import contextlib
 import hashlib
 import json
 import logging
-import os
-import threading
-import time
-import weakref
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterator
@@ -28,13 +24,9 @@ log = logging.getLogger("switchbay.project_kg_health")
 
 DEFAULT_COMMIT_THRESHOLD = 20
 DEFAULT_QUIET_MINUTES = 10
-_LOCK_NAME = ".project-kg-health.lock"
 _HASH_LEN = 12
 
-_THREAD_LOCKS: weakref.WeakValueDictionary[str, threading.RLock] = (
-    weakref.WeakValueDictionary()
-)
-_THREAD_LOCKS_GUARD = threading.Lock()
+
 @dataclass(frozen=True)
 class HealthState:
     watermark: str = ""
@@ -221,72 +213,17 @@ def resolve_repo(workspace: Path, state: HealthState | None = None) -> Path | No
     return None
 
 
-def _thread_lock(store: Path) -> threading.RLock:
-    key = str(_resolve(store))
-    with _THREAD_LOCKS_GUARD:
-        lock = _THREAD_LOCKS.get(key)
-        if lock is None:
-            lock = threading.RLock()
-            _THREAD_LOCKS[key] = lock
-        return lock
-
-
-def _lock_handle(handle) -> None:
-    if os.name == "nt":
-        import msvcrt
-
-        handle.seek(0, os.SEEK_END)
-        if handle.tell() < 1:
-            handle.write(b"\0")
-            handle.flush()
-        deadline = time.monotonic() + 30.0
-        while True:
-            handle.seek(0)
-            try:
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                return
-            except OSError:
-                if time.monotonic() >= deadline:
-                    handle.seek(0)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-                    return
-                time.sleep(0.05)
-    else:
-        import fcntl
-
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-
-
-def _unlock_handle(handle) -> None:
-    if os.name == "nt":
-        import msvcrt
-
-        handle.seek(0)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-
-
 @contextlib.contextmanager
 def store_lock(workspace: Path) -> Iterator[None]:
-    """Exclusive cross-process lock for one companion store."""
+    """Exclusive lock shared with companion KG writes.
+
+    Health passes and ``project_kg`` journal writes take the same
+    ``.project-kg.lock`` so they cannot mutate one store at once.
+    Callers must not nest this lock.
+    """
+    from switchbay import project_kg
+
     store = store_dir(workspace)
     store.mkdir(parents=True, exist_ok=True)
-    lock_path = store / _LOCK_NAME
-    thread_lock = _thread_lock(store)
-    with thread_lock:
-        handle = lock_path.open("a+b")
-        locked = False
-        try:
-            _lock_handle(handle)
-            locked = True
-            yield
-        finally:
-            if locked:
-                try:
-                    _unlock_handle(handle)
-                except OSError:
-                    pass
-            handle.close()
+    with project_kg.store_lock(store):
+        yield
