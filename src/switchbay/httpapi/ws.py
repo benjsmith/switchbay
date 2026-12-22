@@ -104,6 +104,68 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                     parsed = rail.parse(raw_text)
                     kind = parsed.get("kind", "chat")
                     body = parsed.get("body", "")
+                    raw_tid = data.get("thread_id")
+                    input_tid = (
+                        raw_tid.strip()
+                        if isinstance(raw_tid, str) and raw_tid.strip()
+                        else request.app.get("thread_id")
+                    )
+                    pending = saved_prompts.get_pending(request.app, input_tid)
+                    if pending:
+                        cancel = (
+                            kind == "slash"
+                            and str(parsed.get("name") or "").lower() == "prompts"
+                            and str(parsed.get("args") or "").strip().lower() == "cancel"
+                        )
+                        if cancel:
+                            saved_prompts.clear_pending(request.app, input_tid)
+                            await ws.send_json(protocol.notice(
+                                "Cancelled the waiting prompt.",
+                                kind="slash",
+                                thread_id=input_tid,
+                            ))
+                            continue
+                        if kind == "chat" and body.strip():
+                            values = saved_prompts.parse_reply_values(body)
+                            filled = await asyncio.to_thread(
+                                saved_prompts.expand,
+                                str(pending.get("section") or ""),
+                                str(pending.get("name") or ""),
+                                values,
+                            )
+                            if filled.get("ok"):
+                                saved_prompts.clear_pending(request.app, input_tid)
+                                excerpt = (
+                                    f"/prompts {pending.get('section')} "
+                                    f"{pending.get('name')}"
+                                )
+                                t = asyncio.create_task(_daemon_ns._dispatch_chat(
+                                    request.app, ws,
+                                    str(filled["prompt"]),
+                                    input_excerpt=excerpt[:120],
+                                    command="prompts",
+                                    command_template=str(filled["prompt"]),
+                                    thread_id_override=input_tid,
+                                ))
+                                t.add_done_callback(
+                                    _daemon_ns._make_dispatch_error_surface(
+                                        request.app, ws,
+                                    ),
+                                )
+                            else:
+                                ask = saved_prompts.ask_text(
+                                    list(pending.get("vars") or []),
+                                )
+                                detail = str(filled.get("error") or "").strip()
+                                text = f"{detail} {ask}".strip() if detail else ask
+                                await ws.send_json(protocol.notice(
+                                    text,
+                                    kind="slash",
+                                    thread_id=input_tid,
+                                ))
+                            continue
+                        # A slash or other prefixed line leaves the wait.
+                        saved_prompts.clear_pending(request.app, input_tid)
                     if kind == "chat" and body.strip():
                         from switchbay.sync.bridge import posting_blocked
                         blocked = posting_blocked(
@@ -747,6 +809,14 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                             )
                             continue
                         if sname.lower() == "prompts":
+                            if sargs.strip().lower() == "cancel":
+                                saved_prompts.clear_pending(request.app, input_tid)
+                                await ws.send_json(protocol.notice(
+                                    "No prompt is waiting for values.",
+                                    kind="slash",
+                                    thread_id=input_tid,
+                                ))
+                                continue
                             result = await asyncio.to_thread(
                                 saved_prompts.run_slash, sargs,
                             )
@@ -757,10 +827,18 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                                 payload={"parsed": parsed, "saved_prompt": True},
                             )
                             if not result.get("ok"):
+                                if result.get("ask"):
+                                    saved_prompts.set_pending(
+                                        request.app,
+                                        input_tid,
+                                        str(result.get("section") or ""),
+                                        str(result.get("name") or ""),
+                                        list(result.get("vars") or []),
+                                    )
                                 await ws.send_json(protocol.notice(
                                     str(result.get("error") or "could not run /prompts"),
                                     kind="slash",
-                                    thread_id=request.app.get("thread_id"),
+                                    thread_id=input_tid,
                                 ))
                                 continue
                             t = asyncio.create_task(_daemon_ns._dispatch_chat(

@@ -162,7 +162,7 @@ def default_text() -> str:
     lines = [
         "# Switch Bay saved prompts. One JSON object per line.",
         "# Fields: section, name, prompt. Optional: description.",
-        "# Named variables are written {LIKE_THIS}.",
+        "# Named variables are written in braces, for example {PROJECT}.",
         "# Lines that start with # are comments. Blank lines are ignored.",
         "#",
         "# help is pre-filled for Settings → more info.",
@@ -394,16 +394,13 @@ def expand(section: str, name: str, values: list[str] | None = None) -> dict[str
         }
     needed = list(rec["vars"])
     if needed and values is None:
-        listed = ", ".join(needed)
-        example = ",".join(needed)
         return {
             "ok": False,
             "ask": True,
+            "section": section,
+            "name": name,
             "vars": needed,
-            "error": (
-                f"Prompt {section} {name} needs {listed}. "
-                f"Provide them as /prompts {section} {name} [{example}]"
-            ),
+            "error": ask_text(needed),
             "errors": errors,
         }
     if not needed and values:
@@ -459,3 +456,55 @@ def run_slash(args: str) -> dict[str, Any]:
         parsed_args["name"],
         parsed_args["values"],
     )
+
+
+def ask_text(names: list[str]) -> str:
+    """Question the rail shows when a prompt is missing variables."""
+    if not names:
+        return "Which values should this prompt use?"
+    if len(names) == 1:
+        listed = names[0]
+    elif len(names) == 2:
+        listed = f"{names[0]} and {names[1]}"
+    else:
+        listed = ", ".join(names[:-1]) + f", and {names[-1]}"
+    return (
+        f"Which {listed}? Reply with the values in that order, "
+        "separated by commas. Send /prompts cancel to stop."
+    )
+
+
+def parse_reply_values(text: str) -> list[str]:
+    """Values from a follow-up reply: `[a,b]` or `a,b`."""
+    raw = (text or "").strip()
+    if raw.startswith("[") and raw.endswith("]"):
+        raw = raw[1:-1].strip()
+    if not raw:
+        return []
+    return [part.strip() for part in raw.split(",")]
+
+
+def _pending_map(app: Any) -> dict[str, dict[str, Any]]:
+    store = app.get("pending_saved_prompts")
+    if not isinstance(store, dict):
+        store = {}
+        app["pending_saved_prompts"] = store
+    return store
+
+
+def set_pending(app: Any, thread_id: str | None, section: str, name: str, names: list[str]) -> None:
+    key = str(thread_id or "")
+    _pending_map(app)[key] = {
+        "section": section,
+        "name": name,
+        "vars": list(names),
+    }
+
+
+def get_pending(app: Any, thread_id: str | None) -> dict[str, Any] | None:
+    rec = _pending_map(app).get(str(thread_id or ""))
+    return rec if isinstance(rec, dict) else None
+
+
+def clear_pending(app: Any, thread_id: str | None) -> None:
+    _pending_map(app).pop(str(thread_id or ""), None)

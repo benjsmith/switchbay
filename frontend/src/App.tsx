@@ -2795,12 +2795,20 @@ export default function App() {
           const body = await r.json().catch(() => ({})) as {
             ok?: boolean; prompt?: string; error?: string;
           };
-          const text = body.ok && body.prompt
-            ? body.prompt
-            : (body.error || `/prompts help ${section}`);
-          onSubmit(text, { n: 1 });
+          if (body.ok && body.prompt) {
+            onSubmit(body.prompt, { n: 1 });
+            return;
+          }
+          window.dispatchEvent(new CustomEvent("sy:rail-system-tip", {
+            detail: {
+              text: body.error || "Could not load that help prompt.",
+              focus: true,
+            },
+          }));
         } catch {
-          onSubmit(`/prompts help ${section}`, { n: 1 });
+          window.dispatchEvent(new CustomEvent("sy:rail-system-tip", {
+            detail: { text: "Could not load that help prompt.", focus: true },
+          }));
         }
       })();
     };

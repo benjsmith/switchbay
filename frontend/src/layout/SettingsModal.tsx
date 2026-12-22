@@ -534,7 +534,6 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
             <StreamsPanel open={open} />
           )}
           <HistoryPanel open={open} />
-          <SettingsMoreInfo section="sharing" onClose={onClose} />
           <ThrustersEgg open={open} onClose={onClose} />
         </div>
         <div className="sy-confirm-actions sy-settings-footer">

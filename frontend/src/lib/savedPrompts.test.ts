@@ -48,6 +48,15 @@ test("section prefix filters the section list", () => {
   assert.deepEqual(ac.items.map((i) => i.name), ["help"]);
 });
 
+test("the prompt list shows the full variable hint", () => {
+  const ac = promptsAutocomplete("/prompts deck ", catalogue);
+  assert.ok(ac);
+  assert.equal(
+    ac.items[0]?.description,
+    "needs {PROJECT}, {PERIOD_START}, {PERIOD_END}",
+  );
+});
+
 test("a prompt with variables shows the names it needs", () => {
   const ac = promptsAutocomplete("/prompts deck latest", catalogue);
   assert.ok(ac);

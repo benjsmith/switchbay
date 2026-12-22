@@ -89,7 +89,7 @@ def test_missing_variables_ask_instead_of_running_blank(tmp_path: Path, monkeypa
     assert result["ok"] is False
     assert result.get("ask") is True
     assert "PROJECT" in result["error"]
-    assert "[" in result["error"]
+    assert "Reply with the values" in result["error"]
 
 
 def test_wrong_variable_count_is_a_clear_error(tmp_path: Path, monkeypatch):
@@ -171,3 +171,104 @@ async def test_get_prompts_does_not_write(tmp_path: Path, monkeypatch):
         assert file_resp.status == 200
         assert "help" in (await file_resp.json())["text"]
     assert not path.exists()
+
+
+def _inner(msg: dict) -> dict:
+    if msg.get("type") == "CUSTOM" and isinstance(msg.get("value"), dict):
+        return msg["value"]
+    return msg
+
+
+async def _recv_notice(sock, needle: str) -> str:
+    for _ in range(20):
+        msg = _inner(await sock.receive_json())
+        if msg.get("type") == "notice" and needle in str(msg.get("text") or ""):
+            return str(msg.get("text") or "")
+    raise AssertionError(f"no notice containing {needle!r}")
+
+
+@pytest.mark.asyncio
+async def test_rail_follow_up_fills_and_runs_the_waiting_prompt(tmp_path: Path, monkeypatch):
+    """The rail websocket asks for missing variables, then the next
+    reply in that thread fills them and runs the prompt."""
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from switchbay import conversations, daemon
+
+    path = tmp_path / "prompts.jsonl"
+    path.write_text(
+        '{"section":"deck","name":"latest","prompt":'
+        '"Deck for {PROJECT} from {PERIOD_START} to {PERIOD_END}."}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(saved_prompts, "prompts_path", lambda: path)
+
+    ran: list[tuple[str, str | None]] = []
+
+    async def fake_chat(app, ws, text, **kwargs):
+        ran.append((text, kwargs.get("thread_id_override") or app.get("thread_id")))
+
+    async def fake_auto(app, ws, text, **kwargs):
+        ran.append((text, kwargs.get("thread_id_override") or app.get("thread_id")))
+
+    monkeypatch.setattr(daemon, "_dispatch_chat", fake_chat)
+    monkeypatch.setattr(daemon, "_dispatch_auto", fake_auto)
+
+    ws_dir = tmp_path / "ws"
+    (ws_dir / "wiki").mkdir(parents=True)
+    app = daemon.build_app(ws_dir)
+    app.on_startup.clear()
+    first = conversations.new_thread(ws_dir)
+    second = conversations.new_thread(ws_dir)
+    app["thread_id"] = first
+
+    client = TestClient(TestServer(app))
+    await client.start_server()
+    try:
+        sock = await client.ws_connect("/ws", headers={"Origin": "http://127.0.0.1"})
+        await sock.receive_json()  # hello
+        await sock.send_json({"type": "user_input", "text": "/prompts deck latest"})
+        ask = await _recv_notice(sock, "PROJECT")
+        assert "PERIOD_START" in ask and "PERIOD_END" in ask
+        assert ran == []
+
+        # A reply on another thread must not fill this prompt.
+        app["thread_id"] = second
+        await sock.send_json({
+            "type": "user_input",
+            "text": "alpha,2026-Q3,2026-Q4",
+            "thread_id": second,
+        })
+        await asyncio.sleep(0.05)
+        assert not any(text.startswith("Deck for") for text, _tid in ran)
+
+        app["thread_id"] = first
+        await sock.send_json({
+            "type": "user_input",
+            "text": "alpha,2026-Q3,2026-Q4",
+            "thread_id": first,
+        })
+        for _ in range(40):
+            if any(text.startswith("Deck for") for text, _tid in ran):
+                break
+            await asyncio.sleep(0.05)
+        assert (
+            "Deck for alpha from 2026-Q3 to 2026-Q4.",
+            first,
+        ) in ran
+
+        await sock.send_json({"type": "user_input", "text": "/prompts deck latest"})
+        await _recv_notice(sock, "PROJECT")
+        await sock.send_json({"type": "user_input", "text": "/prompts cancel"})
+        await _recv_notice(sock, "Cancelled")
+        await sock.send_json({
+            "type": "user_input",
+            "text": "beta,2026-Q1,2026-Q2",
+            "thread_id": first,
+        })
+        await asyncio.sleep(0.1)
+        filled = [text for text, _tid in ran if text.startswith("Deck for")]
+        assert filled == ["Deck for alpha from 2026-Q3 to 2026-Q4."]
+        await sock.close()
+    finally:
+        await client.close()

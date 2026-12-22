@@ -52,8 +52,11 @@ Write a variable in the prompt as `{PROJECT}`. Pass values as a
 comma-separated list in square brackets, in the same order the names
 first appear in the prompt.
 
-If a required variable is missing, or the count is wrong, the rail
-asks for the values and does not run the prompt with blanks.
+If a required variable is omitted, the rail asks for the values by
+name and waits. The next reply in that thread fills them and runs
+the prompt. Send `/prompts cancel` to stop waiting. A reply in
+another thread does not fill the prompt. A wrong value count is
+reported and the prompt is not run with blanks.
 
 `{VERSION}`, `{DOCS_TAG}`, `{DOCS_BASE}`, and `{DOCS_BLOB}` are filled
 from the installed Switch Bay version. Settings more-info prompts use

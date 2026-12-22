@@ -89,11 +89,10 @@ export function promptsAutocomplete(
       .filter((p) => !prefix || p.name.toLowerCase().startsWith(prefix))
       .map((p) => {
         const hint = varsHint(p.vars);
-        const desc = [p.description, hint].filter(Boolean).join(" · ");
         return {
           name: p.name,
           aliases: [] as string[],
-          description: desc || section.name,
+          description: hint || p.description || section.name,
           insert: p.vars.length
             ? `/prompts ${section.name} ${p.name} [`
             : `/prompts ${section.name} ${p.name} `,

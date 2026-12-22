@@ -357,7 +357,7 @@ jobs:
               raise SystemExit(f"expected 16 passing run progress strip tests, no skips: {meta}")
           print("run progress strip: 16/16 (no skips)")
           PY
-      - name: Saved prompts Node tests (5)
+      - name: Saved prompts Node tests (6)
         working-directory: frontend
         run: |
           set -euo pipefail
@@ -374,9 +374,9 @@ jobs:
                   if ln.startswith(f"# {key} "):
                       meta[key] = int(ln.split()[-1])
           bad = any(meta.get(k, 0) for k in ("fail", "skipped", "todo", "cancelled"))
-          if bad or meta.get("pass") != 5 or "1..5" not in lines:
-              raise SystemExit(f"expected 5 passing saved prompts tests, no skips: {meta}")
-          print("saved prompts: 5/5 (no skips)")
+          if bad or meta.get("pass") != 6 or "1..6" not in lines:
+              raise SystemExit(f"expected 6 passing saved prompts tests, no skips: {meta}")
+          print("saved prompts: 6/6 (no skips)")
           PY
       - name: Thread history Node tests (3)
         working-directory: frontend
