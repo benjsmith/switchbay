@@ -793,6 +793,23 @@ def test_replace_claim_skips_code_links_and_longer_sentences(tmp_path):
     assert twice.count(UPDATED) == 2
     assert CLAIM not in twice
 
+    same_line = f"{CLAIM} {CLAIM}\n"
+    both = replace_claim_in_page(same_line, CLAIM, UPDATED)
+    assert both == f"{UPDATED} {UPDATED}\n"
+    assert "`.s>.localhost" not in both
+    assert CLAIM not in both
+    shorter = replace_claim_in_page(
+        f"{CLAIM} Then something. {CLAIM}\n",
+        CLAIM,
+        "Now served elsewhere entirely.",
+    )
+    assert shorter == "Now served elsewhere entirely. Then something. Now served elsewhere entirely.\n"
+
+    crlf = f"# Preview\r\n\r\n{CLAIM}\r\n"
+    crlf_updated = replace_claim_in_page(crlf, CLAIM, UPDATED)
+    assert crlf_updated == f"# Preview\r\n\r\n{UPDATED}\r\n"
+    assert "\n" not in crlf_updated.replace("\r\n", "")
+
 
 def test_errata_migration_keeps_text_written_after_blocks(tmp_path):
     ws, repo = _workspace(tmp_path)
@@ -852,7 +869,19 @@ def test_decision_migration_keeps_errata_without_superseding_page(tmp_path):
 def test_page_write_preserves_mode(tmp_path):
     ws, repo = _workspace(tmp_path)
     page = kgh.pages_dir(ws) / "preview.md"
-    os.chmod(page, 0o644)
+    before = page.stat().st_mode & 0o777
     _commit_file(repo, "README.md", UPDATED + "\n", "preview origin")
     kgh.run_health_pass(ws)
-    assert (page.stat().st_mode & 0o777) == 0o644
+    assert (page.stat().st_mode & 0o777) == before
+
+
+def test_health_pass_preserves_crlf_line_endings(tmp_path):
+    ws, repo = _workspace(tmp_path)
+    page = kgh.pages_dir(ws) / "preview.md"
+    page.write_bytes(f"# Preview\r\n\r\n{CLAIM}\r\n".encode("utf-8"))
+    _commit_file(repo, "README.md", UPDATED + "\n", "preview origin")
+    kgh.run_health_pass(ws)
+    after = page.read_bytes()
+    assert UPDATED.encode("utf-8") in after
+    assert b"\r\n" in after
+    assert b"\n" not in after.replace(b"\r\n", b"")

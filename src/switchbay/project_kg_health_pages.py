@@ -571,6 +571,24 @@ def _lf_bytes(text: str) -> bytes:
     return normalised.encode("utf-8")
 
 
+def _page_newline(data: bytes | str) -> str:
+    text = data.decode("utf-8") if isinstance(data, (bytes, bytearray)) else str(data)
+    if "\r\n" in text:
+        return "\r\n"
+    if "\r" in text and "\n" not in text:
+        return "\r"
+    return "\n"
+
+
+def _encode_page(text: str, newline: str = "\n") -> bytes:
+    normalised = text.replace("\r\n", "\n").replace("\r", "\n")
+    if newline != "\n":
+        normalised = normalised.replace("\n", newline)
+    if not normalised.endswith(newline):
+        normalised += newline
+    return normalised.encode("utf-8")
+
+
 def write_bytes_atomic(path: Path, data: bytes) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -628,7 +646,7 @@ def write_page_unlocked(workspace: Path, rel: str, text: str) -> ParsedPage:
     path = resolve_page_path(workspace, rel)
     if path is None:
         raise FileNotFoundError(rel)
-    write_bytes_atomic(path, _lf_bytes(text))
+    write_bytes_atomic(path, _encode_page(text, _page_newline(path.read_bytes())))
     after = path.read_bytes()
     parsed = split_page(after.decode("utf-8"), rel=rel)
     parsed.full_bytes = after
@@ -655,10 +673,21 @@ def _claim_needles(claim: str) -> list[str]:
     return needles
 
 
-def _find_claim_span(line: str, claim: str) -> tuple[int, int] | None:
+def _spans_overlap(start: int, end: int, used: list[tuple[int, int]]) -> bool:
+    return any(start < other_end and end > other_start for other_start, other_end in used)
+
+
+def _find_claim_span(
+    line: str,
+    claim: str,
+    *,
+    start_at: int = 0,
+    used: list[tuple[int, int]] | None = None,
+) -> tuple[int, int] | None:
     spans = _replace_spans(line)
+    taken = used or []
     for needle in _claim_needles(claim):
-        start = 0
+        start = max(0, start_at)
         while True:
             idx = line.find(needle, start)
             if idx == -1:
@@ -666,7 +695,11 @@ def _find_claim_span(line: str, claim: str) -> tuple[int, int] | None:
             if idx == -1:
                 break
             end = idx + len(needle)
-            if not _inside_span(idx, spans) and not _inside_span(end - 1, spans):
+            if (
+                not _inside_span(idx, spans)
+                and not _inside_span(end - 1, spans)
+                and not _spans_overlap(idx, end, taken)
+            ):
                 before_ok = idx == 0 or not (line[idx - 1].isalnum() or line[idx - 1] in "_")
                 after_ok = end >= len(line) or not (line[end].isalnum() or line[end] in "_")
                 if before_ok and after_ok:
@@ -694,10 +727,13 @@ def replace_claim_in_page(text: str, old: str, new: str) -> str:
         ending = ""
         line = raw_line
         if line.endswith("\r\n"):
-            ending = "\n"
+            ending = "\r\n"
             line = line[:-2]
         elif line.endswith("\n"):
             ending = "\n"
+            line = line[:-1]
+        elif line.endswith("\r"):
+            ending = "\r"
             line = line[:-1]
         stripped = line.strip()
         if stripped.startswith("```"):
@@ -713,15 +749,19 @@ def replace_claim_in_page(text: str, old: str, new: str) -> str:
             continue
         claim_line = re.sub(r"^[-*+]\s+", "", stripped)
         matched_here = False
+        search_from = 0
+        used: list[tuple[int, int]] = []
         for claim in split_claims(claim_line):
             claim = " ".join(claim.split()).strip()
             if _norm(claim) != _norm(old):
                 continue
-            span = _find_claim_span(line, claim)
+            span = _find_claim_span(line, claim, start_at=search_from, used=used)
             if span is None:
                 ambiguous = True
                 break
             sites.append((line_no, span[0], span[1], ending))
+            used.append(span)
+            search_from = span[1]
             matched_here = True
         if ambiguous:
             break
@@ -732,7 +772,10 @@ def replace_claim_in_page(text: str, old: str, new: str) -> str:
     out = list(lines)
     for line_no, start, end, ending in reversed(sites):
         raw_line = out[line_no]
-        line = raw_line[:-len(ending)] if ending and raw_line.endswith(ending) else raw_line.rstrip("\r\n")
+        if ending and raw_line.endswith(ending):
+            line = raw_line[:-len(ending)]
+        else:
+            line = raw_line.rstrip("\r\n")
         insert = replacement
         after = line[end:]
         matched = line[start:end]
@@ -1030,7 +1073,14 @@ def _set_superseded_pointer(text: str, target: str) -> str:
         replaced = False
         for raw in text.splitlines(keepends=True):
             if not replaced and _SUPERSEDED_POINTER.match(raw.strip()):
-                ending = "\n" if raw.endswith("\n") else ""
+                if raw.endswith("\r\n"):
+                    ending = "\r\n"
+                elif raw.endswith("\n"):
+                    ending = "\n"
+                elif raw.endswith("\r"):
+                    ending = "\r"
+                else:
+                    ending = ""
                 out.append(line + ending)
                 replaced = True
             else:
