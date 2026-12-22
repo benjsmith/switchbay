@@ -50,6 +50,16 @@ from typing import Any
 log = logging.getLogger("switchbay.capture")
 
 
+def _wiki_dir(workspace: Path) -> Path:
+    from . import project_kg
+    return project_kg.wiki_root(workspace)
+
+
+def _ce_workspace(workspace: Path) -> Path:
+    from . import project_kg
+    return project_kg.ce_workspace(workspace)
+
+
 # ── Shared helpers ─────────────────────────────────────────────────
 
 
@@ -158,14 +168,14 @@ def append_note(workspace: Path, text: str, project: str | None = None) -> dict[
 
     if topic:
         slug = _slugify(topic)
-        target = workspace / "wiki" / "notes" / f"{slug}.md"
+        target = _wiki_dir(workspace) / "notes" / f"{slug}.md"
         _ensure_page(target, {
             "title": f'"[note] {topic}"',
             "type": "note",
             "created": _today(),
         }, topic)
     else:
-        target = workspace / "wiki" / "notes" / "new.md"
+        target = _wiki_dir(workspace) / "notes" / "new.md"
         # new.md is a curator-drained staging area — no frontmatter
         # ceremony needed, but create it CE-shaped when absent.
         _ensure_page(target, {
@@ -183,7 +193,7 @@ def append_note(workspace: Path, text: str, project: str | None = None) -> dict[
         if not existing.endswith("\n"):
             entry = "\n" + entry
     _write(target, existing + entry)
-    rel = str(target.relative_to(workspace))
+    rel = str(target.relative_to(_ce_workspace(workspace)))
     return {"path": rel, "topic": topic, "project": project}
 
 
@@ -218,7 +228,7 @@ def append_todo(workspace: Path, text: str, project: str | None = None) -> dict[
     staging bucket. The curator's sync-todos sweep mints the ID and
     drains it into a priority bucket."""
     text = " ".join(text.strip().split())
-    target = workspace / "wiki" / "todos" / "unfiled.md"
+    target = _wiki_dir(workspace) / "todos" / "unfiled.md"
     _ensure_page(target, {
         "title": '"[todo] unfiled"',
         "type": "todo-list",
@@ -227,7 +237,7 @@ def append_todo(workspace: Path, text: str, project: str | None = None) -> dict[
     text = _with_project_link(text, project)
     entry = f"- [ ] {text} (created: {_today()})"
     _write(target, _append_under_active(_read(target), entry))
-    rel = str(target.relative_to(workspace))
+    rel = str(target.relative_to(_ce_workspace(workspace)))
     return {"path": rel, "project": project}
 
 
@@ -241,7 +251,7 @@ def append_decision(workspace: Path, text: str, project: str | None = None) -> d
     (D9). The raw capture is deliberately unstructured — the curator
     / promotion pass adds the Decision/Alternatives/Why shape later."""
     text = text.strip()
-    target = workspace / "wiki" / "notes" / "decisions.md"
+    target = _wiki_dir(workspace) / "notes" / "decisions.md"
     _ensure_page(target, {
         "title": '"[note] decisions"',
         "type": "note",
@@ -266,7 +276,7 @@ def append_decision(workspace: Path, text: str, project: str | None = None) -> d
         "proposal": None,          # heartbeat-drafted charter amendment
         "charter_path": None,      # set on promotion
     }])
-    rel = str(target.relative_to(workspace))
+    rel = str(target.relative_to(_ce_workspace(workspace)))
     return {"path": rel, "id": dec_id, "project": project}
 
 
@@ -276,7 +286,13 @@ def append_decision(workspace: Path, text: str, project: str | None = None) -> d
 
 
 def _decisions_path(workspace: Path) -> Path:
-    return workspace / ".workbench" / "state" / "decisions.json"
+    from . import project_kg
+    root = (
+        project_kg.ce_workspace(workspace)
+        if project_kg.uses_companion_store(workspace)
+        else Path(workspace)
+    )
+    return root / ".workbench" / "state" / "decisions.json"
 
 
 def list_decisions(workspace: Path) -> list[dict[str, Any]]:

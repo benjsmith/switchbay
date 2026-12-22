@@ -16,6 +16,7 @@ from . import app_settings
 from . import conversations
 from . import gitinfo
 from . import modestore
+from . import project_kg
 from . import statedir
 
 log = logging.getLogger("switchbay.workspace_overview")
@@ -168,9 +169,10 @@ def snapshot(
     busy_statuses: tuple[str, ...] | list[str] = (),
 ) -> dict[str, Any]:
     path = Path(workspace).expanduser().resolve()
-    kind, enabled = modestore.resolve_workspace_kind(path)
-    wiki_dir = path / "wiki"
-    location = str(wiki_dir) if enabled else None
+    kind = modestore.workspace_kind(path)
+    enabled = modestore.wiki_enabled(path)
+    kg = project_kg.public_status(path)
+    location = kg.get("location") if enabled else None
     runs: list[dict[str, Any]] = []
     titles_error = None
     if app is not None:
@@ -184,6 +186,7 @@ def snapshot(
             "enabled": enabled,
             "location": location,
         },
+        "project_kg": kg,
         "active_runs": runs,
         "preview_servers": _preview_servers(path, app),
         "preview_validation_issues": _preview_issues(path),
