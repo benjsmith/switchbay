@@ -364,7 +364,10 @@ def test_crash_during_in_place_write_leaves_original_bytes(tmp_path, monkeypatch
                 timestamp="2026-12-21T00:00:00Z",
             )
     assert page.read_bytes() == original
-    assert _journal_lines(ws) == []
+    changes = [row for row in _journal_lines(ws) if row.get("kind") == "wiki_page_change"]
+    assert len(changes) == 1
+    assert CLAIM.rstrip(".") in changes[0]["old_text"]
+    assert UPDATED in changes[0]["new_text"]
 
 
 def test_add_page_is_exclusive(tmp_path):
@@ -716,3 +719,140 @@ def test_in_place_health_pass_keeps_git_status_clean(tmp_path):
     assert repo.resolve() not in store.resolve().parents
     assert (store / "entries.jsonl").is_file()
     assert UPDATED in (store / "wiki" / "preview.md").read_text(encoding="utf-8")
+
+
+def test_crash_after_journal_before_page_write_keeps_history(tmp_path, monkeypatch):
+    ws, _repo = _workspace(tmp_path)
+    page = kgh.pages_dir(ws) / "preview.md"
+    original = page.read_bytes()
+    from switchbay.project_kg_health_pages import write_bytes_atomic as real_write
+
+    def boom(path, data):
+        raise OSError("simulated crash after journal")
+
+    monkeypatch.setattr("switchbay.project_kg_health_pages.write_bytes_atomic", boom)
+    with pytest.raises(OSError):
+        with store_lock(ws):
+            apply_living_update_unlocked(
+                ws,
+                "preview.md",
+                old_text=CLAIM,
+                new_text=UPDATED,
+                date="21 Dec 2026",
+                commit_from="a1b2c3d4",
+                commit_to="e4f5a6b7",
+                pr=None,
+                branch="main",
+                worktree=str(ws),
+                timestamp="2026-12-21T00:00:00Z",
+            )
+    assert page.read_bytes() == original
+    first_log = entries_path(ws).read_bytes()
+    changes = [row for row in _journal_lines(ws) if row.get("kind") == "wiki_page_change"]
+    assert len(changes) == 1
+    assert CLAIM.rstrip(".") in changes[0]["old_text"]
+    monkeypatch.setattr("switchbay.project_kg_health_pages.write_bytes_atomic", real_write)
+    with store_lock(ws):
+        assert apply_living_update_unlocked(
+            ws,
+            "preview.md",
+            old_text=CLAIM,
+            new_text=UPDATED,
+            date="21 Dec 2026",
+            commit_from="a1b2c3d4",
+            commit_to="e4f5a6b7",
+            pr=None,
+            branch="main",
+            worktree=str(ws),
+            timestamp="2026-12-21T00:00:00Z",
+        )
+    assert UPDATED in page.read_text(encoding="utf-8")
+    assert entries_path(ws).read_bytes().startswith(first_log)
+    assert len([row for row in _journal_lines(ws) if row.get("kind") == "wiki_page_change"]) == 1
+
+
+def test_replace_claim_skips_code_links_and_longer_sentences(tmp_path):
+    from switchbay.project_kg_health_pages import replace_claim_in_page
+
+    code_page = (
+        "Use `the preview is served from the daemon origin` here.\n\n"
+        f"{CLAIM}\n"
+    )
+    updated = replace_claim_in_page(code_page, CLAIM, UPDATED)
+    assert "Use `the preview is served from the daemon origin` here." in updated
+    assert updated.strip().endswith(UPDATED)
+
+    link_page = "See [[The preview is served from the daemon origin]].\n"
+    assert replace_claim_in_page(link_page, CLAIM, UPDATED) == link_page
+
+    longer = "Note: The preview is served from the daemon origin server farm.\n"
+    assert replace_claim_in_page(longer, CLAIM, UPDATED) == longer
+
+    repeated = f"{CLAIM}\n\nKeep this heading out.\n\n{CLAIM}\n"
+    twice = replace_claim_in_page(repeated, CLAIM, UPDATED)
+    assert twice.count(UPDATED) == 2
+    assert CLAIM not in twice
+
+
+def test_errata_migration_keeps_text_written_after_blocks(tmp_path):
+    ws, repo = _workspace(tmp_path)
+    page = kgh.pages_dir(ws) / "preview.md"
+    block = format_errata_block(
+        date="21 Dec 2026",
+        commit_from="aaaaaaa",
+        commit_to="bbbbbbb",
+        superseded=CLAIM,
+        current=UPDATED,
+        branch="main",
+        worktree=str(repo),
+    )
+    page.write_text(
+        page.read_text(encoding="utf-8")
+        + "\n"
+        + block
+        + "\n## Notes added by the user\n\nKeep this paragraph.\n",
+        encoding="utf-8",
+    )
+    kgh.run_health_pass(ws)
+    text = page.read_text(encoding="utf-8")
+    assert UPDATED in text
+    assert "## Notes added by the user" in text
+    assert "Keep this paragraph." in text
+    assert "**Errata," not in text
+
+
+def test_decision_migration_keeps_errata_without_superseding_page(tmp_path):
+    ws, repo = _workspace(tmp_path)
+    old_page = (
+        "---\n"
+        "type: decision\n"
+        "---\n\n"
+        "# Preview origin\n\n"
+        "This decision does not repeat the preview claim.\n"
+    )
+    kgh.add_page(ws, "decisions/preview-origin.md", old_page)
+    path = kgh.pages_dir(ws) / "decisions" / "preview-origin.md"
+    block = format_errata_block(
+        date="21 Dec 2026",
+        commit_from="aaaaaaa",
+        commit_to="bbbbbbb",
+        superseded=CLAIM,
+        current=UPDATED,
+        branch="main",
+        worktree=str(repo),
+    )
+    path.write_text(path.read_text(encoding="utf-8") + "\n" + block, encoding="utf-8")
+    kgh.run_health_pass(ws)
+    text = path.read_text(encoding="utf-8")
+    assert "**Errata," in text
+    assert "This decision does not repeat the preview claim." in text
+    assert "Superseded by" not in text
+
+
+def test_page_write_preserves_mode(tmp_path):
+    ws, repo = _workspace(tmp_path)
+    page = kgh.pages_dir(ws) / "preview.md"
+    os.chmod(page, 0o644)
+    _commit_file(repo, "README.md", UPDATED + "\n", "preview origin")
+    kgh.run_health_pass(ws)
+    assert (page.stat().st_mode & 0o777) == 0o644

@@ -14,13 +14,15 @@ from pathlib import Path
 from typing import Any
 
 from switchbay import atomicio
+from switchbay.project_kg_health_journal import read_change_log
 from switchbay.project_kg_health_pages import (
     extract_claims,
+    is_decision_record,
     list_pages,
     page_rel,
-    read_change_log,
     read_page,
     split_page,
+    superseded_pointer,
 )
 from switchbay.project_kg_health_store import (
     current_state_json_path,
@@ -37,9 +39,11 @@ def build_current_state(workspace: Path) -> dict[str, Any]:
     pages_out: list[dict[str, Any]] = []
     for path in list_pages(workspace):
         rel = page_rel(path, workspace)
-        parsed = split_page(path.read_text(encoding="utf-8"), rel=rel)
+        text = path.read_text(encoding="utf-8")
+        parsed = split_page(text, rel=rel)
         claims = extract_claims(parsed.original)
         history = read_change_log(workspace, rel)
+        pointer = superseded_pointer(text) if is_decision_record(rel, text) else ""
         pages_out.append({
             "page": rel,
             "link": _page_link(rel),
@@ -48,9 +52,11 @@ def build_current_state(workspace: Path) -> dict[str, Any]:
             "claims": [
                 {
                     "claim": claim,
-                    "statement": claim,
+                    "statement": (
+                        f"{claim} (Superseded by [[{pointer}]])" if pointer else claim
+                    ),
                     "page": _page_link(rel),
-                    "errata": "",
+                    "errata": f"Superseded by [[{pointer}]]" if pointer else "",
                 }
                 for claim in claims
             ],
@@ -142,12 +148,16 @@ def page_current_state(workspace: Path, page: str) -> dict[str, Any]:
     changes = len(read_change_log(workspace, parsed.rel))
     claims = (row or {}).get("claims")
     if not claims:
+        text = parsed.full_bytes.decode("utf-8")
+        pointer = superseded_pointer(text) if is_decision_record(parsed.rel, text) else ""
         claims = [
             {
                 "claim": claim,
-                "statement": claim,
+                "statement": (
+                    f"{claim} (Superseded by [[{pointer}]])" if pointer else claim
+                ),
                 "page": _page_link(parsed.rel),
-                "errata": "",
+                "errata": f"Superseded by [[{pointer}]]" if pointer else "",
             }
             for claim in extract_claims(parsed.original)
         ]

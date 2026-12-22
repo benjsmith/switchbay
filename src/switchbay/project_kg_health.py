@@ -49,6 +49,7 @@ from switchbay.project_kg_health_pages import (
     format_errata_block,
     format_errata_date,
     is_decision_record,
+    latest_logged_statement,
     list_pages,
     load_decisions,
     migrate_errata_unlocked,
@@ -56,10 +57,12 @@ from switchbay.project_kg_health_pages import (
     parse_unified_diff,
     range_start_for_page,
     read_change_log,
+    reconcile_decision_pointer_unlocked,
     read_page,
     set_utcnow,
     split_page,
     stale_claims_for_page,
+    stale_replacement_for_statement,
     utcnow,
     validate_page_id,
 )
@@ -224,6 +227,10 @@ def should_run_scheduled_pass(workspace: Path, *, now: float | None = None) -> b
     )
 
 
+def _norm_pair(old: str, new: str) -> tuple[str, str]:
+    return (" ".join(old.split()).casefold(), " ".join(new.split()).casefold())
+
+
 def _workspace_key(workspace: Path) -> str:
     try:
         return str(Path(workspace).resolve())
@@ -290,6 +297,9 @@ def _run_health_pass_locked(workspace: Path) -> dict[str, Any]:
             updated += migrated
             before = path.read_bytes()
             parsed = split_page(before.decode("utf-8"), rel=rel)
+        page_text = path.read_text(encoding="utf-8")
+        if is_decision_record(rel, page_text) and reconcile_decision_pointer_unlocked(workspace, rel):
+            updated += 1
         if start == tip:
             continue
         if start not in diff_cache:
@@ -301,6 +311,12 @@ def _run_health_pass_locked(workspace: Path) -> dict[str, Any]:
         stale = stale_claims_for_page(parsed, hunks, decisions)
         page_text = path.read_text(encoding="utf-8")
         decision = is_decision_record(rel, page_text)
+        if decision:
+            latest = latest_logged_statement(workspace, rel)
+            if latest:
+                replacement = stale_replacement_for_statement(latest, hunks, decisions)
+                if replacement and all(_norm_pair(latest, replacement) != _norm_pair(old, new) for old, new in stale):
+                    stale.append((latest, replacement))
         for superseded, current in stale:
             if decision:
                 changed = apply_decision_update_unlocked(
