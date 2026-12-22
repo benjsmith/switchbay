@@ -195,6 +195,9 @@ test("isSwitchbayReservedApi protects control-plane paths", () => {
   assert.equal(isSwitchbayReservedApi("/api/wiki-health/pending"), true);
   assert.equal(isSwitchbayReservedApi("/api/wiki-health/check"), true);
   assert.equal(isSwitchbayReservedApi("/api/wiki-health/decide"), true);
+  assert.equal(isSwitchbayReservedApi("/api/wiki/health"), true);
+  assert.equal(isSwitchbayReservedApi("/api/wiki/health/check-now"), true);
+  assert.equal(isSwitchbayReservedApi("/api/wiki/health/page"), true);
   assert.equal(isSwitchbayReservedApi("/api/curate-cap/pending"), true);
   assert.equal(isSwitchbayReservedApi("/api/curate-cap/decide"), true);
   assert.equal(isSwitchbayReservedApi("/api/curate-usage"), true);

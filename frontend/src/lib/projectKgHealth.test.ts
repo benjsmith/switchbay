@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  PROJECT_KG_CHECK_NOW_URL,
+  currentStateBannerCollapsed,
+  currentStateBannerStartsCollapsed,
+  fetchPageCurrentState,
+  pageStateUrl,
+  postCheckNow,
+} from "./projectKgHealth.ts";
+
+test("Current State banner is collapsed by default with 0 errata blocks", () => {
+  assert.equal(currentStateBannerStartsCollapsed(0), true);
+  assert.equal(currentStateBannerCollapsed(0), true);
+  assert.equal(currentStateBannerCollapsed(0, false), true);
+});
+
+test("Current State banner is expandable when errata blocks exist", () => {
+  assert.equal(currentStateBannerStartsCollapsed(1), false);
+  assert.equal(currentStateBannerCollapsed(2), false);
+  assert.equal(currentStateBannerCollapsed(2, false), true);
+  assert.equal(currentStateBannerCollapsed(0, true), false);
+});
+
+test("Check now posts to the wiki health check-now route", async () => {
+  const calls: { url: string; method?: string }[] = [];
+  const fetchImpl = (async (url: string, init?: RequestInit) => {
+    calls.push({ url: String(url), method: init?.method });
+    return new Response(JSON.stringify({ ok: true, started: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+  const result = await postCheckNow(fetchImpl);
+  assert.equal(result.ok, true);
+  assert.equal(result.started, true);
+  assert.deepEqual(calls, [{ url: PROJECT_KG_CHECK_NOW_URL, method: "POST" }]);
+});
+
+test("page state fetch keeps a zero-block banner collapsed", async () => {
+  const fetchImpl = (async (url: string) => {
+    assert.equal(String(url), pageStateUrl("preview.md"));
+    return new Response(JSON.stringify({
+      companion: true,
+      page: "preview.md",
+      errata_count: 0,
+      collapsed_default: true,
+      claims: [{ claim: "A.", statement: "A.", page: "wiki/preview.md", errata: "" }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  const state = await fetchPageCurrentState("preview.md", fetchImpl);
+  assert.equal(state.errata_count, 0);
+  assert.equal(state.collapsed_default, true);
+  assert.equal(currentStateBannerStartsCollapsed(state.errata_count), true);
+  assert.equal(state.companion, true);
+});
+
+test("non-companion pages are marked so the banner stays hidden", async () => {
+  const fetchImpl = (async () => new Response(JSON.stringify({
+    companion: false,
+    page: "docs/README.md",
+    errata_count: 0,
+    collapsed_default: true,
+    claims: [],
+  }), { status: 200, headers: { "Content-Type": "application/json" } })) as typeof fetch;
+  const state = await fetchPageCurrentState("docs/README.md", fetchImpl);
+  assert.equal(state.companion, false);
+});
+
+test("Check now reports a network failure instead of throwing", async () => {
+  const fetchImpl = (async () => {
+    throw new Error("offline");
+  }) as typeof fetch;
+  const result = await postCheckNow(fetchImpl);
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "offline");
+});

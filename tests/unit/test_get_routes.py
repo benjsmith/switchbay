@@ -67,6 +67,12 @@ PROBES = {
     "/api/localllm/status",
     "/api/okstratr/harness",
     "/api/orchestration/models",
+    "/api/wiki/health",
+    "/api/wiki/health/current-state",
+    "/api/wiki/health/page",
+    "/api/workspaces/{ws}/wiki/health",
+    "/api/workspaces/{ws}/wiki/health/current-state",
+    "/api/workspaces/{ws}/wiki/health/page",
 }
 PROXIES = {
     "/embed/ce", "/embed/ce/", "/embed/ce/{tail}",
@@ -159,6 +165,8 @@ QUERY = {
     "/api/plot": "id=cohort",
     "/api/plot/figure": "id=cohort",
     "/api/shell/detect": "text=ls",
+    "/api/wiki/health/page": "page=preview.md",
+    "/api/workspaces/{ws}/wiki/health/page": "page=preview.md",
 }
 
 
@@ -168,6 +176,7 @@ def _url(template: str) -> str:
         path = template
         for key in ("slug", "name", "report_id", "tail", "path", "account_id"):
             path = path.replace("{" + key + "}", "demo")
+        path = path.replace("{ws}", "ws")
     query = QUERY.get(template)
     return f"{path}?{query}" if query else path
 

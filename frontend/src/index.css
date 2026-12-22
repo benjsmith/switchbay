@@ -5705,6 +5705,42 @@ a.sy-source-cite { color: var(--accent-text); }
   border-color: var(--accent);
 }
 .sy-editor-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.sy-current-state {
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-soft);
+  padding: 6px 12px 8px;
+  flex-shrink: 0;
+}
+.sy-current-state-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sy-current-state-note {
+  margin-left: 6px;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+}
+.sy-current-state-toggle {
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  padding: 0;
+}
+.sy-current-state-list {
+  margin: 6px 0 0;
+  padding-left: 1.2em;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+.sy-current-state-src {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+.sy-current-state-empty { color: var(--text-faint); }
 .sy-editor-btn--primary {
   border-color: var(--accent);
   color: var(--accent-text);

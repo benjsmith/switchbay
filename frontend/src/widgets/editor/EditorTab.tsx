@@ -22,6 +22,7 @@ import { notifyHtmlDeckOpen } from "../htmldeck/htmlDeckOpen";
 import { revealWorkspaceFile } from "../../lib/localPath";
 import { canGoBack, noteEditorVisit, popEditorHistory } from "./editorHistory";
 import type { TabSpec } from "../../ws";
+import CurrentStateBanner from "./CurrentStateBanner";
 
 // Markdown view mode, driven by the chevron handle on the pane divider.
 // Ordered raw → split → rendered. The chevrons move the split the way
@@ -545,6 +546,7 @@ export default function EditorTab({ tab }: { tab?: TabSpec } = {}) {
           </button>
         )}
       </header>
+      {isMarkdownPage && <CurrentStateBanner page={path} />}
       {isMarkdownPage && String(properties.kind || "").toLowerCase() === "deck" && (
         <div className="sy-vega-banner">
           This is a leftover sketch-deck page. Its drawings remain in the

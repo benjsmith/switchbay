@@ -42,6 +42,7 @@ from . import (
     sheet_focus, sketches, skillkit, slide_layouts, slideshow_from_md, sources, splitting, statedir,
     ui_focus, updater,
     streams, tabstore, terminals, tools, verbs, watchfolders, wiki_sync, worksheets_store, workspaces,
+    project_kg_health,
 )
 from .preview_routes import register_preview_routes
 from .preview_runtime import attach_preview_runtime, configured_preview_port, runtime_of
@@ -1611,6 +1612,7 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     app.router.add_get("/api/wiki-health/pending", handle_wiki_health_pending)
     app.router.add_post("/api/wiki-health/check", handle_wiki_health_check)
     app.router.add_post("/api/wiki-health/decide", handle_wiki_health_decide)
+    project_kg_health.register_routes(app)
     from switchbay import curate_usage as _cu
     app.router.add_get("/api/curate-usage", _cu.handle_curate_usage)
     app.router.add_get("/api/curate-cap/pending", _cu.handle_curate_cap_pending)
@@ -1984,6 +1986,22 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
                 pass
     app.on_startup.append(_start_wiki_health)
     app.on_cleanup.append(_stop_wiki_health)
+
+    async def _start_project_kg_health(_app: web.Application) -> None:
+        _app["_project_kg_health_task"] = asyncio.create_task(
+            project_kg_health.project_kg_health_loop(_app)
+        )
+
+    async def _stop_project_kg_health(_app: web.Application) -> None:
+        t = _app.get("_project_kg_health_task")
+        if t:
+            t.cancel()
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+    app.on_startup.append(_start_project_kg_health)
+    app.on_cleanup.append(_stop_project_kg_health)
 
     async def _stop_power(_app: web.Application) -> None:
         t = _app.get("_power_task")
