@@ -3,6 +3,62 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-22 — v0.43.0
+
+**Migration:** none. Enable Wiki on a plain coding workspace now creates
+a companion wiki outside the repository. Existing in-repo wiki
+workspaces are unchanged.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Companion project wiki stored outside git, shared across
+  worktrees.** Enable Wiki on a coding workspace attaches Curiosity
+  Engine as a companion project knowledge graph under
+  `<state>/project-kg/<repo-key>`; `git status` stays clean. The
+  repo key comes from the normalized `origin` URL, then the root commit
+  SHA, then the workspace path, so every `git worktree` and branch
+  checkout of one repository shares one graph. Each companion write
+  records the worktree path, branch, and time. Writes use a file lock
+  and recover from a torn journal tail. `"wiki": { "store": "repo",
+  "path": "..." }` in the workspace settings points the companion at a
+  separate private wiki repository instead; invalid stores and path
+  traversal are rejected. Status is available from
+  `GET /api/workspaces/project-kg`, the workspace Overview, and
+  `/api/mode`. Live Preview origins stay keyed by workspace path, so
+  two checkouts can still preview side by side. (#93)
+- **Per-workspace source toggles for non-code ingestion.** Overview and
+  Settings → Workspace show five toggles stored as `wiki.sources`:
+  chat insights, local docs, stakeholders, and design decisions (on by
+  default) and GitHub PR evidence (off by default). Routes:
+  `GET/POST/PATCH /api/workspaces/wiki/sources`. Code files are never
+  ingested as content, even when named explicitly. The check resolves
+  symlinks, recognizes extensionless shebang scripts and
+  Dockerfile-style names, and handles Windows trailing dots and stream
+  suffixes. The graph links to code by path, commit, and line range
+  instead. (#95)
+- **Enterprise policy for ingestion.** Under the enterprise profile,
+  the job check enforces allowed providers and models, residency, and
+  whether GitHub PR content may be fetched. A setting that policy
+  forbids is locked, other toggles stay editable, and unrelated stored
+  keys under `wiki.sources` are preserved. The job check and the
+  code-file guard are not yet called by a live ingestion job; they are
+  the gate for a later ingestion job. (#95)
+- **Wiki health pass for the companion wiki.** A read-only git watch on
+  the tracked branch triggers when it moves 20 commits past its
+  watermark or a merge lands, then waits for a 10-minute quiet period.
+  It checks pages for stale or contradicted claims and appends dated
+  errata blocks to the affected pages; original page content is never
+  rewritten. A Current State index is rebuilt from the pages and
+  errata. (#94)
+- **Current State banner and Check now.** Companion wiki pages show a
+  collapsible Current State banner with a **Check now** action to run
+  the health pass on demand. They are not shown on other wiki pages.
+  (#94)
+
 ## 2026-12-22 — v0.42.0
 
 **Migration:** none. Remote Live Preview stays off until
