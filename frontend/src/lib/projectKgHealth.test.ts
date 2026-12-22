@@ -11,13 +11,13 @@ import {
   refreshAfterCheckNow,
 } from "./projectKgHealth.ts";
 
-test("Current State banner is collapsed by default with 0 errata blocks", () => {
+test("Current State banner is collapsed by default with 0 recorded changes", () => {
   assert.equal(currentStateBannerStartsCollapsed(0), true);
   assert.equal(currentStateBannerCollapsed(0), true);
   assert.equal(currentStateBannerCollapsed(0, false), true);
 });
 
-test("Current State banner is expandable when errata blocks exist", () => {
+test("Current State banner is expandable when the page has recorded changes", () => {
   assert.equal(currentStateBannerStartsCollapsed(1), false);
   assert.equal(currentStateBannerCollapsed(2), false);
   assert.equal(currentStateBannerCollapsed(2, false), true);
@@ -46,14 +46,16 @@ test("page state fetch keeps a zero-block banner collapsed", async () => {
       companion: true,
       page: "preview.md",
       errata_count: 0,
+      change_count: 0,
       collapsed_default: true,
       claims: [{ claim: "A.", statement: "A.", page: "wiki/preview.md", errata: "" }],
     }), { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
   const state = await fetchPageCurrentState("preview.md", fetchImpl);
   assert.equal(state.errata_count, 0);
+  assert.equal(state.change_count, 0);
   assert.equal(state.collapsed_default, true);
-  assert.equal(currentStateBannerStartsCollapsed(state.errata_count), true);
+  assert.equal(currentStateBannerStartsCollapsed(state.change_count), true);
   assert.equal(state.companion, true);
 });
 
@@ -102,13 +104,14 @@ test("Check now waits for the health pass and refreshes Current State", async ()
       return new Response(JSON.stringify({
         companion: true,
         page: "preview.md",
-        errata_count: 1,
+        errata_count: 0,
+        change_count: 1,
         collapsed_default: false,
         claims: [{
           claim: "A.",
-          statement: "A.",
+          statement: "Updated after Check now.",
           page: "wiki/preview.md",
-          errata: "Updated after Check now.",
+          errata: "",
         }],
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
@@ -128,8 +131,8 @@ test("Check now waits for the health pass and refreshes Current State", async ()
   assert.equal(result.reloaded, true);
   assert.equal(result.reloadPrompt, false);
   assert.equal(reloaded, 1);
-  assert.equal(result.pageState?.errata_count, 1);
-  assert.equal(result.pageState?.claims[0]?.errata, "Updated after Check now.");
+  assert.equal(result.pageState?.change_count, 1);
+  assert.equal(result.pageState?.claims[0]?.statement, "Updated after Check now.");
   assert.ok(healthPolls >= 2);
   assert.equal(calls[0], `POST ${PROJECT_KG_CHECK_NOW_URL}`);
 });
@@ -153,7 +156,8 @@ test("Check now leaves a dirty editor alone and asks to reload", async () => {
     return new Response(JSON.stringify({
       companion: true,
       page: "preview.md",
-      errata_count: 1,
+      errata_count: 0,
+      change_count: 1,
       collapsed_default: false,
       claims: [],
     }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -172,7 +176,7 @@ test("Check now leaves a dirty editor alone and asks to reload", async () => {
   assert.equal(result.reloaded, false);
   assert.equal(result.reloadPrompt, true);
   assert.equal(reloaded, 0);
-  assert.equal(result.pageState?.errata_count, 1);
+  assert.equal(result.pageState?.change_count, 1);
 });
 
 test("Check now does not overwrite edits that start while the pass is running", async () => {
@@ -198,7 +202,8 @@ test("Check now does not overwrite edits that start while the pass is running", 
     return new Response(JSON.stringify({
       companion: true,
       page: "preview.md",
-      errata_count: 1,
+      errata_count: 0,
+      change_count: 1,
       collapsed_default: false,
       claims: [],
     }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -244,9 +249,10 @@ test("Check now discards results after the open page changes", async () => {
     return new Response(JSON.stringify({
       companion: true,
       page: "preview.md",
-      errata_count: 2,
+      errata_count: 0,
+      change_count: 2,
       collapsed_default: false,
-      claims: [{ claim: "Old.", statement: "Old.", page: "wiki/preview.md", errata: "stale" }],
+      claims: [{ claim: "Old.", statement: "Current.", page: "wiki/preview.md", errata: "" }],
     }), { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
 

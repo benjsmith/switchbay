@@ -1,4 +1,4 @@
-"""Project KG health: watermark, debounce, immutable pages, Current State."""
+"""Project KG health: watermark, debounce, in-place page updates, Current State."""
 
 from __future__ import annotations
 
@@ -15,11 +15,14 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from switchbay import project_kg_health as kgh
 from switchbay.project_kg_health_pages import (
+    apply_living_update_unlocked,
     claim_matches_line,
     extract_claims,
+    format_errata_block,
+    is_decision_record,
     split_page,
-    write_bytes_atomic,
 )
+from switchbay.project_kg_health_store import entries_path, store_lock
 import switchbay.daemon as daemon
 
 
@@ -203,10 +206,21 @@ def test_user_edit_during_pass_does_not_fail_the_pass(tmp_path, monkeypatch):
     assert result["ok"] is True
 
 
-def test_immutable_page_and_exact_errata_format(tmp_path):
+def _journal_lines(ws: Path) -> list[dict]:
+    path = entries_path(ws)
+    if not path.is_file():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            rows.append(json.loads(line))
+    return rows
+
+
+def test_living_page_rewrites_superseded_claim_in_place(tmp_path):
     ws, repo = _workspace(tmp_path)
     page = kgh.pages_dir(ws) / "preview.md"
-    original = page.read_bytes()
+    original = page.read_text(encoding="utf-8")
     start = _git(repo, "rev-parse", "HEAD").stdout.strip()
     _git(repo, "checkout", "-b", "topic")
     _commit_file(repo, "README.md", UPDATED + "\n", "preview origin")
@@ -216,18 +230,28 @@ def test_immutable_page_and_exact_errata_format(tmp_path):
     kgh.set_utcnow(lambda: datetime(2026, 12, 21, tzinfo=timezone.utc))
     kgh.run_health_pass(ws)
     after = page.read_bytes()
-    assert after.startswith(original)
     text = after.decode("utf-8")
-    expected = (
-        f"> **Errata, 21 Dec 2026** (commits `{start[:7]}..{tip[:7]}`, PR #123)\n"
-        f"> {CLAIM} Superseded: {UPDATED}\n"
-    )
-    assert expected in text
+    assert CLAIM not in text
+    assert UPDATED in text
+    assert text.startswith("# Preview\n")
+    assert "**Errata," not in text
     parsed = kgh.split_page(text, rel="preview.md")
-    assert after.startswith(original)
-    assert parsed.blocks[0].superseded.rstrip(".") == CLAIM.rstrip(".")
-    assert UPDATED in parsed.blocks[0].current
+    assert parsed.blocks == []
+    assert original.splitlines()[0] == text.splitlines()[0]
     assert b"\r\n" not in after
+    changes = [row for row in _journal_lines(ws) if row.get("kind") == "wiki_page_change"]
+    assert len(changes) == 1
+    entry = changes[0]
+    assert entry["page"] == "preview.md"
+    assert entry["old_text"].rstrip(".") == CLAIM.rstrip(".")
+    assert UPDATED in entry["new_text"]
+    assert entry["date"] == "21 Dec 2026"
+    assert entry["commit_from"] == start
+    assert entry["commit_to"] == tip
+    assert entry["pr"] == 123
+    assert entry["branch"] == "main"
+    assert entry["worktree"]
+    assert entry["timestamp"]
 
 
 def test_errata_header_parses_windows_path_with_parentheses(tmp_path):
@@ -268,6 +292,7 @@ def test_short_token_does_not_create_false_errata(tmp_path):
     _git(repo, "commit", "-m", "replace return")
     kgh.run_health_pass(ws)
     text = (kgh.pages_dir(ws) / "daemon.md").read_text(encoding="utf-8")
+    assert DAEMON_CLAIM in text
     assert "Errata" not in text
     assert claim_matches_line(DAEMON_CLAIM, "    return 'old'") is False
     assert claim_matches_line(CLAIM, CLAIM) is True
@@ -285,30 +310,36 @@ def test_claim_split_keeps_filenames_urls_and_versions():
     assert "Edit daemon." not in claims
 
 
-def test_chained_errata_blocks_leave_prior_bytes_intact(tmp_path):
+def test_chained_updates_rewrite_the_page_and_keep_log_history(tmp_path):
     ws, repo = _workspace(tmp_path)
     page = kgh.pages_dir(ws) / "preview.md"
-    original = page.read_bytes()
     kgh.set_utcnow(lambda: datetime(2026, 12, 21, tzinfo=timezone.utc))
     _commit_file(repo, "README.md", UPDATED + "\n", "first change")
     kgh.run_health_pass(ws)
-    after_first = page.read_bytes()
-    assert after_first.startswith(original)
+    first_text = page.read_text(encoding="utf-8")
+    assert UPDATED in first_text
+    assert CLAIM not in first_text
+    first_log = entries_path(ws).read_bytes()
     kgh.set_utcnow(lambda: datetime(2026, 12, 22, tzinfo=timezone.utc))
     _commit_file(repo, "README.md", UPDATED_AGAIN + "\n", "second change")
     kgh.run_health_pass(ws)
-    after_second = page.read_bytes()
-    assert after_second.startswith(after_first)
-    assert after_second.startswith(original)
-    parsed = kgh.split_page(after_second.decode("utf-8"), rel="preview.md")
-    assert len(parsed.blocks) == 2
+    second_text = page.read_text(encoding="utf-8")
+    assert UPDATED_AGAIN in second_text
+    assert CLAIM not in second_text
+    parsed = kgh.split_page(second_text, rel="preview.md")
+    assert parsed.blocks == []
+    second_log = entries_path(ws).read_bytes()
+    assert second_log.startswith(first_log)
+    changes = [row for row in _journal_lines(ws) if row.get("kind") == "wiki_page_change"]
+    assert len(changes) == 2
+    assert changes[0]["new_text"] == UPDATED or UPDATED in changes[0]["new_text"]
+    assert UPDATED_AGAIN in changes[1]["new_text"]
     state = kgh.read_current_state_for_agents(ws)
     claim = state["pages"][0]["claims"][0]
     assert claim["statement"] == UPDATED_AGAIN
-    assert claim["errata"].endswith("#errata-2")
 
 
-def test_crash_during_append_leaves_original_bytes(tmp_path, monkeypatch):
+def test_crash_during_in_place_write_leaves_original_bytes(tmp_path, monkeypatch):
     ws, _repo = _workspace(tmp_path)
     page = kgh.pages_dir(ws) / "preview.md"
     original = page.read_bytes()
@@ -318,18 +349,22 @@ def test_crash_during_append_leaves_original_bytes(tmp_path, monkeypatch):
 
     monkeypatch.setattr("switchbay.project_kg_health_pages.write_bytes_atomic", boom)
     with pytest.raises(OSError):
-        kgh.append_errata_block(
-            ws,
-            "preview.md",
-            kgh.format_errata_block(
+        with store_lock(ws):
+            apply_living_update_unlocked(
+                ws,
+                "preview.md",
+                old_text=CLAIM,
+                new_text=UPDATED,
                 date="21 Dec 2026",
                 commit_from="a1b2c3d4",
                 commit_to="e4f5a6b7",
-                superseded=CLAIM,
-                current=UPDATED,
-            ),
-        )
+                pr=None,
+                branch="main",
+                worktree=str(ws),
+                timestamp="2026-12-21T00:00:00Z",
+            )
     assert page.read_bytes() == original
+    assert _journal_lines(ws) == []
 
 
 def test_add_page_is_exclusive(tmp_path):
@@ -392,14 +427,15 @@ def test_current_state_delete_and_rebuild_is_deterministic(tmp_path):
     assert json_path.read_bytes() == first_json
     assert md_path.read_bytes() == first_md
     audit = kgh.read_page_for_audit(ws, "preview.md")
-    assert CLAIM in audit["original"]
-    assert audit["errata"]
+    assert UPDATED in audit["text"]
+    assert CLAIM not in audit["text"]
+    assert audit["history"]
     current = kgh.read_current_state_for_agents(ws)
     preview = next(p for p in current["pages"] if p["page"] == "preview.md")
     assert preview["claims"][0]["statement"] == UPDATED
 
 
-def test_later_decision_appends_errata(tmp_path):
+def test_later_decision_rewrites_living_page(tmp_path):
     ws, repo = _workspace(tmp_path)
     kgh.decisions_path(ws).write_text(
         f"- 21 Dec 2026: {UPDATED} Supersedes: {CLAIM}\n",
@@ -409,8 +445,9 @@ def test_later_decision_appends_errata(tmp_path):
     kgh.set_utcnow(lambda: datetime(2026, 12, 21, tzinfo=timezone.utc))
     kgh.run_health_pass(ws)
     text = (kgh.pages_dir(ws) / "preview.md").read_text(encoding="utf-8")
-    assert "Superseded:" in text
     assert UPDATED in text
+    assert CLAIM not in text
+    assert "**Errata," not in text
 
 
 def test_unreachable_watermark_reanchors(tmp_path):
@@ -448,13 +485,15 @@ def test_page_banner_defaults_and_non_companion_pages(tmp_path):
     empty = kgh.page_current_state(ws, "preview.md")
     assert empty["companion"] is True
     assert empty["errata_count"] == 0
+    assert empty["change_count"] == 0
     assert empty["collapsed_default"] is True
     other = kgh.page_current_state(ws, "docs/README.md")
     assert other["companion"] is False
-    kgh.append_errata_block(
-        ws,
-        "preview.md",
-        kgh.format_errata_block(
+    page = kgh.pages_dir(ws) / "preview.md"
+    page.write_text(
+        page.read_text(encoding="utf-8")
+        + "\n"
+        + format_errata_block(
             date="21 Dec 2026",
             commit_from="a1b2c3d4",
             commit_to="e4f5a6b7",
@@ -462,9 +501,14 @@ def test_page_banner_defaults_and_non_companion_pages(tmp_path):
             current=UPDATED,
             pr=123,
         ),
+        encoding="utf-8",
     )
+    leftover = kgh.page_current_state(ws, "preview.md")
+    assert leftover["errata_count"] == 1
+    kgh.run_health_pass(ws)
     filled = kgh.page_current_state(ws, "preview.md")
-    assert filled["errata_count"] == 1
+    assert filled["errata_count"] == 0
+    assert filled["change_count"] >= 1
     assert filled["collapsed_default"] is False
     assert filled["claims"][0]["statement"] == UPDATED
 
@@ -484,7 +528,10 @@ def test_concurrent_passes_serialize(tmp_path):
         thread.join()
     assert any(r.get("ok") for r in results)
     text = (kgh.pages_dir(ws) / "preview.md").read_text(encoding="utf-8")
-    assert text.count("**Errata,") == 1
+    assert UPDATED in text
+    assert text.count("**Errata,") == 0
+    changes = [row for row in _journal_lines(ws) if row.get("kind") == "wiki_page_change"]
+    assert len(changes) == 1
 
 
 def _health_routes(app) -> set[tuple[str, str]]:
@@ -540,3 +587,132 @@ async def test_check_now_runs_in_background(tmp_path, monkeypatch):
         missing = await client.get("/api/wiki/health/page?page=docs/README.md")
         assert missing.status == 200
         assert (await missing.json())["companion"] is False
+
+
+def test_change_log_is_append_only_and_records_required_fields(tmp_path):
+    ws, repo = _workspace(tmp_path)
+    journal = entries_path(ws)
+    journal.write_bytes(b'{"kind":"decision","title":"keep-me"}\n')
+    before = journal.read_bytes()
+    start = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    tip = _commit_file(repo, "README.md", UPDATED + "\n", "preview origin (#44)")
+    kgh.set_utcnow(lambda: datetime(2026, 12, 22, tzinfo=timezone.utc))
+    kgh.run_health_pass(ws)
+    after = journal.read_bytes()
+    assert after.startswith(before)
+    assert b"\r" not in after
+    rows = _journal_lines(ws)
+    assert rows[0]["title"] == "keep-me"
+    change = next(row for row in rows if row.get("kind") == "wiki_page_change")
+    assert change["page"] == "preview.md"
+    assert CLAIM.rstrip(".") in change["old_text"]
+    assert UPDATED in change["new_text"]
+    assert change["date"] == "22 Dec 2026"
+    assert change["commit_range"] == f"{start}..{tip}"
+    assert change["pr"] == 44
+    assert change["branch"] == "main"
+    assert change["worktree"]
+    assert change["timestamp"].endswith("Z")
+
+
+def test_decision_record_keeps_original_text_and_gains_pointer(tmp_path):
+    ws, repo = _workspace(tmp_path)
+    old_page = (
+        "---\n"
+        "type: decision\n"
+        "---\n\n"
+        "# Preview origin\n\n"
+        f"{CLAIM}\n"
+    )
+    kgh.add_page(ws, "decisions/preview-origin.md", old_page)
+    kgh.add_page(
+        ws,
+        "decisions/isolated-preview.md",
+        "---\ntype: adr\n---\n\n# Isolated preview\n\n" + UPDATED + "\n",
+    )
+    assert is_decision_record("decisions/preview-origin.md", old_page) is True
+    assert is_decision_record(
+        "notes/decisions.md",
+        "## Use flock (created: 2026-12-21, kind: decision)\n",
+    ) is True
+    _commit_file(repo, "README.md", UPDATED + "\n", "preview origin")
+    kgh.set_utcnow(lambda: datetime(2026, 12, 21, tzinfo=timezone.utc))
+    kgh.run_health_pass(ws)
+    text = (kgh.pages_dir(ws) / "decisions" / "preview-origin.md").read_text(encoding="utf-8")
+    assert CLAIM in text
+    assert "type: decision" in text
+    assert "Superseded by [[decisions/isolated-preview]]" in text
+    assert "**Errata," not in text
+    living = (kgh.pages_dir(ws) / "preview.md").read_text(encoding="utf-8")
+    assert UPDATED in living
+    changes = [
+        row for row in _journal_lines(ws)
+        if row.get("page") == "decisions/preview-origin.md"
+    ]
+    assert changes
+    assert CLAIM.rstrip(".") in changes[0]["old_text"]
+
+
+def test_existing_errata_blocks_are_folded_into_living_pages(tmp_path):
+    ws, repo = _workspace(tmp_path)
+    page = kgh.pages_dir(ws) / "preview.md"
+    first = format_errata_block(
+        date="21 Dec 2026",
+        commit_from="aaaaaaa",
+        commit_to="bbbbbbb",
+        superseded=CLAIM,
+        current=UPDATED,
+        pr=12,
+        branch="main",
+        worktree=str(repo),
+    )
+    second = format_errata_block(
+        date="22 Dec 2026",
+        commit_from="bbbbbbb",
+        commit_to="ccccccc",
+        superseded=UPDATED,
+        current=UPDATED_AGAIN,
+        branch="main",
+        worktree=str(repo),
+    )
+    page.write_text(page.read_text(encoding="utf-8") + "\n" + first + "\n" + second, encoding="utf-8")
+    kgh.set_utcnow(lambda: datetime(2026, 12, 22, tzinfo=timezone.utc))
+    kgh.run_health_pass(ws)
+    text = page.read_text(encoding="utf-8")
+    assert UPDATED_AGAIN in text
+    assert CLAIM not in text
+    assert "**Errata," not in text
+    history = [row for row in _journal_lines(ws) if row.get("page") == "preview.md"]
+    assert len(history) == 2
+    assert history[0]["reason"] == "errata_migration"
+    assert CLAIM.rstrip(".") in history[0]["old_text"]
+    assert UPDATED in history[0]["new_text"]
+    assert UPDATED_AGAIN in history[1]["new_text"]
+    assert history[0]["pr"] == 12
+
+
+def test_health_writes_keep_lf_newlines(tmp_path):
+    ws, repo = _workspace(tmp_path)
+    _commit_file(repo, "README.md", UPDATED + "\n", "preview origin")
+    kgh.run_health_pass(ws)
+    page = (kgh.pages_dir(ws) / "preview.md").read_bytes()
+    journal = entries_path(ws).read_bytes()
+    assert b"\r" not in page
+    assert b"\r" not in journal
+    assert page.endswith(b"\n")
+    assert journal.endswith(b"\n")
+
+
+def test_in_place_health_pass_keeps_git_status_clean(tmp_path):
+    repo = tmp_path / "coding"
+    _init_repo(repo)
+    kgh.configure_workspace(repo, branch="main")
+    kgh.add_page(repo, "preview.md", f"# Preview\n\n{CLAIM}\n")
+    kgh.observe_branch(repo)
+    _commit_file(repo, "README.md", UPDATED + "\n", "preview origin")
+    kgh.run_health_pass(repo)
+    assert _git(repo, "status", "--porcelain").stdout == ""
+    store = kgh.store_dir(repo)
+    assert repo.resolve() not in store.resolve().parents
+    assert (store / "entries.jsonl").is_file()
+    assert UPDATED in (store / "wiki" / "preview.md").read_text(encoding="utf-8")

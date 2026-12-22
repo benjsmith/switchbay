@@ -15,6 +15,7 @@ export type PageCurrentState = {
   companion: boolean;
   page: string;
   errata_count: number;
+  change_count: number;
   collapsed_default: boolean;
   claims: CurrentStateClaim[];
 };
@@ -44,14 +45,20 @@ export type CheckNowRefreshResult = {
   discarded: boolean;
 };
 
-/** Collapsed by default when the page has no errata blocks. */
-export function currentStateBannerCollapsed(errataCount: number, userExpanded?: boolean): boolean {
-  if (errataCount <= 0) return userExpanded !== true;
+/** Collapsed by default when the page has no recorded changes. */
+export function currentStateBannerCollapsed(changeCount: number, userExpanded?: boolean): boolean {
+  if (changeCount <= 0) return userExpanded !== true;
   return userExpanded === false;
 }
 
-export function currentStateBannerStartsCollapsed(errataCount: number): boolean {
-  return errataCount <= 0;
+export function currentStateBannerStartsCollapsed(changeCount: number): boolean {
+  return changeCount <= 0;
+}
+
+export function pageChangeCount(state: Pick<PageCurrentState, "change_count" | "errata_count">): number {
+  const changes = Number(state.change_count || 0);
+  if (changes > 0) return changes;
+  return Number(state.errata_count || 0);
 }
 
 export function pageStateUrl(page: string): string {
@@ -68,11 +75,14 @@ export async function fetchPageCurrentState(
   }
   const body = await r.json() as Partial<PageCurrentState>;
   const errata = Number(body.errata_count || 0);
+  const changes = Number(body.change_count || 0);
+  const history = changes > 0 ? changes : errata;
   return {
     companion: body.companion === true,
     page: String(body.page || page),
     errata_count: errata,
-    collapsed_default: body.collapsed_default ?? errata <= 0,
+    change_count: changes,
+    collapsed_default: body.collapsed_default ?? history <= 0,
     claims: Array.isArray(body.claims) ? body.claims : [],
   };
 }

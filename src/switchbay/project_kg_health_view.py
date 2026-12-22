@@ -1,8 +1,8 @@
-"""Disposable Current State view derived from companion pages and errata.
+"""Disposable Current State view derived from companion pages.
 
-The index can be deleted and rebuilt at any time. Agents answering
-current-project questions read this view first; audit reads the original
-pages and their errata blocks.
+The index can be deleted and rebuilt at any time. Living pages already
+hold the current claims; this view lists those claims for agents and the
+banner. Page history lives in the companion journal.
 
 Run: python -m switchbay serve --workspace PATH
 """
@@ -15,10 +15,10 @@ from typing import Any
 
 from switchbay import atomicio
 from switchbay.project_kg_health_pages import (
-    effective_claims,
     extract_claims,
     list_pages,
     page_rel,
+    read_change_log,
     read_page,
     split_page,
 )
@@ -39,27 +39,18 @@ def build_current_state(workspace: Path) -> dict[str, Any]:
         rel = page_rel(path, workspace)
         parsed = split_page(path.read_text(encoding="utf-8"), rel=rel)
         claims = extract_claims(parsed.original)
-        effective = effective_claims(parsed)
-        source = {claim: "" for claim in claims}
-        running = {claim: claim for claim in claims}
-        for block in parsed.blocks:
-            for claim in claims:
-                superseded = " ".join(block.superseded.split()).casefold().rstrip(".!?")
-                current = " ".join(running[claim].split()).casefold().rstrip(".!?")
-                original = " ".join(claim.split()).casefold().rstrip(".!?")
-                if superseded in {original, current}:
-                    running[claim] = block.current
-                    source[claim] = f"{_page_link(rel)}#{block.anchor}"
+        history = read_change_log(workspace, rel)
         pages_out.append({
             "page": rel,
             "link": _page_link(rel),
             "errata_count": len(parsed.blocks),
+            "change_count": len(history),
             "claims": [
                 {
                     "claim": claim,
-                    "statement": effective[claim],
+                    "statement": claim,
                     "page": _page_link(rel),
-                    "errata": source[claim],
+                    "errata": "",
                 }
                 for claim in claims
             ],
@@ -74,7 +65,7 @@ def render_current_state_md(state: dict[str, Any]) -> str:
         lines.append(f"## {page['page']}")
         lines.append("")
         for claim in page.get("claims") or []:
-            src = claim.get("errata") or claim.get("page")
+            src = claim.get("page")
             lines.append(f"- {claim['statement']} ({src})")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
@@ -109,13 +100,15 @@ def read_current_state_for_agents(workspace: Path) -> dict[str, Any]:
 
 
 def read_page_for_audit(workspace: Path, page: str) -> dict[str, Any]:
-    """Replay/audit: original immutable page text plus appended errata blocks."""
+    """Replay/audit: current page text plus journal history."""
     parsed = read_page(workspace, page)
     if parsed is None:
         return {"error": f"no companion page matching {page!r}"}
+    history = read_change_log(workspace, parsed.rel)
     return {
         "page": parsed.rel,
         "original": parsed.original,
+        "history": history,
         "errata": [
             {
                 "index": block.index,
@@ -139,16 +132,30 @@ def page_current_state(workspace: Path, page: str) -> dict[str, Any]:
             "companion": False,
             "page": page,
             "errata_count": 0,
+            "change_count": 0,
             "collapsed_default": True,
             "claims": [],
         }
     state = read_current_state_for_agents(workspace)
     row = next((p for p in state.get("pages") or [] if p.get("page") == parsed.rel), None)
-    count = len(parsed.blocks)
+    leftover = len(parsed.blocks)
+    changes = len(read_change_log(workspace, parsed.rel))
+    claims = (row or {}).get("claims")
+    if not claims:
+        claims = [
+            {
+                "claim": claim,
+                "statement": claim,
+                "page": _page_link(parsed.rel),
+                "errata": "",
+            }
+            for claim in extract_claims(parsed.original)
+        ]
     return {
         "companion": True,
         "page": parsed.rel,
-        "errata_count": count,
-        "collapsed_default": count == 0,
-        "claims": (row or {}).get("claims") or [],
+        "errata_count": leftover,
+        "change_count": changes,
+        "collapsed_default": leftover == 0 and changes == 0,
+        "claims": claims,
     }

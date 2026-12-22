@@ -3,6 +3,21 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## Unreleased
+
+### Changed
+
+- **Companion wiki pages stay current.** When the project wiki health
+  pass finds a stale claim on a living page, it rewrites that claim in
+  place and records the old text, new text, date, commits, pull request,
+  branch, and worktree in the companion store journal. Decision records
+  keep their original wording and get a short `Superseded by [[...]]`
+  pointer. Pages that already have dated errata blocks from v0.43.0 or
+  v0.43.1 have the latest wording folded into the page on the next
+  pass; the earlier blocks move into the journal. The Current State
+  banner still refreshes after **Check now**, and unsaved edits are
+  left alone.
+
 ## 2026-12-22 — v0.43.1
 
 **Migration:** none. A plain repo that already has an untracked

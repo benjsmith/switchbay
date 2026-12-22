@@ -1,9 +1,10 @@
 """Read-only wiki-health pass for the companion project KG.
 
-Keeps companion wiki pages accurate without editing or deleting history.
-The pass inspects the tracked git branch with read-only git commands,
-appends dated errata blocks in the companion store, and rebuilds a
-disposable Current State view.
+Keeps companion wiki pages accurate. The pass inspects the tracked git
+branch with read-only git commands, rewrites stale claims on living
+pages, leaves decision records intact with a superseded pointer, appends
+each change to the companion journal, and rebuilds a disposable Current
+State view.
 
 The last verified commit SHA is an internal staleness watermark. It is
 never returned as a commit-metrics or activity view.
@@ -40,17 +41,21 @@ from switchbay.project_kg_health_git import (
 )
 from switchbay.project_kg_health_pages import (
     add_page as _add_page,
-    append_errata_block as _append_errata_block,
-    append_errata_block_unlocked,
+    apply_decision_update_unlocked,
+    apply_living_update_unlocked,
     claim_matches_line,
     extract_claims,
+    format_change_date,
     format_errata_block,
     format_errata_date,
+    is_decision_record,
     list_pages,
     load_decisions,
+    migrate_errata_unlocked,
     page_rel,
     parse_unified_diff,
     range_start_for_page,
+    read_change_log,
     read_page,
     set_utcnow,
     split_page,
@@ -110,8 +115,8 @@ def add_page(workspace: Path, rel: str, text: str) -> Path:
     return path
 
 
-def append_errata_block(workspace: Path, rel: str, block: str):
-    return _append_errata_block(workspace, rel, block, rebuild=True)
+def change_log(workspace: Path, page: str | None = None):
+    return read_change_log(workspace, page)
 
 
 def pass_is_due(
@@ -227,7 +232,7 @@ def _workspace_key(workspace: Path) -> str:
 
 
 def run_health_pass(workspace: Path) -> dict[str, Any]:
-    """Inspect the tracked branch and append errata. Never writes the code repo."""
+    """Inspect the tracked branch and update companion pages. Never writes the code repo."""
     key = _workspace_key(workspace)
     if _running.get(key):
         return {"ok": False, "error": "health pass already running", "running": True}
@@ -245,7 +250,7 @@ def _run_health_pass_locked(workspace: Path) -> dict[str, Any]:
     repo = resolve_repo(workspace, state)
     if repo is None:
         rebuild_current_state(workspace)
-        return {"ok": False, "error": "no tracked git repo", "appended": 0}
+        return {"ok": False, "error": "no tracked git repo", "appended": 0, "updated": 0}
 
     hooks_before = hooks_fingerprint(repo)
     branch = git_resolve_branch(repo, state.branch)
@@ -257,10 +262,13 @@ def _run_health_pass_locked(workspace: Path) -> dict[str, Any]:
 
     provenance = repo_provenance(repo, branch)
     pr = find_pr_number(repo, watermark, tip) if watermark != tip else None
-    date = format_errata_date()
+    date = format_change_date()
+    timestamp = utcnow().replace(microsecond=0).isoformat().replace("+00:00", "Z")
     decisions = load_decisions(workspace)
-    appended = 0
+    updated = 0
     diff_cache: dict[str, str] = {}
+    branch_name = provenance.get("branch") or ""
+    worktree = provenance.get("worktree") or ""
 
     for path in list_pages(workspace):
         rel = page_rel(path, workspace)
@@ -271,9 +279,18 @@ def _run_health_pass_locked(workspace: Path) -> dict[str, Any]:
             start = full_sha(repo, range_start_for_page(parsed, watermark))
             if start and not commit_exists(repo, start):
                 start = watermark
+            migrated = migrate_errata_unlocked(
+                workspace,
+                rel,
+                date=date,
+                branch=branch_name,
+                worktree=worktree,
+                timestamp=timestamp,
+            )
+            updated += migrated
+            before = path.read_bytes()
+            parsed = split_page(before.decode("utf-8"), rel=rel)
         if start == tip:
-            if before[:len(parsed.original_bytes)] != parsed.original_bytes:
-                raise RuntimeError(f"companion page mutated: {rel}")
             continue
         if start not in diff_cache:
             try:
@@ -282,22 +299,39 @@ def _run_health_pass_locked(workspace: Path) -> dict[str, Any]:
                 diff_cache[start] = git_diff(repo, watermark, tip) if watermark != tip else ""
         hunks = parse_unified_diff(diff_cache[start])
         stale = stale_claims_for_page(parsed, hunks, decisions)
+        page_text = path.read_text(encoding="utf-8")
+        decision = is_decision_record(rel, page_text)
         for superseded, current in stale:
-            block = format_errata_block(
-                date=date,
-                commit_from=start,
-                commit_to=tip,
-                superseded=superseded,
-                current=current,
-                pr=pr,
-                branch=provenance.get("branch") or "",
-                worktree=provenance.get("worktree") or "",
-            )
-            append_errata_block_unlocked(workspace, rel, block)
-            appended += 1
-        after = path.read_bytes()
-        if after[:len(parsed.original_bytes)] != parsed.original_bytes:
-            raise RuntimeError(f"health pass mutated original page bytes: {rel}")
+            if decision:
+                changed = apply_decision_update_unlocked(
+                    workspace,
+                    rel,
+                    old_text=superseded,
+                    new_text=current,
+                    date=date,
+                    commit_from=start,
+                    commit_to=tip,
+                    pr=pr,
+                    branch=branch_name,
+                    worktree=worktree,
+                    timestamp=timestamp,
+                )
+            else:
+                changed = apply_living_update_unlocked(
+                    workspace,
+                    rel,
+                    old_text=superseded,
+                    new_text=current,
+                    date=date,
+                    commit_from=start,
+                    commit_to=tip,
+                    pr=pr,
+                    branch=branch_name,
+                    worktree=worktree,
+                    timestamp=timestamp,
+                )
+            if changed:
+                updated += 1
 
     rebuild_current_state(workspace)
     save_health_state(workspace, state.replace(
@@ -305,14 +339,15 @@ def _run_health_pass_locked(workspace: Path) -> dict[str, Any]:
         due=False,
         due_reason="",
         last_tip=tip,
-        last_pass_at=utcnow().replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        last_pass_at=timestamp,
     ))
 
     if hooks_fingerprint(repo) != hooks_before:
         raise RuntimeError("health pass touched .git/hooks")
     return {
         "ok": True,
-        "appended": appended,
+        "appended": updated,
+        "updated": updated,
         "pages": len(list_pages(workspace)),
     }
 
@@ -326,6 +361,7 @@ def public_status(workspace: Path) -> dict[str, Any]:
     for path in pages:
         parsed = split_page(path.read_text(encoding="utf-8"), rel=page_rel(path, workspace))
         errata += len(parsed.blocks)
+    changes = len(read_change_log(workspace))
     return {
         "available": repo is not None and bool(pages),
         "running": bool(_running.get(_workspace_key(workspace))),
@@ -333,6 +369,7 @@ def public_status(workspace: Path) -> dict[str, Any]:
         "last_pass_at": state.last_pass_at,
         "pages": len(pages),
         "errata_blocks": errata,
+        "changes": changes,
     }
 
 
@@ -351,7 +388,7 @@ __all__ = [
     "DEFAULT_QUIET_MINUTES",
     "GitReadError",
     "add_page",
-    "append_errata_block",
+    "change_log",
     "claim_matches_line",
     "configure_workspace",
     "current_state_json_path",
@@ -360,7 +397,9 @@ __all__ = [
     "delete_current_state",
     "extract_claims",
     "format_errata_block",
+    "format_errata_date",
     "git_readonly",
+    "is_decision_record",
     "hooks_fingerprint",
     "load_health_state",
     "observe_branch",

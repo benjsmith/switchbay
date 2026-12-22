@@ -1,26 +1,34 @@
-"""Immutable companion pages, dated errata blocks, and claim matching.
+"""Companion wiki pages, in-place health updates, and claim matching.
 
-Original page bytes are never rewritten. Errata blocks are appended with
-an atomic replace. Claim matching is token-bounded so short code tokens
-cannot mint a false errata.
+Living pages are rewritten in place when a health pass finds a stale
+claim. Decision records keep their original text and gain a short
+``Superseded by [[...]]`` pointer. Every change is appended to the
+companion store journal ``entries.jsonl``. Leftover dated errata blocks
+from earlier releases are folded into living pages on the next pass.
+
+Claim matching is token-bounded so short code tokens cannot mint a
+false update. Page writes use a temp file in the same directory, fsync,
+then ``os.replace``. Journal writes are append-only LF bytes.
 
 Run: python -m switchbay serve --workspace PATH
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from switchbay.project_kg_health_git import short_sha
 from switchbay.project_kg_health_store import (
     decisions_path,
     ensure_store,
+    entries_path,
     pages_dir,
     store_lock,
 )
@@ -36,12 +44,30 @@ _DECISION_LINE = re.compile(
     r"^(?:[-*]\s+)?(?:\d{1,2} [A-Z][a-z]{2} \d{4}:\s+)?"
     r"(?P<current>.+?)\s+Supersedes:\s+(?P<superseded>.+?)\s*$"
 )
+_DECISION_MARKER = re.compile(
+    r"\(created:\s*[^,\n]+,\s*kind:\s*decision\)",
+    re.IGNORECASE,
+)
+_SUPERSEDED_POINTER = re.compile(
+    r"^Superseded by \[\[(?P<target>[^\]]+)\]\]\s*$",
+)
+_FRONTMATTER_TYPE = re.compile(
+    r"^(?:type|kind):\s*[\"']?(?P<value>[A-Za-z0-9_-]+)[\"']?\s*$",
+    re.IGNORECASE,
+)
+_DECISION_TYPES = frozenset({
+    "decision",
+    "adr",
+    "design-decision",
+    "design_decision",
+})
 _MONTHS = (
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 )
 _MIN_CLAIM_CHARS = 24
 _MIN_CLAIM_TOKENS = 4
+CHANGE_KIND = "wiki_page_change"
 
 _utcnow: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
 
@@ -94,6 +120,10 @@ def format_errata_date(when: datetime | None = None) -> str:
     return f"{when.day} {_MONTHS[when.month - 1]} {when.year}"
 
 
+def format_change_date(when: datetime | None = None) -> str:
+    return format_errata_date(when)
+
+
 def format_errata_block(
     *,
     date: str,
@@ -105,7 +135,7 @@ def format_errata_block(
     branch: str = "",
     worktree: str = "",
 ) -> str:
-    """Dated errata block. Provenance stays on its own line so paths with ')' parse."""
+    """Dated errata block. Kept so leftover v0.43.x blocks still parse."""
     meta_parts = [f"commits `{short_sha(commit_from)}..{short_sha(commit_to)}`"]
     if pr is not None:
         meta_parts.append(f"PR #{int(pr)}")
@@ -179,14 +209,54 @@ def split_page(text: str, rel: str = "") -> ParsedPage:
     )
 
 
-def _strip_frontmatter(text: str) -> str:
+def _frontmatter_block(text: str) -> tuple[str, str]:
     if not text.startswith("---"):
-        return text
+        return "", text
     end = text.find("\n---", 3)
     if end == -1:
-        return text
-    rest = text[end + 4:]
-    return rest[1:] if rest.startswith("\n") else rest
+        return "", text
+    close = end + 4
+    if close < len(text) and text[close] == "\n":
+        close += 1
+    return text[:close], text[close:]
+
+
+def _strip_frontmatter(text: str) -> str:
+    _head, body = _frontmatter_block(text)
+    return body
+
+
+def _frontmatter_fields(text: str) -> dict[str, str]:
+    head, _body = _frontmatter_block(text)
+    if not head:
+        return {}
+    fields: dict[str, str] = {}
+    for raw in head.splitlines():
+        match = _FRONTMATTER_TYPE.match(raw.strip())
+        if match:
+            key = raw.split(":", 1)[0].strip().lower()
+            fields[key] = match.group("value").strip().lower()
+    return fields
+
+
+def is_decision_record(rel: str, text: str) -> bool:
+    """True when a companion page is a dated decision record.
+
+    A page is a decision record when any of these hold:
+    - a path segment is ``decisions``
+    - front matter ``type`` or ``kind`` is decision, adr, or design-decision
+    - the page carries the capture marker ``(created: <date>, kind: decision)``
+    """
+    parts = [part.lower() for part in Path(str(rel or "").replace("\\", "/")).parts]
+    if "decisions" in parts:
+        return True
+    name = Path(str(rel or "")).name.lower()
+    if name in {"decision.md", "decisions.md"} or name.startswith(("adr-", "adr_")):
+        return True
+    fields = _frontmatter_fields(text)
+    if fields.get("type") in _DECISION_TYPES or fields.get("kind") in _DECISION_TYPES:
+        return True
+    return bool(_DECISION_MARKER.search(text or ""))
 
 
 def _protected_spans(line: str) -> list[tuple[int, int]]:
@@ -238,6 +308,8 @@ def extract_claims(original: str) -> list[str]:
             in_fence = not in_fence
             continue
         if in_fence or not stripped or stripped.startswith("#") or stripped.startswith(">"):
+            continue
+        if _SUPERSEDED_POINTER.match(stripped):
             continue
         stripped = re.sub(r"^[-*+]\s+", "", stripped)
         for claim in split_claims(stripped):
@@ -509,48 +581,448 @@ def add_page(workspace: Path, rel: str, text: str) -> Path:
         return add_page_unlocked(workspace, rel, text)
 
 
-def append_errata_block_unlocked(
+def write_page_unlocked(workspace: Path, rel: str, text: str) -> ParsedPage:
+    """Rewrite a companion page atomically. Caller must already hold the store lock."""
+    path = resolve_page_path(workspace, rel)
+    if path is None:
+        raise FileNotFoundError(rel)
+    write_bytes_atomic(path, _lf_bytes(text))
+    after = path.read_bytes()
+    parsed = split_page(after.decode("utf-8"), rel=rel)
+    parsed.full_bytes = after
+    return parsed
+
+
+def _claim_needles(claim: str) -> list[str]:
+    raw = " ".join(str(claim or "").split()).strip()
+    if not raw:
+        return []
+    needles = [raw]
+    stripped = raw.rstrip(".!?")
+    if stripped and stripped not in needles:
+        needles.append(stripped)
+    return needles
+
+
+def replace_claim_in_page(text: str, old: str, new: str) -> str:
+    """Replace one stale claim in the page body. Front matter stays unchanged."""
+    replacement = " ".join(str(new or "").split()).strip()
+    if not replacement:
+        return text
+    head, body = _frontmatter_block(text)
+    needles = _claim_needles(old)
+    if not needles:
+        return text
+    lines = body.splitlines(keepends=True)
+    in_fence = False
+    changed = False
+    out: list[str] = []
+    for raw_line in lines:
+        ending = ""
+        line = raw_line
+        if line.endswith("\r\n"):
+            ending = "\n"
+            line = line[:-2]
+        elif line.endswith("\n"):
+            ending = "\n"
+            line = line[:-1]
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            out.append(line + ending)
+            continue
+        if (
+            changed
+            or in_fence
+            or not stripped
+            or stripped.startswith("#")
+            or stripped.startswith(">")
+            or _SUPERSEDED_POINTER.match(stripped)
+        ):
+            out.append(line + ending)
+            continue
+        updated = line
+        for needle in needles:
+            idx = updated.find(needle)
+            if idx == -1:
+                idx = updated.casefold().find(needle.casefold())
+            if idx == -1:
+                continue
+            insert = replacement
+            after = updated[idx + len(needle):]
+            if needle[-1:] not in ".!?" and insert[-1:] not in ".!?" and after[:1] in ".!?":
+                insert = insert + after[0]
+                after = after[1:]
+            elif needle[-1:] in ".!?" and insert[-1:] not in ".!?":
+                insert = insert + needle[-1]
+            updated = updated[:idx] + insert + after
+            changed = True
+            break
+        out.append(updated + ending)
+    if not changed:
+        return text
+    new_body = "".join(out)
+    if body.endswith("\n") and not new_body.endswith("\n"):
+        new_body += "\n"
+    return head + new_body
+
+
+def page_link_id(rel: str) -> str:
+    raw = str(rel or "").replace("\\", "/")
+    if raw.endswith(".md"):
+        raw = raw[:-3]
+    return raw
+
+
+def find_superseding_page(
+    workspace: Path,
+    current_rel: str,
+    replacement: str,
+) -> str | None:
+    """Pick a wiki page that already states the replacement claim."""
+    decision_hits: list[str] = []
+    other_hits: list[str] = []
+    for path in list_pages(workspace):
+        rel = page_rel(path, workspace)
+        if rel == current_rel:
+            continue
+        text = path.read_text(encoding="utf-8")
+        parsed = split_page(text, rel=rel)
+        body = parsed.original
+        claims = extract_claims(body)
+        matched = any(
+            _norm(claim) == _norm(replacement) or claim_matches_line(replacement, claim)
+            for claim in claims
+        )
+        if not matched and _norm(replacement) not in _norm(body):
+            continue
+        if is_decision_record(rel, text):
+            decision_hits.append(rel)
+        else:
+            other_hits.append(rel)
+    chosen = decision_hits or other_hits
+    return page_link_id(chosen[0]) if chosen else None
+
+
+def add_superseded_pointer(text: str, target: str | None, current: str = "") -> str:
+    """Keep a decision record's original text and add a short pointer."""
+    parsed = split_page(text)
+    body = parsed.original.rstrip() + "\n"
+    if target:
+        line = f"Superseded by [[{target}]]"
+    else:
+        return text
+    if line in body:
+        rebuilt = body
+    else:
+        rebuilt = body + "\n" + line + "\n"
+    if parsed.blocks:
+        rebuilt += "\n" + "".join(block.raw if block.raw.endswith("\n") else block.raw + "\n" for block in parsed.blocks)
+    return rebuilt
+
+
+def _ensure_trailing_newline(path: Path) -> None:
+    if not path.is_file() or path.stat().st_size == 0:
+        return
+    with path.open("rb") as handle:
+        handle.seek(-1, os.SEEK_END)
+        last = handle.read(1)
+    if last != b"\n":
+        flags = os.O_WRONLY | os.O_APPEND
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        fd = os.open(str(path), flags)
+        try:
+            os.write(fd, b"\n")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def append_change_unlocked(workspace: Path, record: dict[str, Any]) -> dict[str, Any]:
+    """Append one journal line. Caller must already hold the store lock."""
+    ensure_store(workspace)
+    path = entries_path(workspace)
+    payload = dict(record)
+    payload.setdefault("kind", CHANGE_KIND)
+    line = json.dumps(payload, sort_keys=True, ensure_ascii=False) + "\n"
+    data = line.encode("utf-8")
+    _ensure_trailing_newline(path)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    fd = os.open(str(path), flags, 0o644)
+    try:
+        os.write(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return payload
+
+
+def read_change_log(workspace: Path, page: str | None = None) -> list[dict[str, Any]]:
+    path = entries_path(workspace)
+    if not path.is_file():
+        return []
+    wanted = validate_page_id(page) if page else None
+    out: list[dict[str, Any]] = []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(item, dict):
+            continue
+        if item.get("kind") != CHANGE_KIND:
+            continue
+        if wanted and validate_page_id(str(item.get("page") or "")) != wanted:
+            continue
+        out.append(item)
+    return out
+
+
+def build_change_record(
+    *,
+    page: str,
+    old_text: str,
+    new_text: str,
+    date: str,
+    commit_from: str = "",
+    commit_to: str = "",
+    pr: int | None = None,
+    branch: str = "",
+    worktree: str = "",
+    timestamp: str = "",
+    reason: str = "health_pass",
+) -> dict[str, Any]:
+    stamp = timestamp or utcnow().replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    commit_range = ""
+    if commit_from and commit_to:
+        commit_range = f"{commit_from}..{commit_to}"
+    elif commit_to:
+        commit_range = commit_to
+    elif commit_from:
+        commit_range = commit_from
+    record: dict[str, Any] = {
+        "kind": CHANGE_KIND,
+        "page": page,
+        "old_text": old_text,
+        "new_text": new_text,
+        "date": date,
+        "commit": commit_to or commit_from,
+        "commit_from": commit_from,
+        "commit_to": commit_to,
+        "commit_range": commit_range,
+        "branch": branch,
+        "worktree": worktree,
+        "timestamp": stamp,
+        "reason": reason,
+        "provenance": {
+            "worktree_path": worktree,
+            "branch": branch,
+            "timestamp": stamp,
+        },
+    }
+    if pr is not None:
+        record["pr"] = int(pr)
+    return record
+
+
+def _parse_errata_commits(meta: str) -> tuple[str, str, int | None]:
+    commit_from = ""
+    commit_to = ""
+    pr = None
+    match = re.search(r"commits `([0-9a-f]+)\.\.([0-9a-f]+)`", meta or "")
+    if match:
+        commit_from, commit_to = match.group(1), match.group(2)
+    pr_match = re.search(r"PR #(\d+)", meta or "")
+    if pr_match:
+        pr = int(pr_match.group(1))
+    return commit_from, commit_to, pr
+
+
+def _parse_errata_provenance(text: str) -> tuple[str, str]:
+    branch = ""
+    worktree = ""
+    branch_match = re.search(r"branch `([^`]*)`", text or "")
+    if branch_match:
+        branch = branch_match.group(1)
+    worktree_match = re.search(r"worktree `([^`]*)`", text or "")
+    if worktree_match:
+        worktree = worktree_match.group(1)
+    return branch, worktree
+
+
+def migrate_errata_unlocked(
     workspace: Path,
     rel: str,
-    block: str,
-) -> ParsedPage:
-    """Append one errata block. Caller must already hold the store lock."""
+    *,
+    date: str,
+    branch: str = "",
+    worktree: str = "",
+    timestamp: str = "",
+) -> int:
+    """Fold leftover errata into a living page and log every block.
+
+    Decision records keep their original claims, lose the errata blocks,
+    and gain a ``Superseded by`` pointer. If a block cannot be folded,
+    the page is left readable with its existing errata.
+    """
     path = resolve_page_path(workspace, rel)
     if path is None:
         raise FileNotFoundError(rel)
     before = path.read_bytes()
     parsed = split_page(before.decode("utf-8"), rel=rel)
-    original = parsed.original_bytes
-    if before[:len(original)] != original:
-        raise RuntimeError(f"companion page prefix drifted before append: {rel}")
-    addition = _lf_bytes(block)
-    if before and not before.endswith(b"\n"):
-        new = before + b"\n\n" + addition
-    elif before.endswith(b"\n\n") or not before:
-        new = before + addition
+    if not parsed.blocks:
+        return 0
+    body = parsed.original
+    folded = body
+    applied: list[ErrataBlock] = []
+    for block in parsed.blocks:
+        nxt = replace_claim_in_page(folded, block.superseded, block.current)
+        if nxt == folded:
+            # The living text may already have been edited to the later claim.
+            if _norm(block.current) in _norm(folded) or is_decision_record(rel, before.decode("utf-8")):
+                applied.append(block)
+                continue
+            return 0
+        folded = nxt
+        applied.append(block)
+    if len(applied) != len(parsed.blocks):
+        return 0
+    decision = is_decision_record(rel, before.decode("utf-8"))
+    if decision:
+        latest = parsed.blocks[-1].current
+        target = find_superseding_page(workspace, rel, latest)
+        new_text = add_superseded_pointer(body, target, latest)
+        # Drop leftover errata from the decision record after logging.
+        new_text = split_page(new_text, rel=rel).original
+        if target and f"Superseded by [[{target}]]" not in new_text:
+            new_text = add_superseded_pointer(new_text, target, latest)
+            new_text = split_page(new_text, rel=rel).original
     else:
-        new = before + b"\n" + addition
-    if new[:len(before)] != before or new[:len(original)] != original:
-        raise RuntimeError(f"errata append would rewrite existing page bytes: {rel}")
-    write_bytes_atomic(path, new)
-    after = path.read_bytes()
-    if after[:len(original)] != original or after[:len(before)] != before:
-        write_bytes_atomic(path, before)
-        raise RuntimeError(f"refusing to keep a mutated companion page: {rel}")
-    return split_page(after.decode("utf-8"), rel=rel)
+        new_text = folded
+    existing = {
+        (
+            str(item.get("page") or ""),
+            str(item.get("old_text") or ""),
+            str(item.get("new_text") or ""),
+            str(item.get("date") or ""),
+            str(item.get("reason") or ""),
+        )
+        for item in read_change_log(workspace, rel)
+    }
+    logged = 0
+    for block in parsed.blocks:
+        commit_from, commit_to, pr = _parse_errata_commits(block.meta)
+        block_branch, block_worktree = _parse_errata_provenance(block.provenance)
+        key = (rel, block.superseded, block.current, block.date or date, "errata_migration")
+        if key not in existing:
+            append_change_unlocked(workspace, build_change_record(
+                page=rel,
+                old_text=block.superseded,
+                new_text=block.current,
+                date=block.date or date,
+                commit_from=commit_from,
+                commit_to=commit_to,
+                pr=pr,
+                branch=block_branch or branch,
+                worktree=block_worktree or worktree,
+                timestamp=timestamp,
+                reason="errata_migration",
+            ))
+            existing.add(key)
+        logged += 1
+    write_page_unlocked(workspace, rel, new_text)
+    return logged
 
 
-def append_errata_block(
+def apply_living_update_unlocked(
     workspace: Path,
     rel: str,
-    block: str,
     *,
-    rebuild: bool = False,
-) -> ParsedPage:
-    """Append one errata block via temp file + replace. Original bytes stay a prefix."""
-    with store_lock(workspace):
-        parsed = append_errata_block_unlocked(workspace, rel, block)
-    if rebuild:
-        from switchbay.project_kg_health_view import rebuild_current_state
-        rebuild_current_state(workspace)
-    return parsed
+    old_text: str,
+    new_text: str,
+    date: str,
+    commit_from: str,
+    commit_to: str,
+    pr: int | None,
+    branch: str,
+    worktree: str,
+    timestamp: str,
+) -> bool:
+    path = resolve_page_path(workspace, rel)
+    if path is None:
+        raise FileNotFoundError(rel)
+    before = path.read_text(encoding="utf-8")
+    parsed = split_page(before, rel=rel)
+    updated = replace_claim_in_page(parsed.original, old_text, new_text)
+    if updated == parsed.original:
+        return False
+    if parsed.blocks:
+        updated = updated.rstrip() + "\n\n" + "".join(
+            block.raw if block.raw.endswith("\n") else block.raw + "\n"
+            for block in parsed.blocks
+        )
+    write_page_unlocked(workspace, rel, updated)
+    append_change_unlocked(workspace, build_change_record(
+        page=rel,
+        old_text=old_text,
+        new_text=new_text,
+        date=date,
+        commit_from=commit_from,
+        commit_to=commit_to,
+        pr=pr,
+        branch=branch,
+        worktree=worktree,
+        timestamp=timestamp,
+        reason="health_pass",
+    ))
+    return True
+
+
+def apply_decision_update_unlocked(
+    workspace: Path,
+    rel: str,
+    *,
+    old_text: str,
+    new_text: str,
+    date: str,
+    commit_from: str,
+    commit_to: str,
+    pr: int | None,
+    branch: str,
+    worktree: str,
+    timestamp: str,
+) -> bool:
+    path = resolve_page_path(workspace, rel)
+    if path is None:
+        raise FileNotFoundError(rel)
+    before = path.read_text(encoding="utf-8")
+    target = find_superseding_page(workspace, rel, new_text)
+    pointer = f"Superseded by [[{target}]]" if target else ""
+    if pointer and pointer in before:
+        return False
+    if target:
+        write_page_unlocked(workspace, rel, add_superseded_pointer(before, target, new_text))
+    append_change_unlocked(workspace, build_change_record(
+        page=rel,
+        old_text=old_text,
+        new_text=new_text,
+        date=date,
+        commit_from=commit_from,
+        commit_to=commit_to,
+        pr=pr,
+        branch=branch,
+        worktree=worktree,
+        timestamp=timestamp,
+        reason="decision_superseded",
+    ))
+    return True
