@@ -24,6 +24,7 @@ from .preview_security import (
     strip_daemon_cookies,
     upstream_host_header,
 )
+from .preview_remote import rewrite_remote_location
 from .preview_proxy_types import (
     HtmlTransform,
     PreviewRoute,
@@ -103,7 +104,7 @@ def filter_request_headers(
             continue
         if websocket and lower in {"connection", "upgrade"}:
             continue
-        if lower in REQUEST_DROP:
+        if lower in REQUEST_DROP or lower.startswith("tailscale-"):
             continue
         if lower == "cookie":
             stripped = strip_daemon_cookies(value)
@@ -123,6 +124,7 @@ def filter_request_headers(
         remote_preview_hosts=cfg.remote_preview_hosts,
         remote_preview_suffixes=cfg.remote_preview_suffixes,
         remote_preview_origins=cfg.remote_preview_origins,
+        remote_path_hosts=cfg.remote_path_hosts,
     )
     out["X-Forwarded-For"] = request.remote or "127.0.0.1"
     return out
@@ -170,6 +172,26 @@ def copy_response_headers(
     return out
 
 
+def _rewrite_location(
+    headers: CIMultiDict[str],
+    prefix: str,
+    *,
+    upstream_base: str,
+    preview_origin: str,
+) -> None:
+    if not prefix:
+        return
+    location = headers.get("Location")
+    if not location:
+        return
+    headers["Location"] = rewrite_remote_location(
+        location,
+        prefix,
+        upstream_base=upstream_base,
+        preview_origin=preview_origin,
+    )
+
+
 def upstream_url(upstream_base: str, path: str, query: str) -> str:
     rel = path if path.startswith("/") else "/" + path
     url = f"{upstream_base}{rel}"
@@ -213,6 +235,7 @@ async def proxy_http(
     preview_host: str,
     preview_authority: str,
     target: PreviewTarget,
+    location_prefix: str = "",
 ) -> web.StreamResponse:
     session = session_of(request)
     url = upstream_url(upstream_base, route.upstream_path, request.query_string)
@@ -238,6 +261,12 @@ async def proxy_http(
                 upstream.headers,
                 preview_host=preview_host,
                 permissions_policy=target.permissions_policy,
+            )
+            _rewrite_location(
+                resp_headers,
+                location_prefix,
+                upstream_base=upstream_base,
+                preview_origin=f"https://{preview_authority}",
             )
             content_type = (upstream.headers.get("Content-Type") or "").split(";")[0]
             if (

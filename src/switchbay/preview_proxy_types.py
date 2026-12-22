@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from aiohttp import ClientSession, ClientTimeout, web
 
@@ -101,6 +101,12 @@ class PreviewProxyConfig:
     remote_preview_suffixes: tuple[str, ...] = ()
     remote_switchbay_origins: tuple[str, ...] = ()
     remote_preview_origins: tuple[str, ...] = ()
+    # Exact tailnet host whose workspace is the first path segment.
+    remote_path_hosts: tuple[str, ...] = ()
+    remote_path_port: int = 0
+    # Test seam. None means the TCP peer must be loopback.
+    trusted_proxy: Callable[[Any], bool] | None = None
+    allowed_tailscale_users: tuple[str, ...] = ()
     workspace_lookup: Callable[[str], Path | None] | None = None
 
 

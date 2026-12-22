@@ -52,11 +52,14 @@ from .preview_security import (
     stamp_security_headers,
 )
 from .preview_errors import (
+    INGEST_PATH,
     attach_error_bridge_transform,
     handle_preview_error_ingest,
     is_preview_error_ingest_path,
     lookup_ingest_workspace,
 )
+from .preview_remote import remote_location_prefix, split_remote_preview_path
+from .tailscale_identity import decide_identity, request_via_trusted_proxy
 from .preview_static import StaticPreviewServer
 from .preview_proxy_types import (
     CONFIG_KEY,
@@ -88,6 +91,7 @@ log = logging.getLogger("switchbay.preview_proxy")
 class ClassifiedHost:
     label: str
     preview_host: str
+    path_routed: bool = False
 
 
 def match_preview_path(path: str) -> PreviewRoute | None:
@@ -237,6 +241,12 @@ def classify_preview_host(
     listener_port: int,
 ) -> ClassifiedHost | web.Response:
     hostname = parsed.hostname
+    path_hosts = {h.lower().rstrip(".") for h in config.remote_path_hosts}
+    if hostname in path_hosts and config.remote_path_port:
+        if parsed.port != config.remote_path_port:
+            return plain_response(403, "Forbidden")
+        return ClassifiedHost(label="", preview_host=hostname, path_routed=True)
+
     if parsed.port is not None and listener_port and parsed.port != listener_port:
         return plain_response(403, "Forbidden")
 
@@ -280,11 +290,13 @@ def preview_authority(preview_host: str, parsed: ParsedHost, request: web.Reques
 def resolve_preview_target(
     request: web.Request,
     workspace_label: str,
+    *,
+    path: str | None = None,
 ) -> tuple[PreviewRoute, PreviewTarget] | web.Response:
     resolver: PreviewResolver = request.app[RESOLVER_KEY]
     if not resolver.workspace_known(workspace_label):
         return plain_response(404, "Not Found")
-    route = match_preview_path(request.path)
+    route = match_preview_path(request.path if path is None else path)
     if route is None:
         return plain_response(404, "Not Found")
     target = resolver.resolve(workspace_label, route.server_id)
@@ -293,14 +305,59 @@ def resolve_preview_target(
     return route, target
 
 
+def _identity_rejection(
+    request: web.Request,
+    config: PreviewProxyConfig,
+    classified: ClassifiedHost,
+) -> web.Response | None:
+    """403 unless identity headers are absent, or trusted on a tailnet host.
+
+    Direct callers can set ``Tailscale-User-Login``. Those headers are
+    trusted only when the Host is the path-routed tailnet preview host
+    and the connection is the configured local Tailscale Serve proxy.
+    """
+    remote = classified.path_routed
+    via_proxy = (
+        request_via_trusted_proxy(request, config.trusted_proxy) if remote else False
+    )
+    decision = decide_identity(
+        request.headers,
+        remote_request=remote,
+        via_trusted_proxy=via_proxy,
+        allowed_users=config.allowed_tailscale_users,
+    )
+    if decision.kind == "none":
+        return None
+    if decision.kind != "trusted":
+        log.warning(
+            "rejected tailscale identity on preview: kind=%s host=%s path=%s",
+            decision.kind,
+            classified.preview_host,
+            request.path,
+        )
+        return plain_response(403, "Forbidden")
+    return None
+
+
+def _redirect(location: str, request: web.Request) -> web.Response:
+    if request.query_string:
+        location = f"{location}?{request.query_string}"
+    return web.Response(status=308, headers={"Location": location})
+
+
 async def handle_preview(request: web.Request) -> web.StreamResponse:
     parsed = parse_host_header(request.headers.get("Host"))
     if parsed is None:
         return plain_response(400, "Bad Request")
 
-    classified = classify_preview_host(parsed, config_of(request), bound_port(request))
+    cfg = config_of(request)
+    classified = classify_preview_host(parsed, cfg, bound_port(request))
     if isinstance(classified, web.Response):
         return classified
+
+    rejected = _identity_rejection(request, cfg, classified)
+    if rejected is not None:
+        return rejected
 
     if request.path.rstrip("/") == "/_sb/_auth":
         from .preview_origin_auth import handle_exchange
@@ -308,32 +365,52 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
             request,
             preview_host=classified.preview_host,
             parsed_port=parsed.port,
+            path_routed=classified.path_routed,
         )
 
+    label = classified.label
+    route_path = request.path
+    path_prefix = ""
+    if classified.path_routed:
+        split = split_remote_preview_path(request.path)
+        if split is None:
+            return plain_response(404, "Not Found")
+        label, inner = split
+        if inner == "":
+            if is_websocket_upgrade(request):
+                inner = "/"
+            else:
+                return _redirect(f"/{label}/", request)
+        route_path = inner
+        path_prefix = f"/{label}"
+
     from .preview_origin_auth import remote_session_required, request_session_ok
-    if remote_session_required(classified.preview_host, request):
+    lookup = cfg.workspace_lookup
+    known = lookup(label) if lookup is not None else None
+    if known is not None and remote_session_required(classified.preview_host, request):
         if not request_session_ok(
             request,
-            label=classified.label,
+            label=label,
             preview_host=classified.preview_host,
             parsed_port=parsed.port,
         ):
             return plain_response(403, "Forbidden")
 
-    if is_preview_error_ingest_path(request.path):
-        return await _handle_error_ingest(request, classified.label)
+    if is_preview_error_ingest_path(route_path):
+        return await _handle_error_ingest(request, label)
 
-    resolved = resolve_preview_target(request, classified.label)
+    resolved = resolve_preview_target(request, label, path=route_path)
     if isinstance(resolved, web.Response):
         return resolved
     route, target = resolved
-    target = _with_error_bridge(request, classified.label, route.server_id, target)
+    ingest_path = f"{path_prefix}{INGEST_PATH}" if path_prefix else INGEST_PATH
+    target = _with_error_bridge(
+        request, label, route.server_id, target, ingest_path=ingest_path,
+    )
 
     if route.redirect_to and not is_websocket_upgrade(request):
-        location = route.redirect_to
-        if request.query_string:
-            location = f"{location}?{request.query_string}"
-        return web.Response(status=308, headers={"Location": location})
+        location = f"{path_prefix}{route.redirect_to}"
+        return _redirect(location, request)
 
     if target.state != "running" or not target.upstream_url:
         state = target.state if target.state != "running" else "failed"
@@ -358,6 +435,9 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
             preview_host=classified.preview_host,
             preview_authority=authority,
         )
+    location_prefix = ""
+    if path_prefix:
+        location_prefix = remote_location_prefix(label, route.server_id)
     return await proxy_http(
         request,
         upstream_base=upstream_base,
@@ -365,6 +445,7 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
         preview_host=classified.preview_host,
         preview_authority=authority,
         target=target,
+        location_prefix=location_prefix,
     )
 
 
@@ -385,11 +466,13 @@ def _with_error_bridge(
     label: str,
     server_id: str,
     target: PreviewTarget,
+    *,
+    ingest_path: str = INGEST_PATH,
 ) -> PreviewTarget:
     cfg = config_of(request)
     workspace = lookup_ingest_workspace(label, cfg.workspace_lookup)
     transform = attach_error_bridge_transform(
-        target.html_transform, workspace, server_id
+        target.html_transform, workspace, server_id, ingest_path=ingest_path,
     )
     if transform is target.html_transform:
         return target

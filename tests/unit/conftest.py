@@ -57,6 +57,17 @@ def _isolate_user_state(tmp_path_factory, monkeypatch):
     # Codex keeps its login, sessions and per-launch profiles here.
     monkeypatch.setenv("CODEX_HOME", str(base / "codex-home"))
     monkeypatch.delenv("SWITCHBAY_ADMIN_POLICY", raising=False)
+    for key in (
+        "SWITCHBAY_TAILSCALE_SERVE",
+        "SWITCHBAY_TAILSCALE_FUNNEL",
+        "SWITCHBAY_TAILSCALE_HOST",
+        "SWITCHBAY_TAILSCALE_HOSTNAME",
+        "SWITCHBAY_TAILSCALE_TAILNET",
+        "SWITCHBAY_TAILSCALE_UI_PORT",
+        "SWITCHBAY_TAILSCALE_PREVIEW_PORT",
+        "SWITCHBAY_TAILSCALE_USERS",
+    ):
+        monkeypatch.delenv(key, raising=False)
     for key in _KEY_ENV:
         monkeypatch.delenv(key, raising=False)
     from switchbay import admin_policy

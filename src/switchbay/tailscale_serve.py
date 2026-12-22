@@ -1,0 +1,657 @@
+"""Tailnet-only Tailscale Serve for the UI and for Live Previews.
+
+The UI is served on one HTTPS port (default ``8443``) and Live Previews
+on a second port (default ``8444``). Different ports are different
+browser origins, so a preview page cannot call the daemon as if it were
+same-origin. The preview port forwards only to the loopback preview
+listener (``127.0.0.1:8769``), never to the daemon (``:8765``).
+
+Tailscale Funnel is refused. Nothing in this module builds a ``funnel``
+command, and a configuration or ``serve status`` that turns Funnel on
+for either port is rejected.
+
+Environment (all optional; remote serve stays off until enabled):
+
+- ``SWITCHBAY_TAILSCALE_SERVE`` — ``1`` / ``on`` / ``true`` / ``yes``
+- ``SWITCHBAY_TAILSCALE_HOST`` — ``<machine>.<tailnet>.ts.net``
+- ``SWITCHBAY_TAILSCALE_HOSTNAME`` and ``SWITCHBAY_TAILSCALE_TAILNET``
+  when the full MagicDNS name is not set
+- ``SWITCHBAY_TAILSCALE_UI_PORT`` — default ``8443``
+- ``SWITCHBAY_TAILSCALE_PREVIEW_PORT`` — default ``8444`` (the tailnet
+  HTTPS port, not the loopback preview listener)
+- ``SWITCHBAY_TAILSCALE_USERS`` — optional comma-separated logins.
+  Empty means any non-empty tailnet login is accepted.
+- ``SWITCHBAY_TAILSCALE_FUNNEL`` — any enabling value is refused
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import subprocess
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from typing import Any
+from urllib.parse import urlsplit
+
+from .preview_labels import (
+    COMPANION_ID_RE,
+    DEFAULT_DAEMON_PORT,
+    DEFAULT_PREVIEW_PORT,
+    DEFAULT_SERVER_ID,
+    DNS_LABEL_RE,
+)
+
+log = logging.getLogger("switchbay.tailscale_serve")
+
+DEFAULT_UI_SERVE_PORT = 8443
+DEFAULT_PREVIEW_SERVE_PORT = 8444
+
+ENV_ENABLE = "SWITCHBAY_TAILSCALE_SERVE"
+ENV_HOST = "SWITCHBAY_TAILSCALE_HOST"
+ENV_HOSTNAME = "SWITCHBAY_TAILSCALE_HOSTNAME"
+ENV_TAILNET = "SWITCHBAY_TAILSCALE_TAILNET"
+ENV_UI_PORT = "SWITCHBAY_TAILSCALE_UI_PORT"
+ENV_PREVIEW_PORT = "SWITCHBAY_TAILSCALE_PREVIEW_PORT"
+ENV_USERS = "SWITCHBAY_TAILSCALE_USERS"
+ENV_FUNNEL = "SWITCHBAY_TAILSCALE_FUNNEL"
+
+_ENABLE_VALUES = frozenset({"1", "true", "on", "yes"})
+_FUNNEL_OFF = frozenset({"", "0", "false", "off", "no"})
+_FUNNEL_WORDS = frozenset({"funnel"})
+
+
+class TailscaleServeError(ValueError):
+    """Tailscale Serve configuration is invalid."""
+
+
+class TailscaleFunnelRefused(TailscaleServeError):
+    """Tailscale Funnel is never enabled for Switch Bay."""
+
+
+@dataclass(frozen=True)
+class TailscaleServeConfig:
+    """One machine's tailnet Serve layout. ``active`` means it was applied."""
+
+    magic_dns_host: str
+    ui_port: int = DEFAULT_UI_SERVE_PORT
+    preview_serve_port: int = DEFAULT_PREVIEW_SERVE_PORT
+    daemon_port: int = DEFAULT_DAEMON_PORT
+    local_preview_port: int = DEFAULT_PREVIEW_PORT
+    active: bool = False
+    allowed_users: tuple[str, ...] = ()
+    trusted_proxy: Callable[[Any], bool] | None = None
+
+    def __post_init__(self) -> None:
+        host = normalize_magic_dns_host(self.magic_dns_host)
+        object.__setattr__(self, "magic_dns_host", host)
+        for name in (
+            "ui_port",
+            "preview_serve_port",
+            "daemon_port",
+            "local_preview_port",
+        ):
+            _require_port(getattr(self, name), name)
+        if self.ui_port == self.preview_serve_port:
+            raise TailscaleServeError(
+                "preview Serve port must differ from the UI Serve port "
+                "so they are different browser origins"
+            )
+        if self.local_preview_port == self.daemon_port:
+            raise TailscaleServeError(
+                "preview listener must not be the daemon port"
+            )
+
+    @property
+    def ui_origin(self) -> str:
+        return f"https://{self.magic_dns_host}:{self.ui_port}"
+
+    @property
+    def preview_origin(self) -> str:
+        return f"https://{self.magic_dns_host}:{self.preview_serve_port}"
+
+    def preview_url(self, label: str, server_id: str | None = None) -> str:
+        """Remote preview URL for one workspace server.
+
+        ``/<label>/`` is the default server. ``/<label>/_sb/<id>/`` is a
+        companion. The host is the tailnet preview origin, not
+        ``<label>.localhost``.
+        """
+        cleaned = (label or "").strip().lower()
+        if not DNS_LABEL_RE.fullmatch(cleaned):
+            raise TailscaleServeError(f"preview label is not a DNS label: {label!r}")
+        if server_id is None or server_id == DEFAULT_SERVER_ID:
+            return f"{self.preview_origin}/{cleaned}/"
+        if not COMPANION_ID_RE.fullmatch(server_id):
+            raise TailscaleServeError(f"invalid companion server id: {server_id!r}")
+        return f"{self.preview_origin}/{cleaned}/_sb/{server_id}/"
+
+
+def normalize_magic_dns_host(value: str) -> str:
+    """Return a lowercase ``<machine>.<tailnet>.ts.net`` host."""
+    host = (value or "").strip().lower().rstrip(".")
+    if not host or "://" in host or "/" in host or "\\" in host or "@" in host:
+        raise TailscaleServeError(
+            "Tailscale host must be a MagicDNS name without a scheme or path"
+        )
+    if ":" in host or any(c.isspace() for c in host):
+        raise TailscaleServeError(
+            "Tailscale host must not include a port"
+        )
+    if not host.endswith(".ts.net"):
+        raise TailscaleServeError(
+            "Tailscale host must be a tailnet MagicDNS name ending in .ts.net"
+        )
+    labels = host.split(".")
+    # machine . tailnet . ts . net — at least four labels.
+    if len(labels) < 4 or any(not _dns_label(label) for label in labels):
+        raise TailscaleServeError(
+            "Tailscale host must look like <machine>.<tailnet>.ts.net"
+        )
+    return host
+
+
+def _dns_label(label: str) -> bool:
+    return bool(DNS_LABEL_RE.fullmatch(label))
+
+
+def _require_port(port: object, name: str) -> int:
+    if name == "local_preview_port" and port == 0:
+        raise TailscaleServeError(
+            "Tailscale Serve needs a fixed preview listener port; "
+            "ephemeral port 0 cannot be published on the tailnet"
+        )
+    if isinstance(port, bool) or not isinstance(port, int) or port < 1 or port > 65535:
+        raise TailscaleServeError(f"invalid {name}: {port!r}")
+    return port
+
+
+def funnel_requested(value: object) -> bool:
+    """True when *value* asks for Tailscale Funnel."""
+    if value is True:
+        return True
+    if value is False or value is None:
+        return False
+    text = str(value).strip().lower()
+    if text in _FUNNEL_OFF:
+        return False
+    return True
+
+
+def reject_funnel(value: object, *, where: str) -> None:
+    if funnel_requested(value):
+        raise TailscaleFunnelRefused(
+            f"Tailscale Funnel is refused ({where}); "
+            "Switch Bay Serve stays on the tailnet"
+        )
+
+
+def config_from_environ(
+    env: Mapping[str, str] | None = None,
+    *,
+    daemon_port: int = DEFAULT_DAEMON_PORT,
+    local_preview_port: int | None = None,
+) -> TailscaleServeConfig | None:
+    """Parse Serve settings. ``None`` when remote serve is off.
+
+    An explicit Funnel request raises ``TailscaleFunnelRefused`` even
+    when Serve itself is off.
+    """
+    source = os.environ if env is None else env
+    reject_funnel(source.get(ENV_FUNNEL), where=ENV_FUNNEL)
+    enabled = str(source.get(ENV_ENABLE) or "").strip().lower() in _ENABLE_VALUES
+    if not enabled:
+        return None
+    host = _host_from_env(source)
+    preview_listener = (
+        DEFAULT_PREVIEW_PORT if local_preview_port is None else int(local_preview_port)
+    )
+    return TailscaleServeConfig(
+        magic_dns_host=host,
+        ui_port=_port_from_env(source, ENV_UI_PORT, DEFAULT_UI_SERVE_PORT),
+        preview_serve_port=_port_from_env(
+            source, ENV_PREVIEW_PORT, DEFAULT_PREVIEW_SERVE_PORT,
+        ),
+        daemon_port=_require_port(int(daemon_port), "daemon_port"),
+        local_preview_port=_require_port(preview_listener, "local_preview_port"),
+        allowed_users=_users_from_env(source),
+    )
+
+
+def _users_from_env(env: Mapping[str, str]) -> tuple[str, ...]:
+    from .tailscale_identity import valid_login
+
+    raw = str(env.get(ENV_USERS) or "")
+    users: list[str] = []
+    for part in raw.split(","):
+        item = part.strip().lower()
+        if not item:
+            continue
+        if not valid_login(item):
+            raise TailscaleServeError(f"invalid Tailscale user login: {part.strip()!r}")
+        if item not in users:
+            users.append(item)
+    return tuple(users)
+
+
+def config_from_spec(
+    spec: Mapping[str, Any],
+    *,
+    daemon_port: int = DEFAULT_DAEMON_PORT,
+    local_preview_port: int = DEFAULT_PREVIEW_PORT,
+) -> TailscaleServeConfig:
+    """Build a config from a mapping. Funnel keys are refused."""
+    for key in ("funnel", "allow_funnel", "AllowFunnel", "tailscale_funnel"):
+        if key in spec:
+            reject_funnel(spec.get(key), where=key)
+    host = str(spec.get("host") or spec.get("magic_dns_host") or "")
+    return TailscaleServeConfig(
+        magic_dns_host=host,
+        ui_port=int(spec.get("ui_port", DEFAULT_UI_SERVE_PORT)),
+        preview_serve_port=int(
+            spec.get("preview_serve_port", spec.get("preview_port", DEFAULT_PREVIEW_SERVE_PORT))
+        ),
+        daemon_port=int(spec.get("daemon_port", daemon_port)),
+        local_preview_port=int(spec.get("local_preview_port", local_preview_port)),
+    )
+
+
+def _host_from_env(env: Mapping[str, str]) -> str:
+    full = str(env.get(ENV_HOST) or "").strip()
+    if full:
+        return full
+    name = str(env.get(ENV_HOSTNAME) or "").strip()
+    tailnet = str(env.get(ENV_TAILNET) or "").strip().rstrip(".")
+    if not name or not tailnet:
+        raise TailscaleServeError(
+            "SWITCHBAY_TAILSCALE_HOST or SWITCHBAY_TAILSCALE_HOSTNAME "
+            "and SWITCHBAY_TAILSCALE_TAILNET is required when Tailscale Serve is on"
+        )
+    if tailnet.endswith(".ts.net"):
+        return f"{name}.{tailnet}"
+    return f"{name}.{tailnet}.ts.net"
+
+
+def _port_from_env(env: Mapping[str, str], name: str, default: int) -> int:
+    raw = env.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        port = int(str(raw).strip())
+    except ValueError as exc:
+        raise TailscaleServeError(f"invalid {name}: {raw!r}") from exc
+    return _require_port(port, name)
+
+
+def validate_serve_target(target: str, *, kind: str, daemon_port: int) -> str:
+    """Return a normalized loopback target, or raise.
+
+    A preview target whose port is the daemon port is refused. Funnel
+    never appears in a target.
+    """
+    if kind == "funnel":
+        raise TailscaleFunnelRefused(
+            "Tailscale Funnel is refused; serve targets stay on the tailnet"
+        )
+    if kind not in {"ui", "preview"}:
+        raise TailscaleServeError(f"unknown serve kind: {kind!r}")
+    raw = (target or "").strip()
+    if any(word in raw.lower() for word in _FUNNEL_WORDS):
+        raise TailscaleFunnelRefused(
+            "Tailscale Funnel is refused; serve targets stay on the tailnet"
+        )
+    parts = urlsplit(raw)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "http" or host != "127.0.0.1" or parts.port is None:
+        raise TailscaleServeError(
+            f"{kind} serve target must be http://127.0.0.1:<port>, got {target!r}"
+        )
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise TailscaleServeError(
+            f"{kind} serve target must not include a path, got {target!r}"
+        )
+    if kind == "preview" and parts.port == daemon_port:
+        raise TailscaleServeError(
+            "preview Tailscale Serve must forward to the preview listener, "
+            f"not the daemon :{daemon_port}"
+        )
+    return f"http://127.0.0.1:{parts.port}"
+
+
+def serve_argv(serve_port: int, target: str) -> list[str]:
+    """One ``tailscale serve`` argv. The subcommand is always ``serve``."""
+    _require_port(serve_port, "serve_port")
+    if any(word in target.lower() for word in _FUNNEL_WORDS):
+        raise TailscaleFunnelRefused(
+            "Tailscale Funnel is refused; not building a funnel command"
+        )
+    argv = ["tailscale", "serve", "--bg", f"--https={serve_port}", target]
+    assert_serve_argv(argv)
+    return argv
+
+
+def assert_serve_argv(argv: list[str]) -> None:
+    """Refuse anything that is not a tailnet ``tailscale serve`` command."""
+    if not argv or argv[0] != "tailscale":
+        raise TailscaleServeError(f"refusing command: {argv!r}")
+    lowered = [part.lower() for part in argv]
+    if any(
+        part == "funnel" or part.startswith("--funnel") or "funnel" in part
+        for part in lowered
+    ):
+        raise TailscaleFunnelRefused(
+            "Tailscale Funnel is refused; Switch Bay never runs tailscale funnel"
+        )
+    if "serve" not in lowered:
+        raise TailscaleServeError(f"refusing non-serve command: {argv!r}")
+    if lowered[1] != "serve":
+        raise TailscaleServeError(f"refusing command: {argv!r}")
+
+
+def serve_plan(config: TailscaleServeConfig) -> list[list[str]]:
+    """UI forward to the daemon, preview forward to the preview listener.
+
+    The preview command's target port is ``config.local_preview_port``
+    and is rejected when that port is the daemon.
+    """
+    ui_target = validate_serve_target(
+        f"http://127.0.0.1:{config.daemon_port}",
+        kind="ui",
+        daemon_port=config.daemon_port,
+    )
+    preview_target = validate_serve_target(
+        f"http://127.0.0.1:{config.local_preview_port}",
+        kind="preview",
+        daemon_port=config.daemon_port,
+    )
+    if preview_target == ui_target or config.local_preview_port == config.daemon_port:
+        raise TailscaleServeError(
+            "preview Tailscale Serve must not forward to the daemon"
+        )
+    commands = [
+        serve_argv(config.ui_port, ui_target),
+        serve_argv(config.preview_serve_port, preview_target),
+    ]
+    for command in commands:
+        assert_serve_argv(command)
+    preview_argv = commands[1]
+    if preview_argv[-1] != preview_target:
+        raise TailscaleServeError("preview serve command target was rewritten")
+    if urlsplit(preview_argv[-1]).port == config.daemon_port:
+        raise TailscaleServeError(
+            "preview Tailscale Serve must not forward to the daemon"
+        )
+    return commands
+
+
+def _funnel_blocks(status: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    found: list[Mapping[str, Any]] = []
+    for key in ("AllowFunnel", "allowFunnel"):
+        block = status.get(key)
+        if isinstance(block, dict):
+            found.append(block)
+    for nest in ("ServeConfig", "serveConfig", "serve"):
+        inner = status.get(nest)
+        if isinstance(inner, dict):
+            found.extend(_funnel_blocks(inner))
+    return found
+
+
+def _port_of_key(key: str) -> int | None:
+    text = str(key).strip()
+    if text.isdigit():
+        port = int(text)
+        return port if 1 <= port <= 65535 else None
+    if ":" in text:
+        tail = text.rsplit(":", 1)[-1].strip()
+        if tail.isdigit():
+            port = int(tail)
+            return port if 1 <= port <= 65535 else None
+    return None
+
+
+def assert_tailnet_only(
+    status: Mapping[str, Any],
+    *,
+    ui_port: int,
+    preview_port: int,
+    daemon_port: int = DEFAULT_DAEMON_PORT,
+) -> None:
+    """Raise when Funnel is on for either Serve port, or preview proxies to the daemon."""
+    del ui_port
+    for block in _funnel_blocks(status):
+        for key, enabled in block.items():
+            if not enabled:
+                continue
+            raise TailscaleFunnelRefused(
+                f"Tailscale Funnel is enabled for {key}; "
+                "Switch Bay refuses Funnel on any port"
+            )
+    _assert_preview_proxy_not_daemon(
+        status, preview_port=preview_port, daemon_port=daemon_port,
+    )
+
+
+def _web_tables(status: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    tables: list[Mapping[str, Any]] = []
+    web = status.get("Web")
+    if isinstance(web, dict):
+        tables.append(web)
+    for nest in ("ServeConfig", "serveConfig", "serve"):
+        inner = status.get(nest)
+        if isinstance(inner, dict):
+            nested = inner.get("Web")
+            if isinstance(nested, dict):
+                tables.append(nested)
+    return tables
+
+
+def _assert_preview_proxy_not_daemon(
+    status: Mapping[str, Any],
+    *,
+    preview_port: int,
+    daemon_port: int,
+) -> None:
+    for web in _web_tables(status):
+        for hostport, site in web.items():
+            port = _port_of_key(str(hostport))
+            if port != preview_port or not isinstance(site, dict):
+                continue
+            handlers = site.get("Handlers") or site.get("handlers") or {}
+            if not isinstance(handlers, dict):
+                continue
+            for handler in handlers.values():
+                if not isinstance(handler, dict):
+                    continue
+                proxy = str(handler.get("Proxy") or handler.get("proxy") or "")
+                if not proxy:
+                    continue
+                if urlsplit(proxy).port == daemon_port:
+                    raise TailscaleServeError(
+                        "preview Tailscale Serve must not forward to the daemon "
+                        f"(:{daemon_port})"
+                    )
+
+
+def config_from_app(app: object) -> TailscaleServeConfig | None:
+    """Active Serve config stashed on the daemon app, if any."""
+    getter = getattr(app, "get", None)
+    if not callable(getter):
+        return None
+    cfg = getter("tailscale_serve")
+    if isinstance(cfg, TailscaleServeConfig) and cfg.active:
+        return cfg
+    return None
+
+
+def split_host_header(value: str | None) -> tuple[str, int | None] | None:
+    """``(hostname, port)`` from a Host header. ``None`` when malformed."""
+    raw = (value or "").strip()
+    if not raw or any(c in raw for c in " \t\r\n/\\"):
+        return None
+    parts = urlsplit("//" + raw)
+    host = (parts.hostname or "").lower()
+    if not host:
+        return None
+    return host, parts.port
+
+
+def host_is_ui(host_header: str | None, config: TailscaleServeConfig) -> bool:
+    """True when *host_header* is the tailnet UI host, not the preview port."""
+    parsed = split_host_header(host_header)
+    if parsed is None:
+        return False
+    host, port = parsed
+    if host != config.magic_dns_host:
+        return False
+    if port is not None and port != config.ui_port:
+        return False
+    return True
+
+
+def origin_is_ui(origin: str | None, config: TailscaleServeConfig) -> bool:
+    """True only for the tailnet UI origin, not the preview origin."""
+    raw = (origin or "").strip()
+    if not raw or raw.lower() == "null":
+        return False
+    parts = urlsplit(raw)
+    if parts.scheme != "https":
+        return False
+    if (parts.hostname or "").lower() != config.magic_dns_host:
+        return False
+    port = parts.port if parts.port is not None else 443
+    return port == config.ui_port
+
+
+def _run_argv(argv: list[str]) -> int:
+    assert_serve_argv(argv)
+    try:
+        completed = subprocess.run(
+            argv,
+            check=False,
+            capture_output=True,
+            timeout=20,
+        )
+    except FileNotFoundError:
+        return 127
+    except subprocess.TimeoutExpired:
+        return 124
+    return int(completed.returncode)
+
+
+def _read_serve_status() -> Mapping[str, Any] | None:
+    try:
+        completed = subprocess.run(
+            ["tailscale", "serve", "status", "--json"],
+            check=False,
+            capture_output=True,
+            timeout=20,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return None
+    if completed.returncode != 0:
+        return None
+    import json
+    try:
+        payload = json.loads(completed.stdout.decode("utf-8") or "null")
+    except (UnicodeError, json.JSONDecodeError):
+        return None
+    if isinstance(payload, dict):
+        return payload
+    return None
+
+
+def serve_off_argv(serve_port: int) -> list[str]:
+    """Turn off one Switch Bay Serve port. Never a Funnel command."""
+    _require_port(serve_port, "serve_port")
+    argv = ["tailscale", "serve", f"--https={serve_port}", "off"]
+    assert_serve_argv(argv)
+    return argv
+
+
+def deactivate_tailscale_serve(
+    config: TailscaleServeConfig,
+    *,
+    run: Callable[[list[str]], int] | None = None,
+) -> None:
+    """Remove the UI and preview Serve mappings this process published."""
+    runner = run if run is not None else _run_argv
+    for port in (config.ui_port, config.preview_serve_port):
+        command = serve_off_argv(port)
+        code = runner(command)
+        if code != 0:
+            log.warning("tailscale serve off exited %s for port %s", code, port)
+
+
+def _status_allows_serve(
+    status: Mapping[str, Any] | None,
+    config: TailscaleServeConfig,
+) -> bool:
+    if not isinstance(status, Mapping):
+        log.warning("tailscale serve status unavailable; remote serve stays off")
+        return False
+    try:
+        assert_tailnet_only(
+            status,
+            ui_port=config.ui_port,
+            preview_port=config.preview_serve_port,
+            daemon_port=config.daemon_port,
+        )
+    except TailscaleFunnelRefused:
+        log.error(
+            "Tailscale Funnel is enabled; remote serve stays off and "
+            "no Serve mapping is left published"
+        )
+        return False
+    except TailscaleServeError as exc:
+        log.error("tailscale serve status rejected: %s", exc)
+        return False
+    return True
+
+
+def activate_tailscale_serve(
+    *,
+    daemon_port: int,
+    local_preview_port: int | None = None,
+    env: Mapping[str, str] | None = None,
+    run: Callable[[list[str]], int] | None = None,
+    status_reader: Callable[[], Mapping[str, Any] | None] | None = None,
+) -> TailscaleServeConfig | None:
+    """Apply tailnet Serve when enabled.
+
+    Funnel configuration raises. Status is read before any mapping is
+    applied. Funnel already on any port refuses without publishing.
+    Funnel found after apply tears the Switch Bay mappings down. A
+    missing ``tailscale`` binary or a failed command leaves Serve
+    inactive so the local UI still runs.
+    """
+    config = config_from_environ(
+        env,
+        daemon_port=daemon_port,
+        local_preview_port=local_preview_port,
+    )
+    if config is None:
+        return None
+    commands = serve_plan(config)
+    runner = run if run is not None else _run_argv
+    reader = status_reader if status_reader is not None else _read_serve_status
+    if not _status_allows_serve(reader(), config):
+        return replace(config, active=False)
+    applied = False
+    for command in commands:
+        code = runner(command)
+        if code != 0:
+            log.warning("tailscale serve exited %s for %s", code, command)
+            if applied:
+                deactivate_tailscale_serve(config, run=runner)
+            return replace(config, active=False)
+        applied = True
+    if not _status_allows_serve(reader(), config):
+        deactivate_tailscale_serve(config, run=runner)
+        return replace(config, active=False)
+    log.info(
+        "tailscale serve ui=%s preview=%s",
+        config.ui_origin,
+        config.preview_origin,
+    )
+    return replace(config, active=True)

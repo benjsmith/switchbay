@@ -20,6 +20,7 @@ import os
 import secrets
 import threading
 import time
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -89,10 +90,13 @@ def mint(
     actor: str = "local",
     path: str = "/",
     ttl_seconds: int | None = None,
+    shared_origins: Collection[str] = (),
 ) -> MintedToken:
     """Mint a single-use token bound to one preview origin and workspace."""
     resolved = _resolved_workspace(workspace)
-    bound = assert_origin_for_workspace(origin, resolved)
+    bound = assert_origin_for_workspace(
+        origin, resolved, shared_origins=shared_origins,
+    )
     safe_path = safe_preview_path(path)
     ttl = DEFAULT_TTL_SECONDS if ttl_seconds is None else int(ttl_seconds)
     if ttl < MIN_TTL_SECONDS or ttl > MAX_TTL_SECONDS:
@@ -141,9 +145,26 @@ def normalize_origin(origin: str) -> str:
     return f"{parts.scheme}://{host}:{port}"
 
 
-def assert_origin_for_workspace(origin: str, workspace: Path) -> str:
-    """Require the origin's first label to be this workspace's preview label."""
+def assert_origin_for_workspace(
+    origin: str,
+    workspace: Path,
+    *,
+    shared_origins: Collection[str] = (),
+) -> str:
+    """Require the origin's first label to be this workspace's preview label.
+
+    A configured shared remote preview origin is accepted for any
+    workspace. The token and session stay bound to that workspace.
+    """
     bound = normalize_origin(origin)
+    shared = set()
+    for item in shared_origins:
+        try:
+            shared.add(normalize_origin(item))
+        except PreviewOriginAuthError:
+            continue
+    if bound in shared:
+        return bound
     host = urlsplit(bound).hostname or ""
     label = preview_label_for_workspace(workspace)
     if host == f"{label}.localhost":
@@ -184,6 +205,7 @@ def request_origin(
         remote_preview_hosts=cfg.remote_preview_hosts,
         remote_preview_suffixes=cfg.remote_preview_suffixes,
         remote_preview_origins=cfg.remote_preview_origins,
+        remote_path_hosts=cfg.remote_path_hosts,
     )
     port = parsed_port or bound_port(request)
     return f"{scheme}://{preview_host}:{port}"
@@ -277,11 +299,25 @@ def reject_preview_cookie_middleware() -> Any:
     return _reject
 
 
+def public_exchange_path(path: str, workspace: str, *, path_routed: bool) -> str:
+    """Return the browser path an exchange should redirect to."""
+    if not path_routed:
+        return path
+    label = preview_label_for_workspace(Path(workspace))
+    prefix = f"/{label}"
+    if path == prefix or path.startswith(prefix + "/"):
+        return path
+    if path == "/":
+        return prefix + "/"
+    return prefix + path
+
+
 async def handle_exchange(
     request: web.Request,
     *,
     preview_host: str,
     parsed_port: int | None,
+    path_routed: bool = False,
 ) -> web.Response:
     """Validate a token, set the preview cookie, and redirect without it."""
     if request.method != "GET":
@@ -316,6 +352,9 @@ async def handle_exchange(
         return web.Response(status=403, text="Forbidden")
     try:
         redirect_path = safe_preview_path(path if isinstance(path, str) else "/")
+        redirect_path = public_exchange_path(
+            redirect_path, workspace, path_routed=path_routed,
+        )
     except PreviewOriginAuthError:
         return web.Response(status=403, text="Forbidden")
     if not _consume(jti, exp):

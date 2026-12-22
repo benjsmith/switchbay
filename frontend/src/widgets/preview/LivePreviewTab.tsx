@@ -10,13 +10,17 @@ import {
   previewBadgeState,
   previewErrorRows,
   previewErrorThreadText,
+  pageUsesRemotePreview,
+  previewExchangeUrl,
   previewFrameUrl,
+  previewPathOf,
   previewDraftAfterReload,
   previewSelectLabel,
   previewSelectRows,
   resolvePreviewSelection,
   showApprovalCard,
   showPreviewIframe,
+  type PreviewFrameContext,
   submitPreviewApproval,
   subscribePreviewFocus,
   takePreviewFocus,
@@ -51,6 +55,7 @@ export default function LivePreviewTab({
   const [showLogs, setShowLogs] = useState(false);
   const [logs, setLogs] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  const [remoteFrameSrc, setRemoteFrameSrc] = useState<string | null>(null);
   const [draft, setDraft] = useState<PreviewServerRow | null>(null);
   const [blankForm, setBlankForm] = useState(false);
   const [commandText, setCommandText] = useState("");
@@ -352,8 +357,65 @@ export default function LivePreviewTab({
     setLogs(String(data.log || selected.log_tail || ""));
   };
 
+  const frameContext: PreviewFrameContext = {
+    pageUrl: window.location.href,
+    remoteUiOrigin: body?.remote_ui_origin,
+    remoteFallback: body?.remote_default_url,
+  };
+
+  const remotePreview = pageUsesRemotePreview(
+    frameContext.pageUrl,
+    frameContext.remoteUiOrigin,
+  );
+
+  useEffect(() => {
+    const url = previewFrameUrl(selected, body?.default_url, frameContext);
+    const origin = body?.remote_preview_origin;
+    if (!remotePreview || !url || !origin || !showPreviewIframe(selected, frameContext)) {
+      setRemoteFrameSrc(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch("/api/preview/origin-token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ origin, path: previewPathOf(url) }),
+        });
+        const payload = await readJson(response);
+        if (cancelled) return;
+        if (!response.ok || typeof payload.token !== "string") {
+          setError(String(payload.error || response.status));
+          setRemoteFrameSrc(null);
+          return;
+        }
+        setRemoteFrameSrc(previewExchangeUrl(origin, payload.token));
+      } catch (e) {
+        if (!cancelled) {
+          setError(String(e));
+          setRemoteFrameSrc(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    remotePreview,
+    selected,
+    body?.default_url,
+    body?.remote_preview_origin,
+    frameContext.pageUrl,
+    frameContext.remoteUiOrigin,
+    frameContext.remoteFallback,
+    reloadKey,
+  ]);
+
   const popOut = () => {
-    const url = previewFrameUrl(selected, body?.default_url);
+    const url = remotePreview
+      ? remoteFrameSrc
+      : previewFrameUrl(selected, body?.default_url, frameContext);
     if (url) window.open(url, "switchbay-preview", "noopener");
   };
 
@@ -437,7 +499,9 @@ export default function LivePreviewTab({
   };
 
   const badge = previewBadgeState(selected);
-  const iframeUrl = previewFrameUrl(selected, body?.default_url);
+  const iframeUrl = remotePreview
+    ? remoteFrameSrc
+    : previewFrameUrl(selected, body?.default_url, frameContext);
   const issues = Array.isArray(body?.validation_issues) ? body!.validation_issues! : [];
   const needsApproval = showApprovalCard(selected, draft, reapprovalRequested);
   const selectValue = selected?.id || "";
@@ -609,7 +673,7 @@ export default function LivePreviewTab({
           </div>
         </div>
       )}
-      {showPreviewIframe(selected) && iframeUrl ? (
+      {showPreviewIframe(selected, frameContext) && iframeUrl ? (
         <iframe
           key={`${iframeUrl}:${reloadKey}`}
           className="sy-live-preview-frame"
