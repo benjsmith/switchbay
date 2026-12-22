@@ -27,6 +27,7 @@ from switchbay.httpapi import guard, sheets, static_app
 _INTERNAL_HTTPAPI_HELPERS = {
     "switchbay.httpapi.verbs_tabs._mode_unreadable",
     "switchbay.httpapi.project_kg_sources._read_sources_body",
+    "switchbay.httpapi.guard._tailscale_access",
 }
 
 

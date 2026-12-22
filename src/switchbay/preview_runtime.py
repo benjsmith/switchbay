@@ -29,6 +29,7 @@ from .preview_proxy import PreviewProxy, PreviewProxyConfig, StaticPreviewServer
 from .preview_proxy_types import CONFIG_KEY, PreviewTarget
 from .preview_supervisor import PreviewSupervisor
 from .preview_types import PreviewServerSpec, ServerState, workspace_key_for
+from .tailscale_serve import TailscaleServeConfig
 
 log = logging.getLogger("switchbay.preview_runtime")
 
@@ -84,11 +85,13 @@ class PreviewRuntime:
         *,
         preview_port: int | None = None,
         daemon_port: int = DEFAULT_DAEMON_PORT,
+        tailscale: TailscaleServeConfig | None = None,
     ) -> None:
         self.preview_port = (
             configured_preview_port() if preview_port is None else int(preview_port)
         )
         self.daemon_port = int(daemon_port)
+        self.tailscale = tailscale if _active_tailscale(tailscale) else None
         self.supervisor = PreviewSupervisor()
         self.resolver = LivePreviewResolver(self)
         self._workspaces: dict[str, Path] = {}
@@ -108,10 +111,17 @@ class PreviewRuntime:
         return self.preview_port or DEFAULT_PREVIEW_PORT
 
     def _proxy_config(self) -> PreviewProxyConfig:
+        ts = self.tailscale if _active_tailscale(self.tailscale) else None
         return PreviewProxyConfig(
             port=self.preview_port,
             daemon_port=self.daemon_port,
             workspace_lookup=self.workspace_for_label,
+            remote_path_hosts=(ts.magic_dns_host,) if ts is not None else (),
+            remote_path_port=ts.preview_serve_port if ts is not None else 0,
+            remote_preview_origins=(ts.preview_origin,) if ts is not None else (),
+            remote_switchbay_origins=(ts.ui_origin,) if ts is not None else (),
+            trusted_proxy=ts.trusted_proxy if ts is not None else None,
+            allowed_tailscale_users=ts.allowed_users if ts is not None else (),
         )
 
     def remember_workspace(self, workspace: Path) -> str:
@@ -160,14 +170,34 @@ class PreviewRuntime:
                 return row
         return None
 
+    def _is_default_server(self, workspace: Path, entry: dict[str, Any]) -> bool:
+        if entry.get("default") is True:
+            return True
+        loaded = preview_manifest.load_preview_manifest(workspace)
+        return loaded.default_server_id == entry.get("id")
+
     def public_url(self, workspace: Path, entry: dict[str, Any]) -> str:
         port = self.bound_port
-        if entry.get("default") is True or (
-            preview_manifest.load_preview_manifest(workspace).default_server_id
-            == entry.get("id")
-        ):
+        if self._is_default_server(workspace, entry):
             return default_preview_url(workspace, port=port)
         return companion_preview_url(workspace, str(entry["id"]), port=port)
+
+    def remote_public_url(self, workspace: Path, entry: dict[str, Any]) -> str | None:
+        ts = self.tailscale if _active_tailscale(self.tailscale) else None
+        if ts is None:
+            return None
+        label = preview_label_for_workspace(workspace)
+        server_id = None if self._is_default_server(workspace, entry) else str(entry["id"])
+        return ts.preview_url(label, server_id)
+
+    def remote_catalog(self) -> dict[str, str | None]:
+        ts = self.tailscale if _active_tailscale(self.tailscale) else None
+        if ts is None:
+            return {"remote_ui_origin": None, "remote_preview_origin": None}
+        return {
+            "remote_ui_origin": ts.ui_origin,
+            "remote_preview_origin": ts.preview_origin,
+        }
 
     def target_for(
         self, workspace: Path, entry: dict[str, Any],
@@ -204,6 +234,7 @@ class PreviewRuntime:
             "id": entry["id"],
             "title": entry.get("title") or entry["id"],
             "url": self.public_url(workspace, entry),
+            "remote_url": self.remote_public_url(workspace, entry),
             "default": bool(is_default),
             "state": ui_state,
             "approval_status": approval.status,
@@ -230,11 +261,14 @@ class PreviewRuntime:
         if self._started:
             return self.bound_port
         if app is not None:
+            ts = app.get("tailscale_serve")
+            if _active_tailscale(ts):
+                self.tailscale = ts
             daemon_port = app.get("daemon_port")
             if isinstance(daemon_port, int) and daemon_port > 0:
                 self.daemon_port = daemon_port
-                self.proxy.config = self._proxy_config()
-                self.proxy.app[CONFIG_KEY] = self.proxy.config
+            self.proxy.config = self._proxy_config()
+            self.proxy.app[CONFIG_KEY] = self.proxy.config
             workspace = app.get("workspace")
             if workspace is not None:
                 self.remember_workspace(Path(workspace))
@@ -453,12 +487,19 @@ class PreviewRuntime:
         return out
 
 
+def _active_tailscale(value: object) -> TailscaleServeConfig | None:
+    if isinstance(value, TailscaleServeConfig) and value.active:
+        return value
+    return None
+
+
 def attach_preview_runtime(
     app: web.Application,
     *,
     preview_port: int | None = None,
+    tailscale: TailscaleServeConfig | None = None,
 ) -> PreviewRuntime:
-    runtime = PreviewRuntime(preview_port=preview_port)
+    runtime = PreviewRuntime(preview_port=preview_port, tailscale=tailscale)
     app[PREVIEW_RUNTIME_KEY] = runtime
     app["preview_port"] = runtime.preview_port or DEFAULT_PREVIEW_PORT
     workspace = app.get("workspace")

@@ -20,6 +20,8 @@ from .httpapi.sheets import _workspace_from_request
 from .preview_labels import DEFAULT_PREVIEW_PORT, preview_label_for_workspace
 from .preview_origin_auth import PreviewOriginAuthError, mint
 from .preview_runtime import runtime_of
+from .tailscale_identity import decide_identity, request_via_trusted_proxy
+from .tailscale_serve import config_from_app, host_is_ui
 from .preview_types import DEFAULT_LOG_TAIL_LINES
 
 log = logging.getLogger("switchbay.preview_routes")
@@ -52,10 +54,16 @@ async def handle_preview_servers(request: web.Request) -> web.Response:
     servers = [
         runtime.snapshot_server(workspace, entry) for entry in loaded.servers
     ]
+    remote = runtime.remote_catalog()
     return web.json_response({
         "workspace_label": runtime.remember_workspace(workspace),
         "preview_port": runtime.bound_port,
         "default_url": _default_url(runtime, workspace, loaded.default_server_id),
+        "remote_default_url": _remote_default_url(
+            runtime, workspace, loaded.default_server_id,
+        ),
+        "remote_ui_origin": remote["remote_ui_origin"],
+        "remote_preview_origin": remote["remote_preview_origin"],
         "servers": servers,
         "tabs": list(loaded.tabs),
         "validation_issues": [issue.as_dict() for issue in loaded.issues],
@@ -151,6 +159,27 @@ async def handle_preview_approve(request: web.Request) -> web.Response:
     })
 
 
+def _request_is_remote_ui(request: web.Request) -> bool:
+    cfg = config_from_app(request.app)
+    return cfg is not None and host_is_ui(request.headers.get("Host"), cfg)
+
+
+def _preview_actor(request: web.Request) -> str:
+    """Tailnet login when the UI request is a trusted Serve request."""
+    cfg = config_from_app(request.app)
+    if cfg is None or not host_is_ui(request.headers.get("Host"), cfg):
+        return "local"
+    decision = decide_identity(
+        request.headers,
+        remote_request=True,
+        via_trusted_proxy=request_via_trusted_proxy(request, cfg.trusted_proxy),
+        allowed_users=cfg.allowed_users,
+    )
+    if decision.kind == "trusted" and decision.login:
+        return decision.login
+    return "local"
+
+
 async def handle_preview_origin_token(request: web.Request) -> web.Response:
     """Mint a short-lived token bound to one preview origin and workspace.
 
@@ -165,14 +194,26 @@ async def handle_preview_origin_token(request: web.Request) -> web.Response:
     if isinstance(workspace, web.Response):
         return workspace
     origin = str(body.get("origin") or "").strip()
+    shared_origins: tuple[str, ...] = ()
+    try:
+        remote_origin = runtime_of(request.app).remote_catalog().get(
+            "remote_preview_origin",
+        )
+    except RuntimeError:
+        remote_origin = None
+    if isinstance(remote_origin, str) and remote_origin:
+        shared_origins = (remote_origin,)
     if not origin:
-        port = DEFAULT_PREVIEW_PORT
-        try:
-            port = runtime_of(request.app).bound_port
-        except RuntimeError:
+        if shared_origins and _request_is_remote_ui(request):
+            origin = shared_origins[0]
+        else:
             port = DEFAULT_PREVIEW_PORT
-        label = preview_label_for_workspace(workspace)
-        origin = f"http://{label}.localhost:{port}"
+            try:
+                port = runtime_of(request.app).bound_port
+            except RuntimeError:
+                port = DEFAULT_PREVIEW_PORT
+            label = preview_label_for_workspace(workspace)
+            origin = f"http://{label}.localhost:{port}"
     path = str(body.get("path") or "/")
     ttl_raw = body.get("ttl_seconds")
     ttl: int | None
@@ -187,9 +228,10 @@ async def handle_preview_origin_token(request: web.Request) -> web.Response:
         minted = mint(
             workspace=workspace,
             origin=origin,
-            actor="local",
+            actor=_preview_actor(request),
             path=path,
             ttl_seconds=ttl,
+            shared_origins=shared_origins,
         )
     except PreviewOriginAuthError as exc:
         return web.json_response({"error": str(exc)}, status=400)
@@ -397,9 +439,24 @@ async def handle_preview_errors_clear(request: web.Request) -> web.Response:
 
 
 def _default_url(runtime: Any, workspace: Path, default_id: str | None) -> str | None:
-    if not default_id:
-        return None
-    entry = runtime.server_entry(workspace, default_id)
+    entry = _default_entry(runtime, workspace, default_id)
     if entry is None:
         return None
     return runtime.public_url(workspace, entry)
+
+
+def _remote_default_url(
+    runtime: Any, workspace: Path, default_id: str | None,
+) -> str | None:
+    entry = _default_entry(runtime, workspace, default_id)
+    if entry is None:
+        return None
+    return runtime.remote_public_url(workspace, entry)
+
+
+def _default_entry(
+    runtime: Any, workspace: Path, default_id: str | None,
+) -> dict[str, Any] | None:
+    if not default_id:
+        return None
+    return runtime.server_entry(workspace, default_id)

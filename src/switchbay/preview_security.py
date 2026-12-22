@@ -69,6 +69,10 @@ REQUEST_DROP = frozenset({
     "x-forwarded-host",
     "x-forwarded-proto",
     "x-forwarded-for",
+    "tailscale-user-login",
+    "tailscale-user-name",
+    "tailscale-user-profile-pic",
+    "tailscale-headers-info",
 })
 
 WS_HANDSHAKE_HEADERS = frozenset({
@@ -411,16 +415,19 @@ def forwarded_proto_for(
     remote_preview_hosts: Collection[str] = (),
     remote_preview_suffixes: Collection[str] = (),
     remote_preview_origins: Collection[str] = (),
+    remote_path_hosts: Collection[str] = (),
 ) -> str:
     """Scheme advertised as ``X-Forwarded-Proto``.
 
-    Local preview origins are HTTP. A configured remote preview host
-    uses the scheme of the matching remote origin when one is set.
+    Local preview origins are HTTP. A configured remote preview host,
+    including a path-routed tailnet host, uses the scheme of the
+    matching remote origin when one is set.
     """
     host = hostname.lower()
     remote_hosts = {h.lower() for h in remote_preview_hosts}
+    path_hosts = {h.lower() for h in remote_path_hosts}
     suffixes = tuple(s.lower().lstrip(".") for s in remote_preview_suffixes)
-    is_remote = host in remote_hosts or any(
+    is_remote = host in remote_hosts or host in path_hosts or any(
         host == suf or host.endswith("." + suf) for suf in suffixes
     )
     if is_remote:

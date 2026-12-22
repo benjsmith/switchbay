@@ -15,10 +15,13 @@ import {
   previewBadgeLabel,
   previewBadgeState,
   previewCustomTabBinding,
+  pageUsesRemotePreview,
   previewDraftAfterReload,
   previewErrorListView,
   previewErrorRows,
   previewErrorsAfterClear,
+  previewExchangeUrl,
+  previewPathOf,
   previewFrameUrl,
   previewSelectLabel,
   previewSelectRows,
@@ -53,6 +56,59 @@ test("Live Preview iframe uses the isolated preview origin and sandbox", () => {
       default: false,
     }),
     "http://demo.localhost:8769/_sb/docs/",
+  );
+});
+
+test("remote Tailscale UI uses the isolated preview origin", () => {
+  const ui = "https://switchbay.example.ts.net:8443";
+  const preview = "https://switchbay.example.ts.net:8444/demo-abcd1234/";
+  const server = {
+    id: "web",
+    state: "running",
+    url: "http://demo-abcd1234.localhost:8769/",
+    remote_url: preview,
+  };
+  const remotePage = {
+    pageUrl: `${ui}/`,
+    remoteUiOrigin: ui,
+    remoteFallback: "https://switchbay.example.ts.net:8444/demo-abcd1234/",
+  };
+  assert.equal(pageUsesRemotePreview(`${ui}/workspace`, ui), true);
+  assert.equal(pageUsesRemotePreview("http://127.0.0.1:8765/", ui), false);
+  assert.equal(
+    pageUsesRemotePreview("https://switchbay.example.ts.net:8444/demo-abcd1234/", ui),
+    false,
+  );
+  assert.equal(previewFrameUrl(server, null, remotePage), preview);
+  assert.equal(
+    previewFrameUrl(server, null, { pageUrl: "http://127.0.0.1:8765/", remoteUiOrigin: ui }),
+    "http://demo-abcd1234.localhost:8769/",
+  );
+  assert.equal(
+    previewFrameUrl(
+      { id: "web", state: "running", url: "http://demo-abcd1234.localhost:8769/" },
+      null,
+      remotePage,
+    ),
+    remotePage.remoteFallback,
+  );
+  assert.equal(showPreviewIframe(server, remotePage), true);
+  assert.equal(
+    previewFrameUrl(
+      { id: "docs", url: "http://demo.localhost:8769/_sb/docs/", remote_url: "https://switchbay.example.ts.net:8444/demo/_sb/docs/" },
+      null,
+      remotePage,
+    ),
+    "https://switchbay.example.ts.net:8444/demo/_sb/docs/",
+  );
+});
+
+test("remote preview opens through the origin-token exchange", () => {
+  const preview = "https://switchbay.example.ts.net:8444/demo-abcd1234/_sb/docs/?x=1";
+  assert.equal(previewPathOf(preview), "/demo-abcd1234/_sb/docs/?x=1");
+  assert.equal(
+    previewExchangeUrl("https://switchbay.example.ts.net:8444/", "tok en"),
+    "https://switchbay.example.ts.net:8444/_sb/_auth?token=tok%20en",
   );
 });
 
