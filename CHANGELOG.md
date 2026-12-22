@@ -3,6 +3,49 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-22 — v0.43.1
+
+**Migration:** none. A plain repo that already has an untracked
+`.workbench/` folder from v0.43.0 keeps writing UI state there until
+that folder is removed.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Fixed
+
+- **Plain git repos stay clean.** UI-focus and selection state for a
+  plain folder or git repo is now kept in Switchbay's machine-local
+  workspace state directory, so opening the repo no longer creates an
+  untracked `.workbench/` folder. Workspaces that already have a
+  `.workbench/` folder keep using it. A plain repo that already has an
+  untracked `.workbench/` from v0.43.0 keeps writing there until that
+  folder is removed. (#96)
+- **Check now refreshes Current State.** After **Check now**, the
+  banner waits for the background health pass to finish, then refreshes
+  the Current State banner and reloads the open page. If the page has
+  unsaved edits, the editor is left alone and the banner offers a
+  **Reload** button instead. If you switch to another page or workspace
+  while the pass runs, the result is ignored. A timeout, a status
+  error, or a failed Current State refresh is reported instead of being
+  shown as a success. (#96)
+- **Additional worktrees pick up the shared companion wiki.** A
+  worktree with no Wiki setting of its own now turns Wiki on when the
+  repository's shared companion store records that Wiki was enabled.
+  The record is written only after Enable succeeds and cleared when
+  Wiki is disabled, so health passes and failed Enable attempts do not
+  turn Wiki on, and disabling Wiki on the main checkout is respected by
+  other worktrees. Wikis enabled under v0.43.0 have no such record yet;
+  it is added the next time the enabled main checkout is opened, after
+  which other worktrees inherit it. (#96)
+- **Overview no longer hides Graph in the tab strip.** When Overview is
+  the active tab, the tab strip stays at its start, so Graph is no
+  longer scrolled off the left edge. (#96)
+- **Health passes share the companion store lock.** Health passes now
+  take the same `.project-kg.lock` as companion wiki writes, so the
+  two cannot change one store at the same time. (#96)
+
 ## 2026-12-22 — v0.43.0
 
 **Migration:** none. Enable Wiki on a plain coding workspace now creates
