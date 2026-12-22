@@ -3,6 +3,46 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-22 — v0.42.0
+
+**Migration:** none. Remote Live Preview stays off until
+`SWITCHBAY_TAILSCALE_SERVE=1`.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Remote Live Previews use a second Tailscale Serve port.** The UI
+  stays on `8443` and previews are published on `8444`
+  (`SWITCHBAY_TAILSCALE_PREVIEW_PORT`). The preview port forwards only
+  to the preview listener on `127.0.0.1:8769`, is tailnet-only, and
+  refuses Funnel. Remote requests need a loopback peer, a matching
+  tailnet Host, and a `Tailscale-User-Login` identity. Redirects from
+  the preview server are rewritten under `/<workspace>/`. Serve ports
+  are turned off when the daemon exits. See `docs/remote-preview.md`.
+- **Enterprise preview command policies.** Org `denied_commands`,
+  `allowed_commands`, and `allow_user_approvals` override workspace
+  approvals. An allow rule pins argv, cwd, script hashes, env,
+  `env_files`, and `permissions_policy`.
+- **Preview audit log.** Declare, approve, deny, start, restart, and
+  stop events are appended to `preview/audit.jsonl` before the matching
+  action. Enterprise refuses the action if the write fails.
+- **Single-use preview-origin token.** `POST /api/preview/origin-token`
+  issues a short-lived token bound to one origin, workspace, and actor.
+  `/_sb/_auth` exchanges it for a host-only cookie.
+
+### Changed
+
+- **Live Preview UI polish.** The toolbar, status pills, server
+  selector, and approval card use the Atlas theme. The approval card
+  collapses after Allow once and returns when a Restart needs
+  approval; approving it restarts the server. The selector shows the
+  detected server name while approval is pending. An expandable
+  `Errors (N)` drawer shows local timestamps, Send to thread, and
+  Clear.
+
 ## 2026-12-21 — v0.41.0
 
 **Migration:** none. Live Preview reads a local `preview.json` in
