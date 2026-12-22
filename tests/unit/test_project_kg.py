@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import subprocess
 import threading
@@ -72,6 +73,32 @@ def test_normalize_origin_ssh_and_https_match() -> None:
     ssh = project_kg.normalize_origin_url("git@github.com:Org/Repo.git")
     https = project_kg.normalize_origin_url("https://github.com/org/repo")
     assert ssh == https == "github.com/org/repo"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///srv/git/repo.git",
+        "file://localhost/srv/git/repo.git",
+        r"C:\repos\x",
+        "C:/repos/x",
+        "/srv/git/repo.git",
+        "../other-repo",
+    ],
+)
+def test_local_origin_urls_are_rejected(url: str) -> None:
+    with pytest.raises(project_kg.ProjectKgError, match="not a recognised git remote"):
+        project_kg.normalize_origin_url(url)
+
+
+def test_local_origin_falls_back_to_root_commit(tmp_path: Path) -> None:
+    bare = tmp_path / "bare.git"
+    bare.mkdir()
+    repo = _init_repo(tmp_path / "local-origin")
+    without_origin = project_kg.repo_key(repo)
+    _git(repo, "remote", "add", "origin", str(bare))
+    assert project_kg.origin_url(repo) == str(bare)
+    assert project_kg.repo_key(repo) == without_origin
 
 
 def test_worktrees_share_repo_key_and_store(tmp_path: Path) -> None:
@@ -164,6 +191,9 @@ def test_store_repo_config_validation(tmp_path: Path) -> None:
             ws, store="repo", path=str(tmp_path / ".." / "escape"),
         )
 
+    with pytest.raises(project_kg.ProjectKgError, match="absolute"):
+        project_kg.validate_store_config(ws, store="repo", path="private-wiki")
+
     with pytest.raises(project_kg.ProjectKgError, match="outside"):
         project_kg.validate_store_config(ws, store="repo", path=str(ws / "wiki"))
 
@@ -175,6 +205,14 @@ def test_store_repo_config_validation(tmp_path: Path) -> None:
     default = project_kg.validate_store_config(ws)
     assert default["store"] == "state"
     assert Path(default["path"]) == project_kg.default_state_store(ws)
+
+
+def _append_from_process(repo: str, prefix: str, count: int) -> None:
+    from switchbay import project_kg as kg
+
+    path = Path(repo)
+    for index in range(count):
+        kg.append_entry(path, {"kind": "note", "id": f"{prefix}-{index}"})
 
 
 def test_lock_serializes_writers(tmp_path: Path) -> None:
@@ -200,6 +238,57 @@ def test_lock_serializes_writers(tmp_path: Path) -> None:
         thread.join()
     assert errors == []
     assert counter.read_text(encoding="utf-8") == "100"
+
+
+def test_append_entry_multiprocess_lock(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path / "mp-lock", origin="https://github.com/org/repo.git")
+    modestore.set_wiki_enabled(repo, True)
+    project_kg.prepare_store(repo)
+    project_kg.record_wiki_store(repo, enabled=True)
+
+    workers = 4
+    per_worker = 20
+    ctx = multiprocessing.get_context("spawn")
+    procs = [
+        ctx.Process(target=_append_from_process, args=(str(repo), f"w{i}", per_worker))
+        for i in range(workers)
+    ]
+    for proc in procs:
+        proc.start()
+    for proc in procs:
+        proc.join(timeout=30)
+        assert proc.exitcode == 0
+
+    raw = (project_kg.store_path(repo) / "entries.jsonl").read_bytes()
+    assert b"\r" not in raw
+    lines = raw.decode("utf-8").splitlines()
+    assert len(lines) == workers * per_worker
+    parsed = [json.loads(line) for line in lines]
+    ids = {row["id"] for row in parsed}
+    assert ids == {f"w{i}-{j}" for i in range(workers) for j in range(per_worker)}
+    assert all(isinstance(row.get("provenance"), dict) for row in parsed)
+    assert _porcelain(repo) == ""
+
+
+def test_append_entry_recovers_torn_tail(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path / "torn", origin="https://github.com/org/repo.git")
+    modestore.set_wiki_enabled(repo, True)
+    project_kg.prepare_store(repo)
+    project_kg.record_wiki_store(repo, enabled=True)
+    journal = project_kg.store_path(repo) / "entries.jsonl"
+    journal.write_bytes(b'{"partial":')
+
+    project_kg.append_entry(repo, {"kind": "decision", "title": "after-crash"})
+    raw = journal.read_bytes()
+    assert b"\r" not in raw
+    assert raw.endswith(b"\n")
+    lines = raw.decode("utf-8").splitlines()
+    assert lines[0] == '{"partial":'
+    saved = json.loads(lines[1])
+    assert saved["title"] == "after-crash"
+    recovered = project_kg.read_entries(repo)
+    assert len(recovered) == 1
+    assert recovered[0]["title"] == "after-crash"
 
 
 def test_append_entry_records_worktree_provenance(tmp_path: Path) -> None:

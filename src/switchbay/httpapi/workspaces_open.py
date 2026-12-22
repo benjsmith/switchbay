@@ -247,14 +247,18 @@ async def handle_workspace_wiki_set(request: web.Request) -> web.Response:
                 )
             except project_kg.ProjectKgError as exc:
                 return web.json_response({"error": str(exc)}, status=400)
-        if enabled and not (setup_target / "wiki").is_dir():
-            ok, output = await cebridge.setup(setup_target)
-            setup_ran = True
-            if not ok:
-                return web.json_response(
-                    {"error": "setup.sh failed", "detail": output}, status=500
+        needs_setup = enabled and (
+            not (setup_target / "wiki").is_dir()
+            or (
+                companion
+                and not (
+                    (setup_target / ".venv" / "bin" / "python").is_file()
+                    or (setup_target / ".venv" / "bin" / "python3").is_file()
+                    or (setup_target / ".venv" / "Scripts" / "python.exe").is_file()
                 )
-        elif companion:
+            )
+        )
+        if needs_setup:
             ok, output = await cebridge.setup(setup_target)
             setup_ran = True
             if not ok:

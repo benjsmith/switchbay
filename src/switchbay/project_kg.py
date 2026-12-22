@@ -27,7 +27,7 @@ import time
 import weakref
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import IO, Any, Iterator
 from urllib.parse import unquote, urlparse
 
 from . import gitinfo
@@ -44,6 +44,8 @@ _HASH_LEN = 12
 _GIT_TIMEOUT_S = 10.0
 
 _SCHEME_RE = re.compile(r"^(https?|ssh|git)://", re.IGNORECASE)
+_FILE_SCHEME_RE = re.compile(r"^file:", re.IGNORECASE)
+_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]")
 _SCP_RE = re.compile(
     r"^(?:(?P<user>[^@/]+)@)?(?P<host>[^:/]+):(?P<path>.+)$",
 )
@@ -98,6 +100,13 @@ def normalize_origin_url(url: str) -> str:
         raise ProjectKgError("origin URL is empty")
     if "\x00" in raw:
         raise ProjectKgError("origin URL is invalid")
+    if (
+        _FILE_SCHEME_RE.match(raw)
+        or _DRIVE_PATH_RE.match(raw)
+        or raw.startswith(("/", "./", "../", "~"))
+        or raw.startswith("\\\\")
+    ):
+        raise ProjectKgError(f"origin URL is not a recognised git remote: {url!r}")
 
     host = ""
     path = ""
@@ -265,7 +274,7 @@ def validate_store_config(
     text = _reject_unsafe_path_text(raw_path)
     candidate = Path(text).expanduser()
     if not candidate.is_absolute():
-        candidate = _resolve(workspace) / candidate
+        raise ProjectKgError("wiki store 'repo' path must be absolute")
     resolved = _resolve(candidate)
     workspace_root = _resolve(workspace)
     try:
@@ -294,10 +303,17 @@ def store_path(
 
 
 def ce_workspace(workspace: Path) -> Path:
-    """Folder Curiosity Engine should treat as the wiki workspace."""
-    if uses_companion_store(workspace):
-        return store_path(workspace)
-    return _resolve(workspace)
+    """Folder Curiosity Engine should treat as the wiki workspace.
+
+    Idempotent: a companion store path (marked by ``companion.json``)
+    is returned unchanged so later helpers can resolve again safely.
+    """
+    resolved = _resolve(workspace)
+    if (resolved / "companion.json").is_file():
+        return resolved
+    if uses_companion_store(resolved):
+        return store_path(resolved)
+    return resolved
 
 
 def wiki_root(workspace: Path) -> Path:
@@ -401,7 +417,7 @@ def _thread_lock(store: Path) -> threading.RLock:
         return lock
 
 
-def _lock_handle(handle) -> None:
+def _lock_handle(handle: IO[bytes]) -> None:
     if os.name == "nt":
         import msvcrt
 
@@ -415,11 +431,9 @@ def _lock_handle(handle) -> None:
             try:
                 msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
                 return
-            except OSError:
+            except OSError as exc:
                 if time.monotonic() >= deadline:
-                    handle.seek(0)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-                    return
+                    raise ProjectKgError("companion store is locked") from exc
                 time.sleep(0.05)
     else:
         import fcntl
@@ -427,7 +441,7 @@ def _lock_handle(handle) -> None:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
 
 
-def _unlock_handle(handle) -> None:
+def _unlock_handle(handle: IO[bytes]) -> None:
     if os.name == "nt":
         import msvcrt
 
@@ -516,23 +530,59 @@ def record_wiki_store(
     return modestore.load(workspace)
 
 
+def _ensure_trailing_newline(path: Path) -> None:
+    """If a previous writer died mid-line, isolate the torn tail."""
+    if not path.is_file() or path.stat().st_size == 0:
+        return
+    with path.open("rb") as handle:
+        handle.seek(-1, os.SEEK_END)
+        last = handle.read(1)
+    if last != b"\n":
+        with path.open("ab") as handle:
+            handle.write(b"\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+
+def read_entries(workspace: Path) -> list[dict[str, Any]]:
+    """Return parseable companion journal entries, skipping torn lines."""
+    if is_in_repo_wiki_workspace(workspace):
+        raise ProjectKgError("in-repo wiki workspaces do not use the companion store")
+    path = store_path(workspace) / _ENTRIES_NAME
+    if not path.is_file():
+        return []
+    out: list[dict[str, Any]] = []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ProjectKgError(f"companion journal unreadable: {exc}") from exc
+    for line in text.splitlines():
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            item = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            out.append(item)
+    return out
+
+
 def append_entry(workspace: Path, entry: dict[str, Any]) -> dict[str, Any]:
     """Append one companion-graph entry with worktree provenance."""
     if not isinstance(entry, dict):
         raise ProjectKgError("companion entry must be an object")
-    if not uses_companion_store(workspace) and not is_in_repo_wiki_workspace(workspace):
-        # Allow append after the store exists even if Wiki is being
-        # initialised; still refuse a missing store.
-        pass
-    target = store_path(workspace) if not is_in_repo_wiki_workspace(workspace) else None
-    if target is None:
+    if is_in_repo_wiki_workspace(workspace):
         raise ProjectKgError("in-repo wiki workspaces do not use the companion store")
+    target = store_path(workspace)
     record = dict(entry)
     record["provenance"] = provenance(workspace)
     line = json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n"
     with store_lock(target):
         entries = target / _ENTRIES_NAME
-        with entries.open("a", encoding="utf-8") as handle:
+        _ensure_trailing_newline(entries)
+        with entries.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(line)
             handle.flush()
             os.fsync(handle.fileno())

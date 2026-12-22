@@ -145,14 +145,22 @@ def _ce_workspace(workspace: Path) -> Path:
         return Path(workspace)
 
 
+def _bundle_dir(workspace: Path) -> Path:
+    cache = Path.home() / ".cache" / "curiosity-engine" / "wiki-view"
+    return cache / Path(workspace).name
+
+
+def _wiki_present(workspace: Path) -> bool:
+    return (Path(workspace) / "wiki").is_dir()
+
+
 def output_dir(workspace: Path) -> Path:
     """Where viewer.sh writes the bundle for this workspace."""
-    cache = Path.home() / ".cache" / "curiosity-engine" / "wiki-view"
-    return cache / _ce_workspace(workspace).name
+    return _bundle_dir(_ce_workspace(workspace))
 
 
 def has_wiki(workspace: Path) -> bool:
-    return (_ce_workspace(workspace) / "wiki").is_dir()
+    return _wiki_present(_ce_workspace(workspace))
 
 
 def _ce_python_pin() -> str:
