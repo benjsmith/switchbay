@@ -21,6 +21,6 @@ ENV PYTHONPATH=/opt/switchbay \
 
 USER sync
 VOLUME ["/var/lib/switchbay-sync"]
-EXPOSE 8443
+EXPOSE 8788
 ENTRYPOINT ["python", "-m", "switchbay", "sync-server"]
-CMD ["--host", "0.0.0.0", "--port", "8443", "--data", "/var/lib/switchbay-sync"]
+CMD ["--host", "0.0.0.0", "--port", "8788", "--data", "/var/lib/switchbay-sync"]

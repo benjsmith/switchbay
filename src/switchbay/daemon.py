@@ -1300,9 +1300,8 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     from .tailscale_serve import TailscaleServeConfig
     act_browser.claim_owner()
     # _origin_guard rejects any request whose Origin/Host isn't loopback
-    # (drive-by websites + DNS-rebinding). An active tailnet Serve config
-    # additionally allows the UI origin when the peer is the local
-    # Tailscale Serve proxy. The preview origin stays refused.
+    # (drive-by websites + DNS-rebinding). The UI is never published on
+    # the tailnet. An active Serve config publishes Live Preview only.
     preview_port = configured_preview_port()
     ts = tailscale if (
         isinstance(tailscale, TailscaleServeConfig) and tailscale.active

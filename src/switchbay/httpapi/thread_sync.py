@@ -155,7 +155,15 @@ async def handle_join(request: web.Request) -> web.Response:
         view = await client.join_invite(str(body.get("invite") or ""))
     except SyncError as exc:
         return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
-    request.app["thread_id"] = view["thread"]["local_thread_id"]
+    thread_id = str(view["thread"]["local_thread_id"])
+    workspace: Path = request.app["workspace"]
+    from switchbay import conversations
+    kind = conversations.thread_kind(workspace, thread_id) or "structured-agent"
+    request.app["thread_id"] = thread_id
+    request.app["thread_kind"] = kind
+    await _daemon_ns._broadcast(request.app, protocol.thread_focused(
+        thread_id, kind, workspace=str(workspace),
+    ))
     return web.json_response(view)
 
 

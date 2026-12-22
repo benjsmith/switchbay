@@ -129,8 +129,24 @@ box, and you send it yourself.
 Sharing stays off until a server URL is saved.
 
 1. Run a sync server (below).
-2. In Settings → Thread sharing, set the server URL and save.
+2. In Settings → Sharing → Thread sharing, set the server URL and save.
 3. On the thread bar, choose Share, then Share this thread.
+
+The Switch Bay UI stays on the local machine. Collaborators reach the
+sync server, and optionally shared Live Preview. They do not open the
+owner's UI.
+
+On a tailnet the usual URLs are:
+
+| What | Local | Shared URL |
+|---|---|---|
+| Switch Bay UI | `http://127.0.0.1:8765` | not shared |
+| Sync server | `http://127.0.0.1:8788` | `https://<host>.<tailnet>.ts.net:8443` |
+| Live Preview | `http://<workspace>.localhost:8769/` | `https://<host>.<tailnet>.ts.net:8444/<workspace>/` |
+
+Keep those three local ports distinct. Publish the sync server on
+`8443` yourself. Switch Bay does not replace that mapping. Live Preview
+uses `8444` when remote preview is on. See [Remote Live Preview](remote-preview.md).
 
 The Share button stays off the rail when an admin file sets
 `features.thread_sharing` to false, unless that thread is already
@@ -158,10 +174,21 @@ can optionally name the recipient's public id, in which case only
 that install can use it. Each link works once.
 
 The recipient pastes the link into Join on their share panel. Their
-install opens a local thread and pulls the history it can decrypt.
-The owner publishes the current thread key to them on the next sync.
-Messages from before they joined use that key. After a removal, a new
-key is used and the removed person does not receive it.
+install opens a thread named Shared thread, switches to it, and pulls
+the history it can decrypt. If that install had no sync server URL
+yet, joining saves the URL from the invite. The owner publishes the
+current thread key to them on the next sync. Messages from before they
+joined use that key. After a removal, a new key is used and the
+removed person does not receive it.
+
+A collaborator on the owner's tailnet needs:
+
+1. Tailscale access to the owner's machine.
+2. The sync server URL, usually `https://<host>.<tailnet>.ts.net:8443`.
+3. An invite link, or a directory add after both installs have used
+   the same server.
+4. For Live Preview, the tailnet preview link and Tailscale access to
+   port `8444`. The owner's UI is not required.
 
 The share panel also shows who is online and whether a shared agent
 is running.
@@ -171,7 +198,7 @@ is running.
 From a checkout:
 
 ```bash
-python -m switchbay sync-server --http --host 127.0.0.1 --port 8443 --data ./sync-data
+python -m switchbay sync-server --http --host 127.0.0.1 --port 8788 --data ./sync-data
 ```
 
 `--http` is refused on a non-loopback address unless
@@ -186,7 +213,7 @@ Useful flags and environment variables:
 |---|---|---|
 | `--data` | `SWITCHBAY_SYNC_DATA` | `./switchbay-sync-data` |
 | `--host` | `SWITCHBAY_SYNC_HOST` | `127.0.0.1` |
-| `--port` | `SWITCHBAY_SYNC_PORT` | `8443` |
+| `--port` | `SWITCHBAY_SYNC_PORT` | `8788` |
 | `--database` | `SWITCHBAY_SYNC_DATABASE` | SQLite file in the data directory |
 | `--max-bytes` | `SWITCHBAY_SYNC_MAX_BYTES` | 26214400 (25 MB) |
 | `--retention-days` | `SWITCHBAY_SYNC_RETENTION_DAYS` | 0, keep blobs |
@@ -229,12 +256,13 @@ SQLite and blobs under `/var/lib/switchbay-sync`.
 
 ```bash
 docker build -t switchbay-sync .
-docker run --rm -p 8443:8443 -v switchbay-sync:/var/lib/switchbay-sync switchbay-sync
+docker run --rm -p 8788:8788 -v switchbay-sync:/var/lib/switchbay-sync switchbay-sync
 ```
 
 The container listens on HTTPS with a certificate generated on first
 start. Mount your own `tls.crt` and `tls.key` into the data directory,
-or pass `--cert` and `--key`.
+or pass `--cert` and `--key`. On a tailnet, publish that local port
+with Tailscale Serve on `8443`. Do not turn Funnel on.
 
 ### OIDC
 

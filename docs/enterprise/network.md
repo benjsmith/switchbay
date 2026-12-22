@@ -9,6 +9,8 @@
 | `11434` | Whatever Ollama binds. Switch Bay calls `127.0.0.1:11434`. | Ollama, when that provider is on |
 | `8766` | `127.0.0.1` | curiosity-engine viewer, started by the daemon |
 | `8767` | `127.0.0.1` | okstratr, started by the daemon |
+| `8769` | `127.0.0.1` | Live Preview listener |
+| `8788` | `127.0.0.1` | Sync server, when thread sharing is running |
 
 `SWITCHBAY_CE_UPSTREAM` and `SWITCHBAY_OKSTRATR_UPSTREAM` can move the two proxies. A non-loopback URL is rejected. There is no inbound listener on a LAN address.
 
