@@ -28,6 +28,12 @@ export type HealthPassStatus = {
   errata_blocks?: number;
 };
 
+export type HealthWaitResult = {
+  idle: boolean;
+  timedOut: boolean;
+  error?: string;
+};
+
 export type CheckNowRefreshResult = {
   ok: boolean;
   started?: boolean;
@@ -35,6 +41,7 @@ export type CheckNowRefreshResult = {
   pageState: PageCurrentState | null;
   reloaded: boolean;
   reloadPrompt: boolean;
+  discarded: boolean;
 };
 
 /** Collapsed by default when the page has no errata blocks. */
@@ -57,7 +64,7 @@ export async function fetchPageCurrentState(
 ): Promise<PageCurrentState> {
   const r = await fetchImpl(pageStateUrl(page));
   if (!r.ok) {
-    return { companion: false, page, errata_count: 0, collapsed_default: true, claims: [] };
+    throw new Error(`HTTP ${r.status}`);
   }
   const body = await r.json() as Partial<PageCurrentState>;
   const errata = Number(body.errata_count || 0);
@@ -85,7 +92,9 @@ export async function fetchHealthStatus(
   fetchImpl: typeof fetch = fetch,
 ): Promise<HealthPassStatus> {
   const r = await fetchImpl(PROJECT_KG_HEALTH_STATUS_URL);
-  if (!r.ok) return { running: false };
+  if (!r.ok) {
+    throw new Error(`HTTP ${r.status}`);
+  }
   const body = await r.json() as Partial<HealthPassStatus>;
   return {
     running: body.running === true,
@@ -111,28 +120,52 @@ export async function waitForHealthPassIdle(
     intervalMs?: number;
     sleep?: (ms: number) => Promise<void>;
   },
-): Promise<boolean> {
+): Promise<HealthWaitResult> {
   const timeoutMs = opts?.timeoutMs ?? 60_000;
   const intervalMs = opts?.intervalMs ?? 250;
   const sleep = opts?.sleep ?? defaultSleep;
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() <= deadline) {
-    const status = await fetchHealthStatus(fetchImpl);
-    if (!status.running) return true;
-    await sleep(intervalMs);
+  try {
+    while (Date.now() <= deadline) {
+      const status = await fetchHealthStatus(fetchImpl);
+      if (!status.running) return { idle: true, timedOut: false };
+      await sleep(intervalMs);
+    }
+    const last = await fetchHealthStatus(fetchImpl);
+    if (!last.running) return { idle: true, timedOut: false };
+    return { idle: false, timedOut: true, error: "Health pass still running" };
+  } catch (err) {
+    return {
+      idle: false,
+      timedOut: false,
+      error: err instanceof Error ? err.message : "Health status failed",
+    };
   }
-  const last = await fetchHealthStatus(fetchImpl);
-  return !last.running;
+}
+
+function readDirty(opts: { dirty?: boolean; getDirty?: () => boolean }): boolean {
+  if (opts.getDirty) return Boolean(opts.getDirty());
+  return Boolean(opts.dirty);
+}
+
+function readPage(opts: { page: string | null; getPage?: () => string | null }): string | null {
+  if (opts.getPage) return opts.getPage();
+  return opts.page;
 }
 
 /**
  * Start Check now, wait for the background pass, then refresh Current
- * State. Reloads the open page when the editor is clean; otherwise asks
- * the caller to show a reload prompt so unsaved edits stay put.
+ * State. Reloads the open page when the editor is still clean and still
+ * showing the page that started the check.
  */
 export async function refreshAfterCheckNow(opts: {
   page: string | null;
-  dirty: boolean;
+  dirty?: boolean;
+  getDirty?: () => boolean;
+  getPage?: () => string | null;
+  workspace?: string | null;
+  getWorkspace?: () => string | null;
+  isActive?: () => boolean;
   fetchImpl?: typeof fetch;
   reloadPage?: () => Promise<void> | void;
   timeoutMs?: number;
@@ -140,6 +173,8 @@ export async function refreshAfterCheckNow(opts: {
   sleep?: (ms: number) => Promise<void>;
 }): Promise<CheckNowRefreshResult> {
   const fetchImpl = opts.fetchImpl ?? fetch;
+  const startedPage = opts.page;
+  const startedWorkspace = opts.workspace ?? null;
   const posted = await postCheckNow(fetchImpl);
   if (!posted.ok) {
     return {
@@ -149,23 +184,83 @@ export async function refreshAfterCheckNow(opts: {
       pageState: null,
       reloaded: false,
       reloadPrompt: false,
+      discarded: false,
     };
   }
-  await waitForHealthPassIdle(fetchImpl, {
+  const waited = await waitForHealthPassIdle(fetchImpl, {
     timeoutMs: opts.timeoutMs,
     intervalMs: opts.intervalMs,
     sleep: opts.sleep,
   });
-  const pageState = opts.page
-    ? await fetchPageCurrentState(opts.page, fetchImpl)
-    : null;
-  if (opts.dirty) {
+  if (!waited.idle) {
+    return {
+      ok: false,
+      started: posted.started,
+      error: waited.error || (waited.timedOut ? "Health pass still running" : "Check failed"),
+      pageState: null,
+      reloaded: false,
+      reloadPrompt: false,
+      discarded: false,
+    };
+  }
+  if (opts.isActive && !opts.isActive()) {
+    return {
+      ok: true,
+      started: posted.started,
+      pageState: null,
+      reloaded: false,
+      reloadPrompt: false,
+      discarded: true,
+    };
+  }
+  const livePage = readPage(opts);
+  const liveWorkspace = opts.getWorkspace ? opts.getWorkspace() : startedWorkspace;
+  if (livePage !== startedPage || (startedWorkspace && liveWorkspace !== startedWorkspace)) {
+    return {
+      ok: true,
+      started: posted.started,
+      pageState: null,
+      reloaded: false,
+      reloadPrompt: false,
+      discarded: true,
+    };
+  }
+  let pageState: PageCurrentState | null = null;
+  if (startedPage) {
+    try {
+      pageState = await fetchPageCurrentState(startedPage, fetchImpl);
+    } catch {
+      pageState = null;
+    }
+  }
+  if (opts.isActive && !opts.isActive()) {
+    return {
+      ok: true,
+      started: posted.started,
+      pageState: null,
+      reloaded: false,
+      reloadPrompt: false,
+      discarded: true,
+    };
+  }
+  if (readPage(opts) !== startedPage) {
+    return {
+      ok: true,
+      started: posted.started,
+      pageState: null,
+      reloaded: false,
+      reloadPrompt: false,
+      discarded: true,
+    };
+  }
+  if (readDirty(opts)) {
     return {
       ok: true,
       started: posted.started,
       pageState,
       reloaded: false,
       reloadPrompt: true,
+      discarded: false,
     };
   }
   if (opts.reloadPage) await opts.reloadPage();
@@ -175,5 +270,6 @@ export async function refreshAfterCheckNow(opts: {
     pageState,
     reloaded: Boolean(opts.reloadPage),
     reloadPrompt: false,
+    discarded: false,
   };
 }

@@ -564,3 +564,72 @@ def test_second_worktree_inherits_enabled_companion_wiki(tmp_path: Path) -> None
     modestore.set_wiki_enabled(other, False)
     assert modestore.wiki_enabled(other) is False
     assert _compose_mode(other)["wiki"]["enabled"] is False
+
+
+def test_plain_repo_stays_plain_after_health_observe(tmp_path: Path) -> None:
+    from switchbay import project_kg_health as kgh
+
+    repo = _init_repo(tmp_path / "plain-observe", origin="https://github.com/org/repo.git")
+    assert modestore.wiki_enabled(repo) is False
+    kgh.observe_branch(repo)
+    kgh.should_run_scheduled_pass(repo)
+    store = project_kg.default_state_store(repo)
+    assert (store / "wiki").is_dir()
+    assert modestore.wiki_enabled(repo) is False
+    assert project_kg.public_status(repo)["enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_failed_enable_wiki_does_not_turn_wiki_on(
+    home: Path, monkeypatch,
+) -> None:
+    repo = _init_repo(home / "failed-enable", origin="git@github.com:Org/Repo.git")
+
+    async def fake_setup(_path: Path):
+        return False, "setup failed"
+
+    monkeypatch.setattr(
+        "switchbay.httpapi.workspaces_open.cebridge.setup", fake_setup,
+    )
+    app = daemon.build_app(repo)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            enabled = await client.post(
+                "/api/workspaces/wiki", json={"enabled": True},
+            )
+            assert enabled.status == 500
+
+    assert modestore.wiki_enabled(repo) is False
+    marker = project_kg.default_state_store(repo) / "companion.json"
+    if marker.is_file():
+        saved = json.loads(marker.read_text(encoding="utf-8"))
+        assert saved.get("wiki_enabled") is not True
+    other = home / "failed-enable-wt"
+    _git(repo, "worktree", "add", "-b", "feature", str(other))
+    assert modestore.wiki_enabled(other) is False
+
+
+def test_disable_wiki_on_main_is_respected_by_worktrees(tmp_path: Path) -> None:
+    main = _init_repo(
+        tmp_path / "disable-main",
+        origin="git@github.com:Org/Repo.git",
+    )
+    project_kg.prepare_store(main)
+    project_kg.record_wiki_store(main, enabled=True)
+    inheriting = tmp_path / "disable-inherit"
+    _git(main, "worktree", "add", "-b", "inherit", str(inheriting))
+    assert modestore.wiki_enabled(inheriting) is True
+
+    modestore.set_wiki_enabled(main, False)
+    assert modestore.wiki_enabled(main) is False
+    assert modestore.wiki_enabled(inheriting) is False
+    marker = json.loads(
+        (project_kg.default_state_store(main) / "companion.json").read_text(encoding="utf-8")
+    )
+    assert marker.get("wiki_enabled") is False
+
+    fresh = tmp_path / "disable-fresh"
+    _git(main, "worktree", "add", "-b", "fresh", str(fresh))
+    assert modestore.wiki_enabled(fresh) is False
+    assert project_kg.public_status(fresh)["enabled"] is False

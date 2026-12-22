@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   currentStateBannerCollapsed,
   currentStateBannerStartsCollapsed,
@@ -10,22 +10,45 @@ import {
 type Props = {
   page: string | null;
   dirty?: boolean;
+  workspace?: string | null;
   onReloadPage?: () => Promise<void> | void;
 };
 
 export function CheckNowButton({
   page,
   dirty = false,
+  workspace = null,
   onReloadPage,
   onRefreshed,
 }: {
   page: string | null;
   dirty?: boolean;
+  workspace?: string | null;
   onReloadPage?: () => Promise<void> | void;
   onRefreshed?: (state: PageCurrentState | null, reloadPrompt: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const pageRef = useRef(page);
+  const dirtyRef = useRef(dirty);
+  const workspaceRef = useRef(workspace);
+  const mountedRef = useRef(true);
+  pageRef.current = page;
+  dirtyRef.current = dirty;
+  if (workspace) workspaceRef.current = workspace;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void fetch("/api/workspaces").then(async (r) => {
+      if (!r.ok) return;
+      const body = await r.json() as { active?: unknown };
+      if (typeof body.active === "string" && body.active) {
+        workspaceRef.current = body.active;
+      }
+    }).catch(() => { /* workspace compare is best-effort */ });
+    return () => { mountedRef.current = false; };
+  }, []);
+
   return (
     <span className="sy-current-state-check">
       <button
@@ -35,14 +58,22 @@ export function CheckNowButton({
         title="Run the project wiki health pass in the background"
         onClick={async () => {
           if (busy) return;
+          const startedPage = pageRef.current;
+          const startedWorkspace = workspaceRef.current;
           setBusy(true);
           setNote("");
           try {
             const result = await refreshAfterCheckNow({
-              page,
-              dirty,
-              reloadPage: dirty ? undefined : onReloadPage,
+              page: startedPage,
+              workspace: startedWorkspace,
+              getDirty: () => dirtyRef.current,
+              getPage: () => pageRef.current,
+              getWorkspace: () => workspaceRef.current,
+              isActive: () => mountedRef.current,
+              reloadPage: onReloadPage,
             });
+            if (!mountedRef.current || pageRef.current !== startedPage) return;
+            if (result.discarded) return;
             if (!result.ok) {
               setNote(result.error || "Check failed");
               return;
@@ -50,9 +81,10 @@ export function CheckNowButton({
             setNote(result.reloadPrompt ? "Updated — reload to refresh" : "Updated");
             onRefreshed?.(result.pageState, result.reloadPrompt);
           } catch (err) {
+            if (!mountedRef.current || pageRef.current !== startedPage) return;
             setNote(err instanceof Error ? err.message : "Check failed");
           } finally {
-            setBusy(false);
+            if (mountedRef.current) setBusy(false);
           }
         }}
       >
@@ -63,10 +95,14 @@ export function CheckNowButton({
   );
 }
 
-export default function CurrentStateBanner({ page, dirty = false, onReloadPage }: Props) {
+export default function CurrentStateBanner({
+  page, dirty = false, workspace = null, onReloadPage,
+}: Props) {
   const [state, setState] = useState<PageCurrentState | null>(null);
   const [userExpanded, setUserExpanded] = useState<boolean | undefined>(undefined);
   const [reloadPrompt, setReloadPrompt] = useState(false);
+  const pageRef = useRef(page);
+  pageRef.current = page;
 
   useEffect(() => {
     setUserExpanded(undefined);
@@ -77,10 +113,10 @@ export default function CurrentStateBanner({ page, dirty = false, onReloadPage }
     }
     let cancelled = false;
     void fetchPageCurrentState(page).then((next) => {
-      if (!cancelled) setState(next);
+      if (!cancelled && pageRef.current === page) setState(next);
     }).catch(() => {
-      if (!cancelled) {
-        setState({ companion: false, page, errata_count: 0, collapsed_default: true, claims: [] });
+      if (!cancelled && pageRef.current === page) {
+        setState((prev) => prev);
       }
     });
     return () => { cancelled = true; };
@@ -106,8 +142,10 @@ export default function CurrentStateBanner({ page, dirty = false, onReloadPage }
         <CheckNowButton
           page={page}
           dirty={dirty}
+          workspace={workspace}
           onReloadPage={onReloadPage}
           onRefreshed={(next, prompt) => {
+            if (pageRef.current !== page) return;
             if (next) setState(next);
             setReloadPrompt(prompt);
           }}
@@ -123,7 +161,9 @@ export default function CurrentStateBanner({ page, dirty = false, onReloadPage }
               void Promise.resolve(onReloadPage?.()).then(() => {
                 setReloadPrompt(false);
                 if (page) {
-                  void fetchPageCurrentState(page).then(setState).catch(() => { /* keep last */ });
+                  void fetchPageCurrentState(page).then((next) => {
+                    if (pageRef.current === page) setState(next);
+                  }).catch(() => { /* keep last */ });
                 }
               });
             }}

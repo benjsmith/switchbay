@@ -10,20 +10,3 @@ export function nextTabStripScrollLeft(opts: {
   if (id === "overview" || kind === "overview") return 0;
   return opts.scrollLeft;
 }
-
-export function pinTabStripForActiveTab(
-  el: { scrollLeft: number } | null | undefined,
-  opts: {
-    activeId: string | null | undefined;
-    activeKind?: string | null;
-  },
-): number {
-  if (!el) return 0;
-  const next = nextTabStripScrollLeft({
-    activeId: opts.activeId,
-    activeKind: opts.activeKind,
-    scrollLeft: el.scrollLeft,
-  });
-  if (el.scrollLeft !== next) el.scrollLeft = next;
-  return el.scrollLeft;
-}

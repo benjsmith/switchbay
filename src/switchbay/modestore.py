@@ -257,21 +257,21 @@ def resolve_workspace_kind(
         return WORKSPACE_KIND_WIKI, True
     if is_legacy_wiki_workspace(workspace):
         return WORKSPACE_KIND_WIKI, True
-    if _inherit_companion_wiki(workspace):
+    if _inherit_companion_wiki(workspace, data):
         return WORKSPACE_KIND_WIKI, True
     if kind is not None:
         return kind, kind == WORKSPACE_KIND_WIKI
     return WORKSPACE_KIND_PLAIN, False
 
 
-def _inherit_companion_wiki(workspace: Path) -> bool:
+def _inherit_companion_wiki(
+    workspace: Path, data: dict[str, Any] | None = None,
+) -> bool:
+    from . import project_kg
+
     try:
-        from . import project_kg
-    except Exception:  # noqa: BLE001
-        return False
-    try:
-        return bool(project_kg.should_inherit_companion_wiki(workspace))
-    except Exception:  # noqa: BLE001
+        return bool(project_kg.should_inherit_companion_wiki(workspace, data))
+    except (OSError, ValueError, TypeError, project_kg.ProjectKgError):
         return False
 
 
@@ -622,7 +622,17 @@ def set_wiki_enabled(workspace: Path, enabled: bool) -> dict[str, Any]:
         return current
 
     update(workspace, mutate)
+    _sync_shared_companion_wiki(workspace, enabled)
     return load(workspace)
+
+
+def _sync_shared_companion_wiki(workspace: Path, enabled: bool) -> None:
+    from . import project_kg
+
+    try:
+        project_kg.write_shared_wiki_enabled(workspace, enabled)
+    except (OSError, ValueError, TypeError, project_kg.ProjectKgError):
+        return
 
 
 def pin_core_tab(workspace: Path, tab_id: str) -> dict[str, Any] | None:

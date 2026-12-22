@@ -174,3 +174,122 @@ test("Check now leaves a dirty editor alone and asks to reload", async () => {
   assert.equal(reloaded, 0);
   assert.equal(result.pageState?.errata_count, 1);
 });
+
+test("Check now does not overwrite edits that start while the pass is running", async () => {
+  let dirty = false;
+  let reloaded = 0;
+  let healthPolls = 0;
+  const fetchImpl = (async (url: string) => {
+    const href = String(url);
+    if (href === PROJECT_KG_CHECK_NOW_URL) {
+      return new Response(JSON.stringify({ ok: true, started: true, running: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (href === PROJECT_KG_HEALTH_STATUS_URL) {
+      healthPolls += 1;
+      if (healthPolls === 1) dirty = true;
+      return new Response(JSON.stringify({ running: healthPolls < 2 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({
+      companion: true,
+      page: "preview.md",
+      errata_count: 1,
+      collapsed_default: false,
+      claims: [],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+
+  const result = await refreshAfterCheckNow({
+    page: "preview.md",
+    dirty: false,
+    getDirty: () => dirty,
+    fetchImpl,
+    reloadPage: () => { reloaded += 1; },
+    intervalMs: 1,
+    sleep: async () => {},
+  });
+
+  assert.equal(dirty, true);
+  assert.equal(result.ok, true);
+  assert.equal(result.reloaded, false);
+  assert.equal(result.reloadPrompt, true);
+  assert.equal(reloaded, 0);
+});
+
+test("Check now discards results after the open page changes", async () => {
+  let page = "preview.md";
+  let reloaded = 0;
+  let healthPolls = 0;
+  const fetchImpl = (async (url: string) => {
+    const href = String(url);
+    if (href === PROJECT_KG_CHECK_NOW_URL) {
+      return new Response(JSON.stringify({ ok: true, started: true, running: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (href === PROJECT_KG_HEALTH_STATUS_URL) {
+      healthPolls += 1;
+      if (healthPolls === 1) page = "other.md";
+      return new Response(JSON.stringify({ running: healthPolls < 2 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({
+      companion: true,
+      page: "preview.md",
+      errata_count: 2,
+      collapsed_default: false,
+      claims: [{ claim: "Old.", statement: "Old.", page: "wiki/preview.md", errata: "stale" }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+
+  const result = await refreshAfterCheckNow({
+    page: "preview.md",
+    getPage: () => page,
+    fetchImpl,
+    reloadPage: () => { reloaded += 1; },
+    intervalMs: 1,
+    sleep: async () => {},
+  });
+
+  assert.equal(page, "other.md");
+  assert.equal(result.discarded, true);
+  assert.equal(result.reloaded, false);
+  assert.equal(result.pageState, null);
+  assert.equal(reloaded, 0);
+});
+
+test("Check now reports a timeout instead of claiming the page updated", async () => {
+  const fetchImpl = (async (url: string) => {
+    const href = String(url);
+    if (href === PROJECT_KG_CHECK_NOW_URL) {
+      return new Response(JSON.stringify({ ok: true, started: true, running: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ running: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  const result = await refreshAfterCheckNow({
+    page: "preview.md",
+    fetchImpl,
+    timeoutMs: 0,
+    intervalMs: 1,
+    sleep: async () => {},
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "Health pass still running");
+  assert.equal(result.reloaded, false);
+});
