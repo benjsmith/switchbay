@@ -7,6 +7,7 @@ import multiprocessing
 import os
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -215,6 +216,19 @@ def _append_from_process(repo: str, prefix: str, count: int) -> None:
         kg.append_entry(path, {"kind": "note", "id": f"{prefix}-{index}"})
 
 
+def _acquire_store_lock(store: str, result_path: str, ready_path: str) -> None:
+    from switchbay import project_kg as kg
+
+    Path(ready_path).write_text("ready", encoding="utf-8")
+    started = time.time()
+    with kg.store_lock(Path(store)):
+        acquired = time.time()
+    Path(result_path).write_text(
+        json.dumps({"started": started, "acquired": acquired}),
+        encoding="utf-8",
+    )
+
+
 def test_lock_serializes_writers(tmp_path: Path) -> None:
     store = tmp_path / "kg-store"
     store.mkdir()
@@ -268,6 +282,34 @@ def test_append_entry_multiprocess_lock(tmp_path: Path) -> None:
     assert ids == {f"w{i}-{j}" for i in range(workers) for j in range(per_worker)}
     assert all(isinstance(row.get("provenance"), dict) for row in parsed)
     assert _porcelain(repo) == ""
+
+
+def test_store_lock_blocks_across_processes(tmp_path: Path) -> None:
+    store = tmp_path / "kg-excl"
+    store.mkdir()
+    result_path = tmp_path / "child-lock.json"
+    ready_path = tmp_path / "child-ready.txt"
+    ctx = multiprocessing.get_context("spawn")
+    proc = ctx.Process(
+        target=_acquire_store_lock,
+        args=(str(store), str(result_path), str(ready_path)),
+    )
+    with project_kg.store_lock(store):
+        proc.start()
+        deadline = time.time() + 10
+        while not ready_path.is_file():
+            if time.time() >= deadline:
+                proc.kill()
+                raise AssertionError("child did not reach store_lock")
+            time.sleep(0.01)
+        time.sleep(0.4)
+        assert proc.is_alive(), "child acquired the store lock while the parent held it"
+        released_at = time.time()
+    proc.join(timeout=10)
+    assert proc.exitcode == 0
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert payload["acquired"] >= released_at
+    assert payload["acquired"] - payload["started"] >= 0.3
 
 
 def test_append_entry_recovers_torn_tail(tmp_path: Path) -> None:
