@@ -384,6 +384,7 @@ export const SWITCHBAY_API_RESERVED_PREFIXES = [
   // which 404s these routes and leaves the rail "Fix in the background"
   // card unable to start a fix.
   "/api/wiki-health",
+  "/api/wiki/health",
   "/api/curate-cap",
   "/api/curate-usage",
   // Voice, thread sharing, Act, and export policy are daemon routes.
