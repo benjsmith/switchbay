@@ -8,6 +8,7 @@ import {
   canSelectPickerChild,
   lockedUrl,
   orderedPickerChildren,
+  joinedLocalThreadId,
   parseInvite,
   shouldSpeakShared,
   statusReason,
@@ -16,6 +17,15 @@ import {
 test("an invite token is taken out of surrounding text", () => {
   const token = "switchbay-share:v1.aaa.bbb";
   assert.equal(parseInvite(`please join ${token} thanks`), token);
+});
+
+test("a successful join payload names the new local thread", () => {
+  assert.equal(
+    joinedLocalThreadId({ thread: { local_thread_id: "th-shared" } }),
+    "th-shared",
+  );
+  assert.equal(joinedLocalThreadId({ thread: null }), null);
+  assert.equal(joinedLocalThreadId({}), null);
 });
 
 test("text without a share token is rejected", () => {

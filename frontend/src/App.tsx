@@ -2722,6 +2722,17 @@ export default function App() {
   // there); always points at the latest callback.
   const hydrateThreadRef = useRef(hydrateThread);
   useEffect(() => { hydrateThreadRef.current = hydrateThread; });
+  const onSwitchThreadRef = useRef<(tid: string, kind: string) => void>(() => {});
+  useEffect(() => {
+    const onJoined = (event: Event) => {
+      const detail = (event as CustomEvent<{ threadId?: string; kind?: string }>).detail;
+      const tid = String(detail?.threadId || "").trim();
+      if (!tid) return;
+      onSwitchThreadRef.current(tid, detail?.kind || "structured-agent");
+    };
+    window.addEventListener("sy:thread-joined", onJoined);
+    return () => window.removeEventListener("sy:thread-joined", onJoined);
+  }, []);
 
   /** Switcher click: move the rail (and the daemon's focus) to `tid`.
    *  Sessions are per-thread server-side, so the thread we leave stays
@@ -2755,6 +2766,7 @@ export default function App() {
       body: JSON.stringify({ thread_id: tid }),
     }).catch(() => { /* daemon down — reconnect hello resyncs */ });
   }, [hydrateThread]);
+  useEffect(() => { onSwitchThreadRef.current = onSwitchThread; }, [onSwitchThread]);
 
   /** "+ New thread" / "+ shell": fresh thread, focused on both sides.
    *  For `interactive-pty` the daemon just creates the row; the pty

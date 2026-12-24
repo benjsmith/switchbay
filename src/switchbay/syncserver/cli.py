@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="switchbay sync-server")
     parser.add_argument("--data", default=os.environ.get("SWITCHBAY_SYNC_DATA", "./switchbay-sync-data"))
     parser.add_argument("--host", default=os.environ.get("SWITCHBAY_SYNC_HOST", "127.0.0.1"))
-    parser.add_argument("--port", type=int, default=int(os.environ.get("SWITCHBAY_SYNC_PORT", "8443")))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("SWITCHBAY_SYNC_PORT", "8788")))
     parser.add_argument("--database", default=os.environ.get("SWITCHBAY_SYNC_DATABASE", ""))
     parser.add_argument("--http", action="store_true", default=_env_flag("SWITCHBAY_SYNC_HTTP"))
     parser.add_argument("--allow-insecure-http", action="store_true", default=_env_flag("SWITCHBAY_SYNC_ALLOW_INSECURE_HTTP"))

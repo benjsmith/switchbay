@@ -66,7 +66,9 @@ export default function ThreadSyncSettings({ open, onClose }: { open: boolean; o
         leave. To enable it, paste the URL of a sync server on a shared
         network such as Tailscale, or start your own sync server and
         share an invite link with collaborators. Then choose Share on
-        the thread bar.
+        the thread bar. On a tailnet, use the sync server URL, for
+        example {" "}<code>https://machine.tailnet.ts.net:8443</code>.
+        The Switch Bay UI stays on this machine and is not shared.
       </p>
       <SettingsMoreInfo section="sharing" onClose={onClose} />
       <p className="sy-settings-help">
@@ -106,7 +108,7 @@ export default function ThreadSyncSettings({ open, onClose }: { open: boolean; o
             value={url}
             disabled={locked}
             onChange={(event) => setUrl(event.target.value)}
-            placeholder="https://sync.example"
+            placeholder="https://machine.tailnet.ts.net:8443"
           />
         </label>
       </div>

@@ -575,8 +575,24 @@ export default function LivePreviewTab({
           disabled={busy}
           onClick={() => void share()}
         >
-          Share with team
+          Share manifest
         </button>
+        {body?.remote_default_url && (
+          <button
+            type="button"
+            className="sy-confirm-btn"
+            disabled={busy}
+            onClick={() => {
+              const url = selected?.remote_url || body.remote_default_url;
+              if (!url) return;
+              void navigator.clipboard.writeText(url).catch(() => {
+                setError("Could not copy the tailnet preview link.");
+              });
+            }}
+          >
+            Copy tailnet preview link
+          </button>
+        )}
         <button
           type="button"
           className={`sy-confirm-btn${bridgeOn ? " sy-confirm-btn--primary" : ""}`}

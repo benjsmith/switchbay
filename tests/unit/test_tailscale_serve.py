@@ -1,12 +1,13 @@
-"""Tailscale Serve plans: second preview port, no Funnel, no daemon forward."""
+"""Tailscale Serve plans: preview only, no UI, no Funnel, no sync clash."""
 
 from __future__ import annotations
 
 import pytest
 
+from switchbay.preview_labels import DEFAULT_DAEMON_PORT, DEFAULT_PREVIEW_PORT, DEFAULT_SYNC_PORT
 from switchbay.tailscale_serve import (
     DEFAULT_PREVIEW_SERVE_PORT,
-    DEFAULT_UI_SERVE_PORT,
+    DEFAULT_SYNC_SERVE_PORT,
     TailscaleFunnelRefused,
     TailscaleServeConfig,
     TailscaleServeError,
@@ -32,38 +33,44 @@ def _env(**extra: str) -> dict[str, str]:
     return base
 
 
-def test_default_plan_uses_two_tailnet_ports_and_never_funnel():
+def test_three_local_ports_are_distinct_and_only_preview_is_published():
+    assert DEFAULT_DAEMON_PORT == 8765
+    assert DEFAULT_SYNC_PORT == 8788
+    assert DEFAULT_PREVIEW_PORT == 8769
+    assert len({DEFAULT_DAEMON_PORT, DEFAULT_SYNC_PORT, DEFAULT_PREVIEW_PORT}) == 3
     config = TailscaleServeConfig(magic_dns_host=HOST)
     plan = serve_plan(config)
     assert plan == [
-        ["tailscale", "serve", "--bg", "--https=8443", "http://127.0.0.1:8765"],
         ["tailscale", "serve", "--bg", "--https=8444", "http://127.0.0.1:8769"],
     ]
-    assert config.ui_port == DEFAULT_UI_SERVE_PORT
+    assert config.sync_serve_port == DEFAULT_SYNC_SERVE_PORT
     assert config.preview_serve_port == DEFAULT_PREVIEW_SERVE_PORT
-    assert config.ui_origin == f"https://{HOST}:8443"
+    assert config.sync_origin == f"https://{HOST}:8443"
     assert config.preview_origin == f"https://{HOST}:8444"
-    assert config.ui_origin != config.preview_origin
+    assert config.sync_origin != config.preview_origin
     blob = "\n".join(" ".join(command) for command in plan).lower()
     assert "funnel" not in blob
+    assert "8765" not in blob
+    assert "8443" not in blob
     assert plan[0][1] == "serve"
-    assert plan[1][1] == "serve"
-    assert plan[1][-1] == "http://127.0.0.1:8769"
-    assert plan[1][-1] != "http://127.0.0.1:8765"
+    assert plan[0][-1] == "http://127.0.0.1:8769"
+    assert plan[0][-1] != "http://127.0.0.1:8765"
 
 
 def test_ports_and_forward_targets_are_configurable():
     config = TailscaleServeConfig(
         magic_dns_host=HOST,
-        ui_port=9443,
         preview_serve_port=9444,
+        sync_serve_port=9443,
         daemon_port=9000,
         local_preview_port=9010,
+        local_sync_port=9011,
     )
     plan = serve_plan(config)
-    assert plan[0] == ["tailscale", "serve", "--bg", "--https=9443", "http://127.0.0.1:9000"]
-    assert plan[1] == ["tailscale", "serve", "--bg", "--https=9444", "http://127.0.0.1:9010"]
-    assert "8765" not in plan[1][-1]
+    assert plan == [
+        ["tailscale", "serve", "--bg", "--https=9444", "http://127.0.0.1:9010"],
+    ]
+    assert "8765" not in plan[0][-1]
     assert config.preview_url("demo-abcd1234") == (
         "https://switchbay.example.ts.net:9444/demo-abcd1234/"
     )
@@ -91,20 +98,33 @@ def test_preview_serve_refuses_to_forward_to_the_daemon():
             kind="preview",
             daemon_port=8765,
         )
-    ui = validate_serve_target(
-        "http://127.0.0.1:8765",
-        kind="ui",
-        daemon_port=8765,
-    )
-    assert ui == "http://127.0.0.1:8765"
+    with pytest.raises(TailscaleServeError, match="never published"):
+        validate_serve_target(
+            "http://127.0.0.1:8765",
+            kind="ui",
+            daemon_port=8765,
+        )
 
 
-def test_serve_ports_must_be_different_origins():
-    with pytest.raises(TailscaleServeError, match="different browser origins"):
+def test_preview_serve_port_must_not_clash_with_sync():
+    with pytest.raises(TailscaleServeError, match="sync Serve port"):
         TailscaleServeConfig(
             magic_dns_host=HOST,
-            ui_port=8443,
             preview_serve_port=8443,
+            sync_serve_port=8443,
+        )
+
+
+def test_local_ui_sync_and_preview_ports_must_stay_distinct():
+    with pytest.raises(TailscaleServeError, match="daemon"):
+        TailscaleServeConfig(
+            magic_dns_host=HOST,
+            local_sync_port=8765,
+        )
+    with pytest.raises(TailscaleServeError, match="preview listener"):
+        TailscaleServeConfig(
+            magic_dns_host=HOST,
+            local_sync_port=8769,
         )
 
 
@@ -150,34 +170,29 @@ def test_funnel_configuration_is_refused_before_any_command():
         )
 
 
-def test_serve_status_with_funnel_on_either_port_is_refused():
+def test_serve_status_with_funnel_on_any_port_is_refused():
     with pytest.raises(TailscaleFunnelRefused):
         assert_tailnet_only(
             {"AllowFunnel": {f"{HOST}:8444": True}},
-            ui_port=8443,
             preview_port=8444,
         )
     with pytest.raises(TailscaleFunnelRefused):
         assert_tailnet_only(
             {"ServeConfig": {"AllowFunnel": {f"{HOST}:8443": True}}},
-            ui_port=8443,
             preview_port=8444,
         )
     with pytest.raises(TailscaleFunnelRefused):
         assert_tailnet_only(
             {"AllowFunnel": {"not-a-port": True}},
-            ui_port=8443,
             preview_port=8444,
         )
     assert_tailnet_only(
         {"AllowFunnel": {f"{HOST}:443": False}, "TCP": {"8444": {"HTTPS": True}}},
-        ui_port=8443,
         preview_port=8444,
     )
     with pytest.raises(TailscaleFunnelRefused):
         assert_tailnet_only(
             {"AllowFunnel": {f"{HOST}:443": True}},
-            ui_port=8443,
             preview_port=8444,
         )
 
@@ -192,7 +207,7 @@ def test_preview_status_must_not_proxy_to_the_daemon():
     }
     with pytest.raises(TailscaleServeError, match="daemon"):
         assert_tailnet_only(
-            status, ui_port=8443, preview_port=8444, daemon_port=8765,
+            status, preview_port=8444, daemon_port=8765,
         )
     assert_tailnet_only(
         {
@@ -202,7 +217,6 @@ def test_preview_status_must_not_proxy_to_the_daemon():
                 },
             },
         },
-        ui_port=8443,
         preview_port=8444,
         daemon_port=8765,
     )
@@ -244,7 +258,7 @@ def test_magic_dns_host_and_remote_preview_paths():
     with pytest.raises(TailscaleServeError):
         config_from_environ({
             "SWITCHBAY_TAILSCALE_SERVE": "1",
-            "SWITCHBAY_TAILSCALE_UI_PORT": "nope",
+            "SWITCHBAY_TAILSCALE_PREVIEW_PORT": "nope",
         })
     with pytest.raises(TailscaleServeError, match="ephemeral port 0"):
         config_from_environ(
@@ -261,7 +275,7 @@ def test_magic_dns_host_and_remote_preview_paths():
     assert allowed.allowed_users == ("ada@example.com", "grace@github")
 
 
-def test_activate_applies_serve_and_stays_inactive_when_funnel_is_already_on():
+def test_activate_publishes_preview_and_leaves_the_sync_mapping_alone():
     calls: list[list[str]] = []
 
     def run(argv: list[str]) -> int:
@@ -284,7 +298,13 @@ def test_activate_applies_serve_and_stays_inactive_when_funnel_is_already_on():
     def status_after_apply():
         if published["on"]:
             return {"AllowFunnel": {f"{HOST}:8444": True}}
-        return {}
+        return {
+            "Web": {
+                f"{HOST}:8443": {
+                    "Handlers": {"/": {"Proxy": "http://127.0.0.1:8788"}},
+                },
+            },
+        }
 
     def run_and_publish(argv: list[str]) -> int:
         assert_serve_argv(argv)
@@ -301,12 +321,11 @@ def test_activate_applies_serve_and_stays_inactive_when_funnel_is_already_on():
         status_reader=status_after_apply,
     )
     assert torn_down is not None and torn_down.active is False
-    assert calls[-2:] == [
-        ["tailscale", "serve", "--https=8443", "off"],
-        ["tailscale", "serve", "--https=8444", "off"],
-    ]
+    assert calls[-1] == ["tailscale", "serve", "--https=8444", "off"]
+    assert all("--https=8443" not in command for command in calls)
     assert all("funnel" not in part.lower() for command in calls for part in command)
 
+    calls.clear()
     active = activate_tailscale_serve(
         daemon_port=8765,
         local_preview_port=8769,
@@ -315,6 +334,9 @@ def test_activate_applies_serve_and_stays_inactive_when_funnel_is_already_on():
         status_reader=lambda: {
             "TCP": {"8443": {"HTTPS": True}, "8444": {"HTTPS": True}},
             "Web": {
+                f"{HOST}:8443": {
+                    "Handlers": {"/": {"Proxy": "http://127.0.0.1:8788"}},
+                },
                 f"{HOST}:8444": {
                     "Handlers": {"/": {"Proxy": "http://127.0.0.1:8769"}},
                 },
@@ -323,6 +345,9 @@ def test_activate_applies_serve_and_stays_inactive_when_funnel_is_already_on():
     )
     assert active is not None and active.active is True
     assert active.preview_origin == f"https://{HOST}:8444"
+    assert calls == [
+        ["tailscale", "serve", "--bg", "--https=8444", "http://127.0.0.1:8769"],
+    ]
 
     missing = activate_tailscale_serve(
         daemon_port=8765,
@@ -332,3 +357,22 @@ def test_activate_applies_serve_and_stays_inactive_when_funnel_is_already_on():
         status_reader=lambda: {},
     )
     assert missing is not None and missing.active is False
+
+
+def test_activate_refuses_to_replace_a_foreign_preview_mapping():
+    calls: list[list[str]] = []
+    refused = activate_tailscale_serve(
+        daemon_port=8765,
+        local_preview_port=8769,
+        env=_env(),
+        run=lambda argv: calls.append(list(argv)) or 0,
+        status_reader=lambda: {
+            "Web": {
+                f"{HOST}:8444": {
+                    "Handlers": {"/": {"Proxy": "http://127.0.0.1:9999"}},
+                },
+            },
+        },
+    )
+    assert refused is not None and refused.active is False
+    assert calls == []

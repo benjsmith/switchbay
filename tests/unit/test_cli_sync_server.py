@@ -54,6 +54,27 @@ def test_sync_server_flags_reach_nested_parser(monkeypatch, tmp_path):
     assert data.is_dir()
 
 
+def test_sync_server_default_port_is_8788(monkeypatch, tmp_path):
+    seen: dict[str, object] = {}
+
+    def fake_run_app(app, *, host, port, ssl_context, print):  # noqa: A002
+        seen["port"] = port
+
+    monkeypatch.delenv("SWITCHBAY_SYNC_PORT", raising=False)
+    monkeypatch.setattr("switchbay.syncserver.cli.web.run_app", fake_run_app)
+    rc = main([
+        "sync-server",
+        "--http",
+        "--host", "127.0.0.1",
+        "--data", str(tmp_path / "sync-data"),
+    ])
+    assert rc == 0
+    assert seen["port"] == 8788
+    assert seen["port"] != 8443
+    assert seen["port"] != 8765
+    assert seen["port"] != 8769
+
+
 def test_sync_server_help_through_top_level(capsys):
     with pytest.raises(SystemExit) as exited:
         main(["sync-server", "--help"])

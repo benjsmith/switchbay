@@ -291,6 +291,9 @@ class ThreadSync:
             from .errors import PolicyLocked
             if view["lock"]:
                 raise PolicyLocked("enterprise policy locks the sync server URL")
+        saved = effective()
+        if server and not saved.get("lock") and not str(saved.get("server_url") or "").strip():
+            configure(server_url=server, backend="e2ee")
         transport = await self.transport_for(server or view["server_url"], "e2ee")
         joined = await transport.join(
             token,
