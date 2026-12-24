@@ -3,6 +3,55 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-25 — v0.43.2
+
+**Migration:** `switchbay sync-server` now listens on local port
+`8788` by default, not `8443`. If you already run the server, keep
+passing `--port 8443` or `SWITCHBAY_SYNC_PORT=8443`, or move it to
+`8788` and update the saved server URL. The Docker image now exposes
+`8788`. On a tailnet, publish the sync server yourself on `8443`,
+for example `tailscale serve --bg --https=8443 http://127.0.0.1:8788`.
+If remote preview previously published the Switch Bay UI on `8443`,
+that mapping is left in place: Switch Bay no longer creates, replaces,
+or turns it off. Retarget `8443` to the sync server if collaborators
+should reach it. `SWITCHBAY_TAILSCALE_UI_PORT` is ignored.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Changed
+
+- **The local Switch Bay UI stays on its local port and is never
+  shared.** Remote Live Preview no longer publishes the daemon on
+  tailnet port `8443`. A request whose Host or Origin is this
+  machine's tailnet name is refused. The owner's Live Preview tab
+  keeps using the local `<workspace>.localhost` URL. (#99)
+- **The sync server and Live Preview are shared on separate tailnet
+  ports.** The owner publishes the sync server on `8443`. When remote
+  preview is on, Switch Bay publishes only `8444` →
+  `127.0.0.1:8769`. It does not create, replace, or turn off an
+  existing `8443` mapping. Funnel stays refused. Stopping the daemon
+  turns off `8444` and leaves `8443` in place. (#99)
+- **`switchbay sync-server` defaults to local port `8788`.** The
+  documented command, Docker image, and `SWITCHBAY_SYNC_PORT` default
+  now use `8788`, so the local sync server does not occupy the
+  tailnet Serve port. (#99)
+- **Remote preview publishing no longer needs the UI.** A
+  collaborator on the tailnet opens
+  `https://<host>.<tailnet>.ts.net:8444/<workspace>/`. A trusted
+  `Tailscale-User-Login` is enough; the first accepted request sets
+  the preview session cookie. The owner copies that link from Live
+  Preview with **Copy tailnet preview link**. (#99)
+- **Sharing flow wording and join behaviour.** Settings → Sharing
+  explains that the UI is not shared and shows the tailnet sync URL
+  example. The share panel puts Join near the top, uses clearer
+  invite and role wording, and can copy an invite link. After a
+  successful join, the daemon focuses the new shared thread and the
+  joining user's view updates without a reload. Joining with an
+  invite saves the server URL from the invite when none is set yet.
+  (#99)
+
 ## 2026-12-22 — v0.43.1
 
 **Migration:** none. A plain repo that already has an untracked
