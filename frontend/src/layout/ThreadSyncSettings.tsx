@@ -63,7 +63,10 @@ export default function ThreadSyncSettings({ open }: { open: boolean }) {
         Shared threads sync through a server you run, or through an
         enterprise backend. Message text and files are encrypted on
         this machine before they are uploaded. Tool calls stay here
-        unless you share a trace.
+        unless you share a trace. On a tailnet, point this at the
+        sync server URL, for example
+        {" "}<code>https://machine.tailnet.ts.net:8443</code>.
+        The Switch Bay UI stays on this machine and is not shared.
       </p>
       {reason && <p className="sy-share-note">{reason}</p>}
       <div className="sy-settings-fields">
@@ -89,7 +92,7 @@ export default function ThreadSyncSettings({ open }: { open: boolean }) {
             value={url}
             disabled={locked}
             onChange={(event) => setUrl(event.target.value)}
-            placeholder="https://sync.example"
+            placeholder="https://machine.tailnet.ts.net:8443"
           />
         </label>
       </div>

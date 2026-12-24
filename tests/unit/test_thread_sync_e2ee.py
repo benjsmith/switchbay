@@ -324,6 +324,57 @@ async def test_share_http_api_reports_status(home):
         assert enabled["server_url"] == "http://127.0.0.1:9"
 
 
+async def test_join_http_focuses_the_shared_thread_and_saves_the_invite_server(home, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    from switchbay.httpapi.thread_sync import register_routes
+    from switchbay.sync.policy import effective
+
+    url, runner = await _serve(home)
+    ada, _bea = _pair(home)
+    seen: list[dict] = []
+
+    async def capture(_app, message):
+        seen.append(message)
+
+    monkeypatch.setattr("switchbay.daemon._broadcast", capture)
+    bea_ws = home / "join-http-bea"
+    bea_ws.mkdir()
+    app = web.Application()
+    app["workspace"] = bea_ws
+    app["thread_id"] = conversations.new_thread(bea_ws, "New thread 1")
+    register_routes(app)
+    try:
+        local = conversations.new_thread(ada.workspace, "shared notes")
+        await ada.share_thread(local, server_url=url)
+        invite = await ada.create_invite(local, "editor")
+        async with TestClient(TestServer(app)) as client:
+            joined = await client.post("/api/thread-sync/join", json={"invite": invite["invite"]})
+            assert joined.status == 200, await joined.text()
+            body = await joined.json()
+            thread_id = body["thread"]["local_thread_id"]
+            assert body["shared"] is True
+        # The join handler focuses the new shared thread on the daemon.
+        assert app["thread_id"] == thread_id
+        assert any(
+            msg.get("name") == "thread_focused"
+            and (msg.get("value") or {}).get("thread_id") == thread_id
+            for msg in seen
+        )
+        assert effective()["server_url"] == url.rstrip("/")
+        titles = [
+            row["title"]
+            for row in conversations.list_threads(bea_ws)
+        ]
+        assert "Shared thread" in titles
+        client_slot = app.get("thread_sync_slot") or {}
+        joined_client = client_slot.get("client")
+        if joined_client is not None:
+            await joined_client.aclose()
+        await ada.aclose()
+    finally:
+        await runner.cleanup()
+
+
 async def test_a_new_member_receives_history_after_the_key_is_published(home):
     url, runner = await _serve(home)
     ada_ws = home / "hist-ada"

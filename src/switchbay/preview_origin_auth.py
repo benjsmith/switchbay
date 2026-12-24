@@ -269,6 +269,26 @@ def session_allows(cookie_value: str, *, origin: str, workspace: Path) -> bool:
     return isinstance(actor, str) and bool(actor.strip())
 
 
+def issue_session_cookie(*, origin: str, workspace: Path, actor: str) -> str:
+    """Sign a preview session cookie for one origin, workspace, and actor."""
+    identity = (actor or "").strip()
+    if not identity:
+        raise PreviewOriginAuthError("preview session actor is required")
+    return _sign({
+        "typ": "preview-session",
+        "origin": origin,
+        "workspace": str(_resolved_workspace(workspace)),
+        "actor": identity,
+        "exp": int(_now()) + SESSION_TTL_SECONDS,
+        "jti": secrets.token_hex(16),
+    })
+
+
+def session_set_cookie_header(value: str, *, origin: str) -> str:
+    """``Set-Cookie`` value for a preview session on *origin*."""
+    return _session_cookie_header(value, secure=origin.startswith("https://"))
+
+
 def request_has_preview_cookie(request: web.Request) -> bool:
     return PREVIEW_SESSION_COOKIE in _cookie_names(request.headers.get("Cookie"))
 

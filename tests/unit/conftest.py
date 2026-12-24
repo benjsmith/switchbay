@@ -64,6 +64,7 @@ def _isolate_user_state(tmp_path_factory, monkeypatch):
         "SWITCHBAY_TAILSCALE_HOSTNAME",
         "SWITCHBAY_TAILSCALE_TAILNET",
         "SWITCHBAY_TAILSCALE_UI_PORT",
+        "SWITCHBAY_TAILSCALE_SYNC_PORT",
         "SWITCHBAY_TAILSCALE_PREVIEW_PORT",
         "SWITCHBAY_TAILSCALE_USERS",
     ):

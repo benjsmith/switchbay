@@ -1,22 +1,32 @@
-"""Tailnet-only Tailscale Serve for the UI and for Live Previews.
+"""Tailnet-only Tailscale Serve for shared Live Preview.
 
-The UI is served on one HTTPS port (default ``8443``) and Live Previews
-on a second port (default ``8444``). Different ports are different
-browser origins, so a preview page cannot call the daemon as if it were
+Three local ports stay distinct:
+
+- Switch Bay UI / daemon: ``127.0.0.1:8765`` — never published
+- Sync server: ``127.0.0.1:8788`` — published by the owner on tailnet
+  port ``8443``
+- Live Preview listener: ``127.0.0.1:8769`` — published here on
+  tailnet port ``8444`` when remote preview is on
+
+Switch Bay publishes only the preview port. It never publishes the UI,
+and it never replaces or turns off an existing Serve mapping on the
+sync port (default ``8443``). Different ports are different browser
+origins, so a preview page cannot call the daemon as if it were
 same-origin. The preview port forwards only to the loopback preview
-listener (``127.0.0.1:8769``), never to the daemon (``:8765``).
+listener, never to the daemon.
 
 Tailscale Funnel is refused. Nothing in this module builds a ``funnel``
 command, and a configuration or ``serve status`` that turns Funnel on
-for either port is rejected.
+for any port is rejected.
 
-Environment (all optional; remote serve stays off until enabled):
+Environment (all optional; remote preview stays off until enabled):
 
 - ``SWITCHBAY_TAILSCALE_SERVE`` — ``1`` / ``on`` / ``true`` / ``yes``
 - ``SWITCHBAY_TAILSCALE_HOST`` — ``<machine>.<tailnet>.ts.net``
 - ``SWITCHBAY_TAILSCALE_HOSTNAME`` and ``SWITCHBAY_TAILSCALE_TAILNET``
   when the full MagicDNS name is not set
-- ``SWITCHBAY_TAILSCALE_UI_PORT`` — default ``8443``
+- ``SWITCHBAY_TAILSCALE_SYNC_PORT`` — reserved tailnet sync port,
+  default ``8443``. Switch Bay never publishes this port.
 - ``SWITCHBAY_TAILSCALE_PREVIEW_PORT`` — default ``8444`` (the tailnet
   HTTPS port, not the loopback preview listener)
 - ``SWITCHBAY_TAILSCALE_USERS`` — optional comma-separated logins.
@@ -39,22 +49,25 @@ from .preview_labels import (
     DEFAULT_DAEMON_PORT,
     DEFAULT_PREVIEW_PORT,
     DEFAULT_SERVER_ID,
+    DEFAULT_SYNC_PORT,
     DNS_LABEL_RE,
 )
 
 log = logging.getLogger("switchbay.tailscale_serve")
 
-DEFAULT_UI_SERVE_PORT = 8443
+DEFAULT_SYNC_SERVE_PORT = 8443
 DEFAULT_PREVIEW_SERVE_PORT = 8444
 
 ENV_ENABLE = "SWITCHBAY_TAILSCALE_SERVE"
 ENV_HOST = "SWITCHBAY_TAILSCALE_HOST"
 ENV_HOSTNAME = "SWITCHBAY_TAILSCALE_HOSTNAME"
 ENV_TAILNET = "SWITCHBAY_TAILSCALE_TAILNET"
-ENV_UI_PORT = "SWITCHBAY_TAILSCALE_UI_PORT"
+ENV_SYNC_PORT = "SWITCHBAY_TAILSCALE_SYNC_PORT"
 ENV_PREVIEW_PORT = "SWITCHBAY_TAILSCALE_PREVIEW_PORT"
 ENV_USERS = "SWITCHBAY_TAILSCALE_USERS"
 ENV_FUNNEL = "SWITCHBAY_TAILSCALE_FUNNEL"
+# Kept so an old environment cannot republish the UI. The value is ignored.
+ENV_UI_PORT = "SWITCHBAY_TAILSCALE_UI_PORT"
 
 _ENABLE_VALUES = frozenset({"1", "true", "on", "yes"})
 _FUNNEL_OFF = frozenset({"", "0", "false", "off", "no"})
@@ -71,13 +84,14 @@ class TailscaleFunnelRefused(TailscaleServeError):
 
 @dataclass(frozen=True)
 class TailscaleServeConfig:
-    """One machine's tailnet Serve layout. ``active`` means it was applied."""
+    """One machine's tailnet Serve layout. ``active`` means preview was applied."""
 
     magic_dns_host: str
-    ui_port: int = DEFAULT_UI_SERVE_PORT
     preview_serve_port: int = DEFAULT_PREVIEW_SERVE_PORT
+    sync_serve_port: int = DEFAULT_SYNC_SERVE_PORT
     daemon_port: int = DEFAULT_DAEMON_PORT
     local_preview_port: int = DEFAULT_PREVIEW_PORT
+    local_sync_port: int = DEFAULT_SYNC_PORT
     active: bool = False
     allowed_users: tuple[str, ...] = ()
     trusted_proxy: Callable[[Any], bool] | None = None
@@ -86,29 +100,47 @@ class TailscaleServeConfig:
         host = normalize_magic_dns_host(self.magic_dns_host)
         object.__setattr__(self, "magic_dns_host", host)
         for name in (
-            "ui_port",
             "preview_serve_port",
+            "sync_serve_port",
             "daemon_port",
             "local_preview_port",
+            "local_sync_port",
         ):
             _require_port(getattr(self, name), name)
-        if self.ui_port == self.preview_serve_port:
+        if self.preview_serve_port == self.sync_serve_port:
             raise TailscaleServeError(
-                "preview Serve port must differ from the UI Serve port "
-                "so they are different browser origins"
+                "preview Serve port must differ from the sync Serve port "
+                f"({self.sync_serve_port}) so they do not clash"
             )
         if self.local_preview_port == self.daemon_port:
             raise TailscaleServeError(
                 "preview listener must not be the daemon port"
             )
-
-    @property
-    def ui_origin(self) -> str:
-        return f"https://{self.magic_dns_host}:{self.ui_port}"
+        if self.local_sync_port == self.daemon_port:
+            raise TailscaleServeError(
+                "sync server must not use the daemon port"
+            )
+        if self.local_sync_port == self.local_preview_port:
+            raise TailscaleServeError(
+                "sync server must not use the preview listener port"
+            )
+        local_ports = {
+            self.daemon_port,
+            self.local_preview_port,
+            self.local_sync_port,
+        }
+        if len(local_ports) != 3:
+            raise TailscaleServeError(
+                "UI, sync server, and Live Preview must use three distinct local ports"
+            )
 
     @property
     def preview_origin(self) -> str:
         return f"https://{self.magic_dns_host}:{self.preview_serve_port}"
+
+    @property
+    def sync_origin(self) -> str:
+        return f"https://{self.magic_dns_host}:{self.sync_serve_port}"
 
     def preview_url(self, label: str, server_id: str | None = None) -> str:
         """Remote preview URL for one workspace server.
@@ -191,11 +223,13 @@ def config_from_environ(
     *,
     daemon_port: int = DEFAULT_DAEMON_PORT,
     local_preview_port: int | None = None,
+    local_sync_port: int | None = None,
 ) -> TailscaleServeConfig | None:
-    """Parse Serve settings. ``None`` when remote serve is off.
+    """Parse Serve settings. ``None`` when remote preview is off.
 
     An explicit Funnel request raises ``TailscaleFunnelRefused`` even
-    when Serve itself is off.
+    when Serve itself is off. ``SWITCHBAY_TAILSCALE_UI_PORT`` is ignored:
+    the UI is never published.
     """
     source = os.environ if env is None else env
     reject_funnel(source.get(ENV_FUNNEL), where=ENV_FUNNEL)
@@ -206,14 +240,22 @@ def config_from_environ(
     preview_listener = (
         DEFAULT_PREVIEW_PORT if local_preview_port is None else int(local_preview_port)
     )
+    sync_listener = DEFAULT_SYNC_PORT if local_sync_port is None else int(local_sync_port)
+    if str(source.get(ENV_UI_PORT) or "").strip():
+        log.info(
+            "SWITCHBAY_TAILSCALE_UI_PORT is ignored; the Switch Bay UI stays on loopback"
+        )
     return TailscaleServeConfig(
         magic_dns_host=host,
-        ui_port=_port_from_env(source, ENV_UI_PORT, DEFAULT_UI_SERVE_PORT),
         preview_serve_port=_port_from_env(
             source, ENV_PREVIEW_PORT, DEFAULT_PREVIEW_SERVE_PORT,
         ),
+        sync_serve_port=_port_from_env(
+            source, ENV_SYNC_PORT, DEFAULT_SYNC_SERVE_PORT,
+        ),
         daemon_port=_require_port(int(daemon_port), "daemon_port"),
         local_preview_port=_require_port(preview_listener, "local_preview_port"),
+        local_sync_port=_require_port(sync_listener, "local_sync_port"),
         allowed_users=_users_from_env(source),
     )
 
@@ -239,6 +281,7 @@ def config_from_spec(
     *,
     daemon_port: int = DEFAULT_DAEMON_PORT,
     local_preview_port: int = DEFAULT_PREVIEW_PORT,
+    local_sync_port: int = DEFAULT_SYNC_PORT,
 ) -> TailscaleServeConfig:
     """Build a config from a mapping. Funnel keys are refused."""
     for key in ("funnel", "allow_funnel", "AllowFunnel", "tailscale_funnel"):
@@ -247,12 +290,13 @@ def config_from_spec(
     host = str(spec.get("host") or spec.get("magic_dns_host") or "")
     return TailscaleServeConfig(
         magic_dns_host=host,
-        ui_port=int(spec.get("ui_port", DEFAULT_UI_SERVE_PORT)),
         preview_serve_port=int(
             spec.get("preview_serve_port", spec.get("preview_port", DEFAULT_PREVIEW_SERVE_PORT))
         ),
+        sync_serve_port=int(spec.get("sync_serve_port", DEFAULT_SYNC_SERVE_PORT)),
         daemon_port=int(spec.get("daemon_port", daemon_port)),
         local_preview_port=int(spec.get("local_preview_port", local_preview_port)),
+        local_sync_port=int(spec.get("local_sync_port", local_sync_port)),
     )
 
 
@@ -287,13 +331,17 @@ def validate_serve_target(target: str, *, kind: str, daemon_port: int) -> str:
     """Return a normalized loopback target, or raise.
 
     A preview target whose port is the daemon port is refused. Funnel
-    never appears in a target.
+    never appears in a target. UI publishing is refused.
     """
     if kind == "funnel":
         raise TailscaleFunnelRefused(
             "Tailscale Funnel is refused; serve targets stay on the tailnet"
         )
-    if kind not in {"ui", "preview"}:
+    if kind == "ui":
+        raise TailscaleServeError(
+            "the Switch Bay UI is never published on the tailnet"
+        )
+    if kind not in {"preview", "sync"}:
         raise TailscaleServeError(f"unknown serve kind: {kind!r}")
     raw = (target or "").strip()
     if any(word in raw.lower() for word in _FUNNEL_WORDS):
@@ -314,6 +362,11 @@ def validate_serve_target(target: str, *, kind: str, daemon_port: int) -> str:
         raise TailscaleServeError(
             "preview Tailscale Serve must forward to the preview listener, "
             f"not the daemon :{daemon_port}"
+        )
+    if kind == "sync" and parts.port == daemon_port:
+        raise TailscaleServeError(
+            "sync Tailscale Serve must not forward to the daemon "
+            f":{daemon_port}"
         )
     return f"http://127.0.0.1:{parts.port}"
 
@@ -349,32 +402,38 @@ def assert_serve_argv(argv: list[str]) -> None:
 
 
 def serve_plan(config: TailscaleServeConfig) -> list[list[str]]:
-    """UI forward to the daemon, preview forward to the preview listener.
+    """Preview forward to the preview listener. Never the UI or the sync port.
 
     The preview command's target port is ``config.local_preview_port``
     and is rejected when that port is the daemon.
     """
-    ui_target = validate_serve_target(
-        f"http://127.0.0.1:{config.daemon_port}",
-        kind="ui",
-        daemon_port=config.daemon_port,
-    )
     preview_target = validate_serve_target(
         f"http://127.0.0.1:{config.local_preview_port}",
         kind="preview",
         daemon_port=config.daemon_port,
     )
-    if preview_target == ui_target or config.local_preview_port == config.daemon_port:
+    if config.preview_serve_port == config.sync_serve_port:
+        raise TailscaleServeError(
+            "preview Serve port must differ from the sync Serve port"
+        )
+    if urlsplit(preview_target).port == config.daemon_port:
         raise TailscaleServeError(
             "preview Tailscale Serve must not forward to the daemon"
         )
     commands = [
-        serve_argv(config.ui_port, ui_target),
         serve_argv(config.preview_serve_port, preview_target),
     ]
     for command in commands:
         assert_serve_argv(command)
-    preview_argv = commands[1]
+        if f"--https={config.sync_serve_port}" in command:
+            raise TailscaleServeError(
+                "Switch Bay must not publish or replace the sync Serve port"
+            )
+        if command[-1] == f"http://127.0.0.1:{config.daemon_port}":
+            raise TailscaleServeError(
+                "Switch Bay must not publish the UI daemon on the tailnet"
+            )
+    preview_argv = commands[0]
     if preview_argv[-1] != preview_target:
         raise TailscaleServeError("preview serve command target was rewritten")
     if urlsplit(preview_argv[-1]).port == config.daemon_port:
@@ -413,12 +472,12 @@ def _port_of_key(key: str) -> int | None:
 def assert_tailnet_only(
     status: Mapping[str, Any],
     *,
-    ui_port: int,
     preview_port: int,
     daemon_port: int = DEFAULT_DAEMON_PORT,
+    sync_port: int = DEFAULT_SYNC_SERVE_PORT,
 ) -> None:
-    """Raise when Funnel is on for either Serve port, or preview proxies to the daemon."""
-    del ui_port
+    """Raise when Funnel is on, or preview proxies to the daemon or sync server."""
+    del sync_port
     for block in _funnel_blocks(status):
         for key, enabled in block.items():
             if not enabled:
@@ -446,12 +505,12 @@ def _web_tables(status: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return tables
 
 
-def _assert_preview_proxy_not_daemon(
+def preview_proxy_target(
     status: Mapping[str, Any],
     *,
     preview_port: int,
-    daemon_port: int,
-) -> None:
+) -> str | None:
+    """Return the current preview-port proxy target, if Serve reports one."""
     for web in _web_tables(status):
         for hostport, site in web.items():
             port = _port_of_key(str(hostport))
@@ -464,13 +523,46 @@ def _assert_preview_proxy_not_daemon(
                 if not isinstance(handler, dict):
                     continue
                 proxy = str(handler.get("Proxy") or handler.get("proxy") or "")
-                if not proxy:
-                    continue
-                if urlsplit(proxy).port == daemon_port:
-                    raise TailscaleServeError(
-                        "preview Tailscale Serve must not forward to the daemon "
-                        f"(:{daemon_port})"
-                    )
+                if proxy:
+                    return proxy
+    return None
+
+
+def _assert_preview_proxy_not_daemon(
+    status: Mapping[str, Any],
+    *,
+    preview_port: int,
+    daemon_port: int,
+) -> None:
+    proxy = preview_proxy_target(status, preview_port=preview_port)
+    if not proxy:
+        return
+    if urlsplit(proxy).port == daemon_port:
+        raise TailscaleServeError(
+            "preview Tailscale Serve must not forward to the daemon "
+            f"(:{daemon_port})"
+        )
+
+
+def assert_preview_mapping_available(
+    status: Mapping[str, Any],
+    config: TailscaleServeConfig,
+) -> None:
+    """Refuse to replace a preview-port mapping that is not our listener.
+
+    An existing mapping of the reserved sync port is left alone.
+    """
+    wanted = f"http://127.0.0.1:{config.local_preview_port}"
+    current = preview_proxy_target(status, preview_port=config.preview_serve_port)
+    if current is None:
+        return
+    normalized = current.rstrip("/")
+    if normalized == wanted:
+        return
+    raise TailscaleServeError(
+        f"tailnet port {config.preview_serve_port} already proxies to {current}; "
+        "refusing to replace that mapping"
+    )
 
 
 def config_from_app(app: object) -> TailscaleServeConfig | None:
@@ -496,31 +588,25 @@ def split_host_header(value: str | None) -> tuple[str, int | None] | None:
     return host, parts.port
 
 
-def host_is_ui(host_header: str | None, config: TailscaleServeConfig) -> bool:
-    """True when *host_header* is the tailnet UI host, not the preview port."""
+def host_is_tailnet(host_header: str | None, config: TailscaleServeConfig) -> bool:
+    """True when *host_header* is this machine's tailnet MagicDNS name."""
     parsed = split_host_header(host_header)
     if parsed is None:
         return False
-    host, port = parsed
-    if host != config.magic_dns_host:
-        return False
-    if port is not None and port != config.ui_port:
-        return False
-    return True
+    host, _port = parsed
+    return host == config.magic_dns_host
+
+
+def host_is_ui(host_header: str | None, config: TailscaleServeConfig) -> bool:
+    """The UI is never served on the tailnet, so this is always false."""
+    del host_header, config
+    return False
 
 
 def origin_is_ui(origin: str | None, config: TailscaleServeConfig) -> bool:
-    """True only for the tailnet UI origin, not the preview origin."""
-    raw = (origin or "").strip()
-    if not raw or raw.lower() == "null":
-        return False
-    parts = urlsplit(raw)
-    if parts.scheme != "https":
-        return False
-    if (parts.hostname or "").lower() != config.magic_dns_host:
-        return False
-    port = parts.port if parts.port is not None else 443
-    return port == config.ui_port
+    """The UI is never served on the tailnet, so this is always false."""
+    del origin, config
+    return False
 
 
 def _run_argv(argv: list[str]) -> int:
@@ -574,13 +660,24 @@ def deactivate_tailscale_serve(
     *,
     run: Callable[[list[str]], int] | None = None,
 ) -> None:
-    """Remove the UI and preview Serve mappings this process published."""
+    """Remove the preview Serve mapping this process published.
+
+    The reserved sync port is left alone so an existing sync mapping
+    keeps working after the daemon exits.
+    """
     runner = run if run is not None else _run_argv
-    for port in (config.ui_port, config.preview_serve_port):
-        command = serve_off_argv(port)
-        code = runner(command)
-        if code != 0:
-            log.warning("tailscale serve off exited %s for port %s", code, port)
+    command = serve_off_argv(config.preview_serve_port)
+    if f"--https={config.sync_serve_port}" in command:
+        raise TailscaleServeError(
+            "refusing to turn off the sync Serve port"
+        )
+    code = runner(command)
+    if code != 0:
+        log.warning(
+            "tailscale serve off exited %s for port %s",
+            code,
+            config.preview_serve_port,
+        )
 
 
 def _status_allows_serve(
@@ -593,10 +690,11 @@ def _status_allows_serve(
     try:
         assert_tailnet_only(
             status,
-            ui_port=config.ui_port,
             preview_port=config.preview_serve_port,
             daemon_port=config.daemon_port,
+            sync_port=config.sync_serve_port,
         )
+        assert_preview_mapping_available(status, config)
     except TailscaleFunnelRefused:
         log.error(
             "Tailscale Funnel is enabled; remote serve stays off and "
@@ -617,13 +715,14 @@ def activate_tailscale_serve(
     run: Callable[[list[str]], int] | None = None,
     status_reader: Callable[[], Mapping[str, Any] | None] | None = None,
 ) -> TailscaleServeConfig | None:
-    """Apply tailnet Serve when enabled.
+    """Publish tailnet Live Preview when enabled.
 
     Funnel configuration raises. Status is read before any mapping is
     applied. Funnel already on any port refuses without publishing.
-    Funnel found after apply tears the Switch Bay mappings down. A
-    missing ``tailscale`` binary or a failed command leaves Serve
-    inactive so the local UI still runs.
+    An existing sync mapping on the reserved sync port is not replaced.
+    Funnel found after apply tears the preview mapping down. A missing
+    ``tailscale`` binary or a failed command leaves Serve inactive so
+    the local UI still runs.
     """
     config = config_from_environ(
         env,
@@ -650,8 +749,9 @@ def activate_tailscale_serve(
         deactivate_tailscale_serve(config, run=runner)
         return replace(config, active=False)
     log.info(
-        "tailscale serve ui=%s preview=%s",
-        config.ui_origin,
+        "tailscale serve preview=%s (UI stays on 127.0.0.1:%s; sync port %s untouched)",
         config.preview_origin,
+        config.daemon_port,
+        config.sync_serve_port,
     )
     return replace(config, active=True)
