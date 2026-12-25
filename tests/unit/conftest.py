@@ -24,7 +24,20 @@ unpatched default points.
 
 from __future__ import annotations
 
+import atexit
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
+
+_UNIT_DIR = str(Path(__file__).resolve().parent)
+if _UNIT_DIR not in sys.path:
+    sys.path.insert(0, _UNIT_DIR)
+
+import skill_process_cleanup  # noqa: E402
+
+atexit.register(skill_process_cleanup.reap_tracked_skill_processes)
 
 
 _KEY_ENV = (
@@ -100,3 +113,99 @@ def _isolate_provider_discovery(monkeypatch):
     monkeypatch.setattr(orch, "cleanup_retire_tasks", True)
     monkeypatch.setattr(seats, "ACQUIRE_WAIT_TIMEOUT", 0.05)
     monkeypatch.setattr("switchbay.agents.fast_lookup.lookup_retire_tasks", False)
+
+
+@pytest.fixture(autouse=True)
+def _reap_core_skill_processes(monkeypatch, _isolate_user_state):
+    """Do not leave CE viewer / okstratr ``uv run`` children after a test.
+
+    Those children hold the uv cache lock. Production daemon shutdown
+    leaves them up on purpose; the unit suite has to stop what it starts.
+    Pid and workspace files stay in the per-test state dir so a later
+    test does not inherit a previous viewer binding.
+    """
+    state = _isolate_user_state["state"]
+    monkeypatch.setattr(
+        "switchbay.cebridge.install_skill",
+        lambda **_k: (False, "unit tests do not install curiosity-engine"),
+    )
+    monkeypatch.setattr(
+        "switchbay.ce_viewer_supervisor._state_dir", lambda: state,
+    )
+    monkeypatch.setattr(
+        "switchbay.okstratr_supervisor._state_dir", lambda: state,
+    )
+    _track_supervisor_starts(monkeypatch)
+    _track_skill_popens(monkeypatch)
+    yield
+    skill_process_cleanup.reap_tracked_skill_processes()
+
+
+def pytest_sessionfinish(session, exitstatus):  # noqa: ARG001
+    skill_process_cleanup.reap_tracked_skill_processes()
+
+
+def _track_supervisor_starts(monkeypatch) -> None:
+    from switchbay import ce_viewer_supervisor, okstratr_supervisor
+
+    real_ce_start = ce_viewer_supervisor.start
+    real_oks_start = okstratr_supervisor.start
+
+    def tracking_ce_start(workspace):
+        skill_process_cleanup.begin_start()
+        try:
+            out = real_ce_start(workspace)
+            _track_start_result(out)
+            return out
+        finally:
+            skill_process_cleanup.end_start()
+
+    def tracking_oks_start(workspace=None):
+        skill_process_cleanup.begin_start()
+        try:
+            out = real_oks_start(workspace)
+            _track_start_result(out)
+            return out
+        finally:
+            skill_process_cleanup.end_start()
+
+    monkeypatch.setattr(ce_viewer_supervisor, "start", tracking_ce_start)
+    monkeypatch.setattr(okstratr_supervisor, "start", tracking_oks_start)
+
+
+def _track_start_result(out) -> None:
+    if not isinstance(out, dict):
+        return
+    if out.get("already_running"):
+        return
+    pid = out.get("pid")
+    if isinstance(pid, int):
+        skill_process_cleanup.track_pid(pid)
+
+
+def _track_skill_popens(monkeypatch) -> None:
+    """Record supervisor spawns even when ``start()`` is still in flight."""
+    real_popen = subprocess.Popen
+
+    def tracking_popen(*args, **kwargs):
+        proc = real_popen(*args, **kwargs)
+        argv = args[0] if args else kwargs.get("args")
+        if _is_skill_argv(argv):
+            skill_process_cleanup.track_pid(proc.pid)
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", tracking_popen)
+
+
+def _is_skill_argv(argv) -> bool:
+    if not argv or isinstance(argv, (str, bytes)):
+        return False
+    try:
+        text = " ".join(str(part) for part in argv)
+    except TypeError:
+        return False
+    return (
+        "viewer_server.py" in text
+        or "viewer.sh" in text
+        or "okstratr" in text
+    )
