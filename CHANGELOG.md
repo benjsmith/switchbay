@@ -13,10 +13,14 @@ listener to `8788`. A saved URL that names the local port, such as
 tailnet URL `https://<host>.<tailnet>.ts.net:8443` keeps that URL;
 change the Serve forward to `http://127.0.0.1:8788`. The Docker image
 now listens on `8788`. The old `docker run ... -p 8443:8443` mapping
-no longer reaches the server unless the container is started with
-`--port 8443` or `SWITCHBAY_SYNC_PORT=8443`, or the mapping becomes
-`-p 8788:8788`. If remote preview previously published the Switch Bay
-UI, that leftover mapping is left in place, including when
+no longer reaches the server unless the mapping becomes `-p 8443:8788`
+or `-p 8788:8788`, or the container command is replaced with one that
+keeps `--host 0.0.0.0` and sets `--port 8443`, for example
+`docker run ... -p 8443:8443 ... switchbay-sync --host 0.0.0.0 --port 8443 --data /var/lib/switchbay-sync`.
+Setting `SWITCHBAY_SYNC_PORT=8443` alone does not work with the image,
+because its command passes `--port 8788`. If remote preview previously
+published the Switch Bay UI, that leftover mapping is left in place,
+including when
 `SWITCHBAY_TAILSCALE_UI_PORT` named a port other than `8443`: Switch
 Bay no longer creates, replaces, or turns off a UI mapping. If that
 leftover mapping occupies the tailnet sync port, retarget it to the
