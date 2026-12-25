@@ -430,8 +430,16 @@ class E2EESyncTransport(SyncTransport):
         )
         return data if isinstance(data, dict) else {}
 
-    async def demote_relay(self, thread_id: str) -> None:
-        await self._request("POST", f"/v1/threads/{thread_id}/relay/demote", _json({}))
+    async def demote_relay(self, thread_id: str, relay_url: str = "") -> None:
+        await self._request(
+            "POST",
+            f"/v1/threads/{thread_id}/relay/demote",
+            _json({"relay_url": relay_url}),
+        )
+
+    async def all_wraps(self, thread_id: str) -> list[dict[str, Any]]:
+        data = await self._request("GET", f"/v1/threads/{thread_id}/keys/all")
+        return list(data.get("wraps") or [])
 
     async def put_host_request(self, thread_id: str, request_id: str) -> None:
         await self._request(

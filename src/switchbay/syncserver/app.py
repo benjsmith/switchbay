@@ -131,6 +131,7 @@ def build_app(config: ServerConfig, *, store: ServerStore | None = None) -> web.
     app.router.add_post("/v1/threads/{thread_id}/remove", handle_remove)
     app.router.add_post("/v1/threads/{thread_id}/keys", handle_put_keys)
     app.router.add_get("/v1/threads/{thread_id}/keys", handle_get_keys)
+    app.router.add_get("/v1/threads/{thread_id}/keys/all", handle_get_all_keys)
     app.router.add_get("/v1/threads/{thread_id}/audit", handle_audit)
     app.router.add_post("/v1/threads/{thread_id}/blobs/{blob_id}", handle_put_blob)
     app.router.add_get("/v1/threads/{thread_id}/blobs/{blob_id}", handle_get_blob)
@@ -239,6 +240,7 @@ async def handle_health(request: web.Request) -> web.Response:
         "blobs": config.blob_backend,
         "oidc": bool(config.oidc_issuer),
         "max_bytes": config.max_bytes,
+        "switchbay_replica": bool(request.app.get("switchbay_replica")),
     })
 
 
@@ -462,6 +464,22 @@ async def handle_get_keys(request: web.Request) -> web.Response:
     return web.json_response({
         "wraps": [
             {"epoch": int(row["epoch"]), "wrap": b64encode(bytes(row["wrap"]))}
+            for row in rows
+        ],
+    })
+
+
+async def handle_get_all_keys(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    auth: AuthContext = request["auth"]
+    rows = request.app["store"].wraps_all(thread_id, auth.member_id)
+    return web.json_response({
+        "wraps": [
+            {
+                "epoch": int(row["epoch"]),
+                "member_id": row["member_id"],
+                "wrap": b64encode(bytes(row["wrap"])),
+            }
             for row in rows
         ],
     })
@@ -791,8 +809,11 @@ async def handle_relay_promote(request: web.Request) -> web.Response:
 
 async def handle_relay_demote(request: web.Request) -> web.Response:
     thread_id = _id(request.match_info["thread_id"], what="thread id")
+    body = _json_body(request)
     auth: AuthContext = request["auth"]
-    request.app["store"].demote_relay(thread_id, auth.member_id)
+    request.app["store"].demote_relay(
+        thread_id, auth.member_id, relay_url=str(body.get("relay_url") or ""),
+    )
     return web.json_response({"ok": True, "mode": "replica"})
 
 

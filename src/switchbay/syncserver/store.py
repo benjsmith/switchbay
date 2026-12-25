@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS threads (
     current_epoch INTEGER NOT NULL,
     current_seq INTEGER NOT NULL,
     relay_mode TEXT NOT NULL DEFAULT 'active',
-    relay_generation INTEGER NOT NULL DEFAULT 1
+    relay_generation INTEGER NOT NULL DEFAULT 1,
+    relay_url TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS members (
     thread_id TEXT NOT NULL,
@@ -200,6 +201,8 @@ class ServerStore:
             self._exec(
                 "ALTER TABLE threads ADD COLUMN relay_generation INTEGER NOT NULL DEFAULT 1"
             )
+        if "relay_url" not in cols:
+            self._exec("ALTER TABLE threads ADD COLUMN relay_url TEXT NOT NULL DEFAULT ''")
 
     def _audit(self, thread_id: str, action: str, actor_id: str, detail: str = "") -> None:
         row = self._one("SELECT COALESCE(MAX(id), 0) + 1 AS n FROM audit")
@@ -898,7 +901,7 @@ class ServerStore:
             self._require_reader(thread_id, member_id)
             thread = self._one(
                 """
-                SELECT current_seq, relay_mode, relay_generation
+                SELECT current_seq, relay_mode, relay_generation, relay_url
                 FROM threads WHERE id = ?
                 """,
                 (thread_id,),
@@ -909,14 +912,41 @@ class ServerStore:
                 "SELECT member_id, url, updated_at FROM standbys WHERE thread_id = ? ORDER BY member_id",
                 (thread_id,),
             )
+            requests = self._all(
+                """
+                SELECT request_id, asker_id, created_at FROM host_requests
+                WHERE thread_id = ? ORDER BY created_at
+                """,
+                (thread_id,),
+            )
+            accepts = self._all(
+                """
+                SELECT request_id, member_id, url, accepted_at FROM host_accepts
+                WHERE thread_id = ? ORDER BY accepted_at
+                """,
+                (thread_id,),
+            )
             return {
                 "thread_id": thread_id,
                 "mode": str(thread.get("relay_mode") or "active"),
                 "generation": int(thread.get("relay_generation") or 1),
                 "last_seq": int(thread.get("current_seq") or 0),
+                "relay_url": str(thread.get("relay_url") or ""),
                 "standbys": [
                     {"member_id": row["member_id"], "url": row["url"]}
                     for row in standbys
+                ],
+                "host_requests": [
+                    {"request_id": row["request_id"], "asker_id": row["asker_id"]}
+                    for row in requests
+                ],
+                "host_accepts": [
+                    {
+                        "request_id": row["request_id"],
+                        "member_id": row["member_id"],
+                        "url": row["url"],
+                    }
+                    for row in accepts
                 ],
             }
 
@@ -977,15 +1007,27 @@ class ServerStore:
                         code="already_relay",
                         status=409,
                     )
+                else:
+                    # Any active member may copy new events onto a replica.
+                    # Roles and removed members are not rewritten below.
+                    self._require_reader(thread_id, actor_id)
+                if existing is None and actor_id not in {str(m.get("member_id") or "") for m in members}:
+                    raise SyncError("replica import needs this member", code="forbidden", status=403)
                 for member in members:
+                    prior = self._one(
+                        "SELECT role, status FROM members WHERE thread_id = ? AND member_id = ?",
+                        (thread_id, member["member_id"]),
+                    )
+                    if prior is not None:
+                        # Keep the stored role and status. A removed member
+                        # stays removed, and import cannot promote anyone.
+                        continue
                     self._exec(
                         """
                         INSERT INTO members (
                             thread_id, member_id, role, sign_pub, kx_pub, kind,
                             editor_id, display_name, status, oidc_sub
                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(thread_id, member_id) DO UPDATE SET
-                            role=excluded.role, status=excluded.status
                         """,
                         (
                             thread_id,
@@ -1000,7 +1042,8 @@ class ServerStore:
                             member.get("oidc_sub"),
                         ),
                     )
-                self._require_reader(thread_id, actor_id)
+                if existing is None:
+                    self._require_reader(thread_id, actor_id)
                 highest = 0
                 for event in events:
                     seq = int(event["seq"])
@@ -1086,15 +1129,39 @@ class ServerStore:
                 self._rollback()
                 raise
 
-    def demote_relay(self, thread_id: str, actor_id: str) -> None:
+    def demote_relay(self, thread_id: str, actor_id: str, *, relay_url: str = "") -> None:
         with self._lock:
-            self._require_reader(thread_id, actor_id)
+            actor = self._require_reader(thread_id, actor_id)
+            if actor["role"] != "owner":
+                raise SyncError("only an owner can demote the relay", code="forbidden", status=403)
             self._exec(
-                "UPDATE threads SET relay_mode = 'replica' WHERE id = ?",
-                (thread_id,),
+                "UPDATE threads SET relay_mode = 'replica', relay_url = ? WHERE id = ?",
+                (str(relay_url or "").strip().rstrip("/"), thread_id),
             )
             if self.dialect == "postgres":
                 self._commit()
+
+    def set_relay_url(self, thread_id: str, actor_id: str, relay_url: str) -> None:
+        with self._lock:
+            actor = self._require_reader(thread_id, actor_id)
+            if actor["role"] != "owner":
+                raise SyncError("only an owner can move the relay", code="forbidden", status=403)
+            self._exec(
+                "UPDATE threads SET relay_url = ? WHERE id = ?",
+                (str(relay_url or "").strip().rstrip("/"), thread_id),
+            )
+            if self.dialect == "postgres":
+                self._commit()
+
+    def wraps_all(self, thread_id: str, member_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            actor = self._require_reader(thread_id, member_id)
+            if actor["role"] != "owner":
+                raise SyncError("only an owner can copy key wraps", code="forbidden", status=403)
+            return self._all(
+                "SELECT epoch, member_id, wrap FROM wraps WHERE thread_id = ? ORDER BY epoch, member_id",
+                (thread_id,),
+            )
 
     def put_host_request(self, thread_id: str, request_id: str, asker_id: str) -> None:
         with self._lock:

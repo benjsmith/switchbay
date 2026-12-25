@@ -58,6 +58,7 @@ type ShareView = {
     ask_hosts?: boolean;
     published?: boolean;
     replica_seq?: number;
+    standbys?: { member_id: string; url: string }[];
   } | null;
   members?: Member[];
   profiles?: Profile[];
@@ -304,6 +305,28 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
                 {view.relay.role === "replica" ? " This machine keeps an unpublished copy of the log." : ""}
                 {view.relay.role === "relay" ? " This machine is the current relay." : ""}
               </p>
+              {role === "owner" && (view.relay.standbys ?? []).length > 0 && (
+                <label className="sy-share-label">
+                  Move relay
+                  <select
+                    defaultValue=""
+                    disabled={busy}
+                    onChange={(event) => {
+                      const url = event.target.value;
+                      if (!url) return;
+                      void run(
+                        `/api/threads/${encodeURIComponent(threadId)}/share/move-relay`,
+                        { relay_url: url },
+                      );
+                    }}
+                  >
+                    <option value="">Choose a standby</option>
+                    {(view.relay.standbys ?? []).map((standby) => (
+                      <option key={standby.url} value={standby.url}>{standby.url}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {view.relay.ask_hosts && (
                 <>
                   <p>

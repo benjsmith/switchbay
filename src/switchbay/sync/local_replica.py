@@ -27,7 +27,7 @@ def replica_data_dir() -> Path:
     return statedir.state_root() / "sync-replica"
 
 
-async def local_sync_healthy(port: int) -> bool:
+async def local_sync_health(port: int) -> dict | None:
     import aiohttp
     url = f"http://127.0.0.1:{int(port)}/health"
     try:
@@ -35,20 +35,31 @@ async def local_sync_healthy(port: int) -> bool:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(url) as resp:
                 if resp.status >= 400:
-                    return False
+                    return None
                 data = await resp.json(content_type=None)
-                return bool(isinstance(data, dict) and data.get("ok"))
+                return data if isinstance(data, dict) else None
     except Exception:  # noqa: BLE001
-        return False
+        return None
+
+
+async def local_sync_healthy(port: int) -> bool:
+    data = await local_sync_health(port)
+    return bool(data and data.get("ok"))
 
 
 async def ensure_local_replica_server(*, port: int | None = None) -> str:
-    """Start a loopback sync server if nothing is already listening."""
+    """Start Switch Bay's own loopback replica. Do not reuse a foreign listener."""
     global _RUNNER, _PORT
     listen = configured_local_sync_port() if port is None else int(port)
-    if await local_sync_healthy(listen):
-        return f"http://127.0.0.1:{listen}"
     if _RUNNER is not None and _PORT == listen:
+        return f"http://127.0.0.1:{listen}"
+    health = await local_sync_health(listen)
+    if health and health.get("ok") and health.get("switchbay_replica"):
+        return f"http://127.0.0.1:{listen}"
+    if health and health.get("ok"):
+        # The user's own sync server already owns this port. Callers may
+        # copy a joined thread there as a replica, but must not replace
+        # an active relay for that same thread.
         return f"http://127.0.0.1:{listen}"
     data = replica_data_dir()
     data.mkdir(parents=True, exist_ok=True)
@@ -56,7 +67,9 @@ async def ensure_local_replica_server(*, port: int | None = None) -> str:
         database_url=f"sqlite:///{data / 'sync.db'}",
         blob_dir=str(data / "blobs"),
     )
-    runner = web.AppRunner(build_app(config))
+    app = build_app(config)
+    app["switchbay_replica"] = True
+    runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", listen)
     await site.start()

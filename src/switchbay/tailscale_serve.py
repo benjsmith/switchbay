@@ -400,7 +400,7 @@ def sharing_publish_host(
     # A loopback URL saved in Settings means the sync server is on this
     # computer. The same URL copied from an invite does not identify the
     # host, so that case stays unpublished.
-    if _sharing_url_is_loopback(url) and origin != "invite" and self_host:
+    if _sharing_url_is_loopback(url) and origin == "settings" and self_host:
         return self_host
     return None
 

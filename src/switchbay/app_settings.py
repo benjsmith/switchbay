@@ -408,9 +408,17 @@ def get_sync_server_url_origin() -> str:
     value = str(load().get("sync_server_url_origin") or "").strip()
     if value in {"settings", "invite"}:
         return value
-    # Older installs saved a URL without recording the source. A URL
-    # typed in Settings is the local case; join writes ``invite``.
-    return "settings" if get_sync_server_url() else ""
+    url = get_sync_server_url()
+    if not url:
+        return ""
+    # An earlier build saved an invite URL without recording the source.
+    # A loopback address does not say who hosts the server, so a missing
+    # origin stays unpublished. A tailnet URL still names the host.
+    from urllib.parse import urlsplit
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    if host in {"127.0.0.1", "localhost", "::1"}:
+        return "unknown"
+    return "settings"
 
 
 def set_sync_server_url(url: str, *, origin: str = "settings") -> None:

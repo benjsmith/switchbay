@@ -263,3 +263,135 @@ async def test_person_can_host_one_thread_and_join_another(home):
     await bea.aclose()
     await ada_runner.cleanup()
     await bea_runner.cleanup()
+
+
+def test_loopback_without_recorded_origin_stays_unpublished(home):
+    from switchbay import app_settings
+    app_settings.set_sync_server_url("http://127.0.0.1:8443", origin="invite")
+    def drop_origin(stored):
+        stored.pop("sync_server_url_origin", None)
+    app_settings.update(drop_origin)
+    assert app_settings.get_sync_server_url_origin() == "unknown"
+    calls: list[list[str]] = []
+    result = activate_tailscale_serve(
+        daemon_port=8765,
+        local_preview_port=8769,
+        env={},
+        run=lambda argv: calls.append(list(argv)) or 0,
+        status_reader=lambda: {},
+        sharing_url="http://127.0.0.1:8443",
+        sharing_origin="unknown",
+        self_host_reader=lambda: HOST,
+    )
+    assert result is None
+    assert calls == []
+
+
+def test_existing_hosted_thread_rewrites_loopback_invite():
+    rewritten = invite_server_url(
+        "http://127.0.0.1:8443",
+        saved_url="http://127.0.0.1:8443",
+        origin="unknown",
+        self_host=HOST,
+        hosted=True,
+    )
+    assert rewritten == f"https://{HOST}:8443"
+    kept = invite_server_url(
+        "https://other.example.ts.net:8443",
+        saved_url="http://127.0.0.1:8443",
+        origin="settings",
+        self_host=HOST,
+        hosted=False,
+    )
+    assert kept == "https://other.example.ts.net:8443"
+
+
+@pytest.mark.asyncio
+async def test_viewer_cannot_demote_or_rewrite_roles(home):
+    url, runner, _app = await _serve(home, "host")
+    ada_ws = home / "ada"
+    bea_ws = home / "bea"
+    ada_ws.mkdir()
+    bea_ws.mkdir()
+    ada = ThreadSync(ada_ws, identity=Identity.generate("Ada"))
+    bea = ThreadSync(bea_ws, identity=Identity.generate("Bea"))
+    ada.configure(server_url=url)
+    local = conversations.new_thread(ada_ws, "Hosted")
+    await ada.share_thread(local)
+    invite = await ada.create_invite(local, "viewer")
+    from switchbay import app_settings
+    app_settings.set_sync_server_url("")
+    joined = await bea.join_invite(invite["invite"])
+    remote = joined["thread"]["remote_thread_id"]
+    from switchbay.sync.e2ee import E2EESyncTransport
+    from switchbay.sync.errors import SyncDenied, SyncError
+    viewer = E2EESyncTransport(server_url=url, identity=bea.identity)
+    await viewer.connect()
+    with pytest.raises((SyncError, SyncDenied)):
+        await viewer.demote_relay(remote)
+    members = await viewer.list_members(remote)
+    assert {row["member_id"]: row["role"] for row in members}[bea.identity.member_id] == "viewer"
+    await viewer.close()
+    await ada.post_text(local, "still posting", kind="user", as_agent=False)
+    await ada.flush(local)
+    await ada.aclose()
+    await bea.aclose()
+    await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_move_relay_tells_the_other_member(home):
+    host_url, host_runner, _h = await _serve(home, "host")
+    next_url, next_runner, _n = await _serve(home, "next")
+    ada_ws = home / "ada"
+    bea_ws = home / "bea"
+    ada_ws.mkdir()
+    bea_ws.mkdir()
+    ada = ThreadSync(ada_ws, identity=Identity.generate("Ada"))
+    bea = ThreadSync(bea_ws, identity=Identity.generate("Bea"))
+    ada.configure(server_url=host_url)
+    local = conversations.new_thread(ada_ws, "Hosted")
+    await ada.share_thread(local)
+    await ada.post_text(local, "hello", kind="user", as_agent=False)
+    await ada.flush(local)
+    invite = await ada.create_invite(local, "editor")
+    from switchbay import app_settings
+    app_settings.set_sync_server_url("")
+    joined = await bea.join_invite(invite["invite"])
+    row = ada.store.thread_by_local(local)
+    assert row is not None
+    await ada.pull(local)
+    from switchbay.sync.crypto import b64encode
+    members = []
+    for member in ada.store.members(row["remote_thread_id"]):
+        members.append({
+            "member_id": member["member_id"],
+            "role": member["role"],
+            "sign_pub": b64encode(bytes(member["sign_pub"])),
+            "kx_pub": b64encode(bytes(member["kx_pub"])),
+            "kind": member["kind"],
+            "display_name": member["display_name"],
+            "status": member["status"],
+        })
+    from switchbay.sync.e2ee import E2EESyncTransport
+    replica = E2EESyncTransport(server_url=next_url, identity=ada.identity)
+    await replica.connect()
+    await replica.import_replica(row["remote_thread_id"], {
+        "epoch": int(row["key_epoch"]),
+        "members": members,
+        "events": ada.store.replica_events(row["remote_thread_id"]),
+        "wraps": [],
+    })
+    await replica.close()
+    await ada.move_relay(local, "", next_url)
+    bea_local = joined["thread"]["local_thread_id"]
+    await bea.pull(bea_local)
+    moved = bea.store.thread_by_local(bea_local)
+    assert moved is not None
+    assert moved["server_url"] == next_url
+    await bea.post_text(bea_local, "after move", kind="user", as_agent=False)
+    await bea.flush(bea_local)
+    await ada.aclose()
+    await bea.aclose()
+    await host_runner.cleanup()
+    await next_runner.cleanup()

@@ -78,7 +78,7 @@ def this_machine_hosts_thread(
     if origin == "invite":
         return False
     saved_host = url_hostname(saved_url)
-    if saved_host in LOOPBACK_HOSTS and origin in {"", "settings"}:
+    if saved_host in LOOPBACK_HOSTS and origin == "settings":
         return True
     if self_host and tailnet_host(saved_url) == self_host:
         return True

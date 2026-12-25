@@ -66,7 +66,13 @@ def choose_standby(
             continue
         if not info.get("ok", True):
             continue
-        return {"url": url, "member_id": row.get("member_id") or "", "last_seq": int(info.get("last_seq") or 0)}
+        return {
+            "url": url,
+            "member_id": row.get("member_id") or "",
+            "last_seq": int(info.get("last_seq") or 0),
+            "mode": info.get("mode") or "",
+            "generation": int(info.get("generation") or 1),
+        }
     return None
 
 
@@ -81,7 +87,11 @@ def failover_plan(
     """Decide the next relay step when the current relay may be down."""
     if active_reachable:
         return {"action": "stay", "url": active_url}
-    chosen = choose_standby(standbys, min_seq=min_seq, probe=probe)
+    ordered = sorted(
+        list(standbys),
+        key=lambda row: (str(row.get("member_id") or ""), str(row.get("url") or "")),
+    )
+    chosen = choose_standby(ordered, min_seq=min_seq, probe=probe)
     if chosen is not None:
         return {"action": "failover", "url": chosen["url"], "standby": chosen}
     return {"action": "ask_hosts", "url": active_url}

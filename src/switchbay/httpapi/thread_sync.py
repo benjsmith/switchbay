@@ -66,6 +66,17 @@ def _slot(app: web.Application) -> dict:
     return slot
 
 
+async def _refresh_serve_after_sharing_change_app(app: web.Application) -> None:
+    from switchbay.tailscale_serve import refresh_tailscale_serve
+
+    config = await asyncio.to_thread(refresh_tailscale_serve, app)
+    notices = list(getattr(config, "notices", ()) or ())
+    if notices:
+        app["tailscale_notices"] = notices
+        for notice in notices:
+            await _daemon_ns._broadcast(app, protocol.notice(str(notice)))
+
+
 async def _refresh_serve_after_sharing_change(request: web.Request) -> None:
     from switchbay.tailscale_serve import refresh_tailscale_serve
 
@@ -540,7 +551,10 @@ async def _pump_tick(app: web.Application) -> None:
             local_url = await ensure_local_replica_server()
             for row in replica_threads:
                 await client._seed_local_replica(row, local_url)
+        was_relay = bool(app.get("sync_active_relay"))
         app["sync_active_relay"] = client.store.any_active_relay()
+        if app["sync_active_relay"] and not was_relay:
+            await _refresh_serve_after_sharing_change_app(app)
     except Exception:  # noqa: BLE001
         log.exception("local replica catch-up failed")
     messages = await client.flush_all()
