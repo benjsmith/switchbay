@@ -57,10 +57,9 @@ async def ensure_local_replica_server(*, port: int | None = None) -> str:
     if health and health.get("ok") and health.get("switchbay_replica"):
         return f"http://127.0.0.1:{listen}"
     if health and health.get("ok"):
-        # The user's own sync server already owns this port. Callers may
-        # copy a joined thread there as a replica, but must not replace
-        # an active relay for that same thread.
-        return f"http://127.0.0.1:{listen}"
+        raise RuntimeError(
+            "local sync port is already used by another sync server"
+        )
     data = replica_data_dir()
     data.mkdir(parents=True, exist_ok=True)
     config = ServerConfig(

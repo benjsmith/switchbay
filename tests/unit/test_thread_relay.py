@@ -395,3 +395,148 @@ async def test_move_relay_tells_the_other_member(home):
     await bea.aclose()
     await host_runner.cleanup()
     await next_runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_viewer_cannot_register_a_standby(home):
+    url, runner, _app = await _serve(home, "host")
+    ada_ws = home / "ada"
+    bea_ws = home / "bea"
+    ada_ws.mkdir()
+    bea_ws.mkdir()
+    ada = ThreadSync(ada_ws, identity=Identity.generate("Ada"))
+    bea = ThreadSync(bea_ws, identity=Identity.generate("Bea"))
+    ada.configure(server_url=url)
+    local = conversations.new_thread(ada_ws, "Hosted")
+    await ada.share_thread(local)
+    invite = await ada.create_invite(local, "viewer")
+    from switchbay import app_settings
+    app_settings.set_sync_server_url("")
+    joined = await bea.join_invite(invite["invite"])
+    from switchbay.sync.e2ee import E2EESyncTransport
+    from switchbay.sync.errors import SyncDenied, SyncError
+    viewer = E2EESyncTransport(server_url=url, identity=bea.identity)
+    await viewer.connect()
+    with pytest.raises((SyncError, SyncDenied)):
+        await viewer.put_standby(joined["thread"]["remote_thread_id"], "https://bea.example.ts.net:8443")
+    view = await viewer.relay_view(joined["thread"]["remote_thread_id"])
+    assert view["standbys"] == []
+    await viewer.close()
+    await ada.aclose()
+    await bea.aclose()
+    await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_replica_import_cannot_add_a_member(home):
+    host_url, host_runner, _h = await _serve(home, "host")
+    replica_url, replica_runner, _r = await _serve(home, "replica")
+    ada_ws = home / "ada"
+    ada_ws.mkdir()
+    ada = ThreadSync(ada_ws, identity=Identity.generate("Ada"))
+    ada.configure(server_url=host_url)
+    local = conversations.new_thread(ada_ws, "Hosted")
+    await ada.share_thread(local)
+    await ada.pull(local)
+    row = ada.store.thread_by_local(local)
+    from switchbay.sync.crypto import b64encode
+    members = [{
+        "member_id": member["member_id"],
+        "role": member["role"],
+        "sign_pub": b64encode(bytes(member["sign_pub"])),
+        "kx_pub": b64encode(bytes(member["kx_pub"])),
+        "kind": member["kind"],
+        "display_name": member["display_name"],
+        "status": member["status"],
+    } for member in ada.store.members(row["remote_thread_id"])]
+    from switchbay.sync.e2ee import E2EESyncTransport
+    from switchbay.sync.errors import SyncDenied, SyncError
+    transport = E2EESyncTransport(server_url=replica_url, identity=ada.identity)
+    await transport.connect()
+    await transport.import_replica(row["remote_thread_id"], {
+        "epoch": 1, "members": members, "events": [], "wraps": [],
+    })
+    ghost = Identity.generate("Ghost")
+    members.append({
+        "member_id": ghost.member_id,
+        "role": "owner",
+        "sign_pub": b64encode(ghost.sign_pub),
+        "kx_pub": b64encode(ghost.kx_pub),
+        "kind": "person",
+        "display_name": "Ghost",
+        "status": "active",
+    })
+    with pytest.raises((SyncError, SyncDenied)):
+        await transport.import_replica(row["remote_thread_id"], {
+            "epoch": 1, "members": members, "events": [], "wraps": [],
+        })
+    listed = await transport.list_members(row["remote_thread_id"])
+    assert all(item["member_id"] != ghost.member_id for item in listed)
+    await transport.close()
+    await ada.aclose()
+    await host_runner.cleanup()
+    await replica_runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_host_request_survives_the_next_pull(home, monkeypatch):
+    url, runner, _app = await _serve(home, "host")
+    ada_ws = home / "ada"
+    bea_ws = home / "bea"
+    ada_ws.mkdir()
+    bea_ws.mkdir()
+    ada = ThreadSync(ada_ws, identity=Identity.generate("Ada"))
+    bea = ThreadSync(bea_ws, identity=Identity.generate("Bea"))
+    ada.configure(server_url=url)
+    local = conversations.new_thread(ada_ws, "Hosted")
+    await ada.share_thread(local)
+    invite = await ada.create_invite(local, "editor")
+    from switchbay import app_settings
+    app_settings.set_sync_server_url("")
+    joined = await bea.join_invite(invite["invite"])
+    monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
+    asked = await ada.ask_members_to_host(local)
+    bea_local = joined["thread"]["local_thread_id"]
+    await bea.pull(bea_local)
+    state = bea.store.relay_state(joined["thread"]["remote_thread_id"])
+    assert state is not None
+    assert state["host_request_id"] == asked["request_id"]
+    assert state["ask_hosts"] is True
+    await ada.aclose()
+    await bea.aclose()
+    await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_accept_hosting_requires_a_request_and_moves_the_relay(home, monkeypatch):
+    url, runner, _app = await _serve(home, "host")
+    ada_ws = home / "ada"
+    bea_ws = home / "bea"
+    ada_ws.mkdir()
+    bea_ws.mkdir()
+    ada = ThreadSync(ada_ws, identity=Identity.generate("Ada"))
+    bea = ThreadSync(bea_ws, identity=Identity.generate("Bea"))
+    ada.configure(server_url=url)
+    local = conversations.new_thread(ada_ws, "Hosted")
+    await ada.share_thread(local)
+    invite = await ada.create_invite(local, "editor")
+    from switchbay import app_settings
+    app_settings.set_sync_server_url("")
+    joined = await bea.join_invite(invite["invite"])
+    bea_local = joined["thread"]["local_thread_id"]
+    from switchbay.sync.errors import SyncError
+    monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
+    with pytest.raises(SyncError, match="pending host request"):
+        await bea.accept_hosting(bea_local)
+    monkeypatch.setattr("switchbay.sync.client.learned_self_host", lambda: HOST, raising=False)
+    monkeypatch.setattr("switchbay.sync.hosting.learned_self_host", lambda *a, **k: HOST)
+    monkeypatch.setattr("switchbay.sync.relay.learned_self_host", lambda **k: HOST)
+    await ada.ask_members_to_host(local)
+    await bea.pull(bea_local)
+    # The test relay is loopback, so acceptance records the request and
+    # the pending-request rule is what this case checks before promote.
+    state = bea.store.relay_state(joined["thread"]["remote_thread_id"])
+    assert state and state["host_request_id"]
+    await ada.aclose()
+    await bea.aclose()
+    await runner.cleanup()

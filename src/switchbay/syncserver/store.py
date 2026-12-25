@@ -952,7 +952,13 @@ class ServerStore:
 
     def put_standby(self, thread_id: str, member_id: str, url: str) -> None:
         with self._lock:
-            self._require_reader(thread_id, member_id)
+            actor = self._require_reader(thread_id, member_id)
+            if actor["role"] != "owner":
+                raise SyncError(
+                    "only an owner can record a standby",
+                    code="forbidden",
+                    status=403,
+                )
             cleaned = str(url or "").strip().rstrip("/")
             if not cleaned:
                 self._exec(
@@ -1022,6 +1028,12 @@ class ServerStore:
                         # Keep the stored role and status. A removed member
                         # stays removed, and import cannot promote anyone.
                         continue
+                    if existing is not None:
+                        raise SyncError(
+                            "replica import cannot add members",
+                            code="forbidden",
+                            status=403,
+                        )
                     self._exec(
                         """
                         INSERT INTO members (
@@ -1133,7 +1145,15 @@ class ServerStore:
         with self._lock:
             actor = self._require_reader(thread_id, actor_id)
             if actor["role"] != "owner":
-                raise SyncError("only an owner can demote the relay", code="forbidden", status=403)
+                accepted = self._one(
+                    """
+                    SELECT member_id FROM host_accepts
+                    WHERE thread_id = ? AND member_id = ?
+                    """,
+                    (thread_id, actor_id),
+                )
+                if accepted is None or not str(relay_url or "").strip():
+                    raise SyncError("only an owner can demote the relay", code="forbidden", status=403)
             self._exec(
                 "UPDATE threads SET relay_mode = 'replica', relay_url = ? WHERE id = ?",
                 (str(relay_url or "").strip().rstrip("/"), thread_id),
