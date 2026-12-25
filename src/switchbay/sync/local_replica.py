@@ -19,12 +19,16 @@ from switchbay.tailscale_serve import configured_local_sync_port
 
 log = logging.getLogger("switchbay.sync.local_replica")
 
-_RUNNER: web.AppRunner | None = None
-_PORT = 0
+_RUNNERS: dict[int, web.AppRunner] = {}
 
 
-def replica_data_dir() -> Path:
-    return statedir.state_root() / "sync-replica"
+def replica_data_dir(port: int | None = None) -> Path:
+    root = statedir.state_root() / "sync-replica"
+    if port is None:
+        return root
+    if int(port) == int(configured_local_sync_port()):
+        return root
+    return root / f"port-{int(port)}"
 
 
 async def local_sync_health(port: int) -> dict | None:
@@ -49,9 +53,8 @@ async def local_sync_healthy(port: int) -> bool:
 
 async def ensure_local_replica_server(*, port: int | None = None) -> str:
     """Start Switch Bay's own loopback replica. Do not reuse a foreign listener."""
-    global _RUNNER, _PORT
     listen = configured_local_sync_port() if port is None else int(port)
-    if _RUNNER is not None and _PORT == listen:
+    if listen in _RUNNERS:
         return f"http://127.0.0.1:{listen}"
     health = await local_sync_health(listen)
     if health and health.get("ok") and health.get("switchbay_replica"):
@@ -60,7 +63,7 @@ async def ensure_local_replica_server(*, port: int | None = None) -> str:
         raise RuntimeError(
             "local sync port is already used by another sync server"
         )
-    data = replica_data_dir()
+    data = replica_data_dir(listen)
     data.mkdir(parents=True, exist_ok=True)
     config = ServerConfig(
         database_url=f"sqlite:///{data / 'sync.db'}",
@@ -72,19 +75,20 @@ async def ensure_local_replica_server(*, port: int | None = None) -> str:
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", listen)
     await site.start()
-    _RUNNER = runner
-    _PORT = listen
+    _RUNNERS[listen] = runner
     log.info("local unpublished sync replica on 127.0.0.1:%s", listen)
     return f"http://127.0.0.1:{listen}"
 
 
 async def stop_local_replica_server() -> None:
-    global _RUNNER, _PORT
-    if _RUNNER is not None:
-        await _RUNNER.cleanup()
-    _RUNNER = None
-    _PORT = 0
+    runners = list(_RUNNERS.values())
+    _RUNNERS.clear()
+    for runner in runners:
+        try:
+            await runner.cleanup()
+        except RuntimeError:
+            log.info("local replica cleanup skipped a closed listener")
 
 
 def replica_server_running() -> bool:
-    return _RUNNER is not None
+    return bool(_RUNNERS)

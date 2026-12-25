@@ -1160,29 +1160,33 @@ class ServerStore:
         with self._lock:
             actor = self._require_reader(thread_id, actor_id)
             if actor["role"] != "owner":
-                accepted = self._one(
+                if actor["role"] not in ("owner", "editor"):
+                    raise SyncError("only an owner can demote the relay", code="forbidden", status=403)
+                wanted = str(relay_url or "").strip().rstrip("/")
+                row = self._one(
                     """
-                    SELECT member_id FROM host_accepts
-                    WHERE thread_id = ? AND member_id = ?
+                    SELECT host_accepts.url FROM host_accepts
+                    JOIN host_requests
+                      ON host_requests.thread_id = host_accepts.thread_id
+                     AND host_requests.request_id = host_accepts.request_id
+                    WHERE host_accepts.thread_id = ?
+                      AND host_accepts.member_id = ?
+                      AND host_accepts.url = ?
+                    """,
+                    (thread_id, actor_id, wanted),
+                )
+                promoted = self._one(
+                    """
+                    SELECT actor_id FROM audit
+                    WHERE thread_id = ? AND action = 'relay' AND actor_id = ?
+                    ORDER BY id DESC LIMIT 1
                     """,
                     (thread_id, actor_id),
                 )
-                wanted = str(relay_url or "").strip().rstrip("/")
-                row = None
-                if accepted is not None:
-                    row = self._one(
-                        """
-                        SELECT host_accepts.url FROM host_accepts
-                        JOIN host_requests
-                          ON host_requests.thread_id = host_accepts.thread_id
-                         AND host_requests.request_id = host_accepts.request_id
-                        WHERE host_accepts.thread_id = ?
-                          AND host_accepts.member_id = ?
-                          AND host_accepts.url = ?
-                        """,
-                        (thread_id, actor_id, wanted),
-                    )
-                if row is None or not wanted:
+                # The member who promoted this relay may step it down.
+                # A viewer cannot promote, so this does not let a viewer
+                # redirect the thread.
+                if (row is None or not wanted) and not (promoted is not None and wanted):
                     raise SyncError("only an owner can demote the relay", code="forbidden", status=403)
                 relay_url = wanted
             self._exec(
@@ -1251,7 +1255,13 @@ class ServerStore:
         self, thread_id: str, request_id: str, member_id: str, url: str,
     ) -> None:
         with self._lock:
-            self._require_reader(thread_id, member_id)
+            actor = self._require_reader(thread_id, member_id)
+            if actor["role"] not in ("owner", "editor"):
+                raise SyncError(
+                    "only an owner or editor can accept hosting",
+                    code="forbidden",
+                    status=403,
+                )
             request = self._one(
                 "SELECT request_id FROM host_requests WHERE thread_id = ? AND request_id = ?",
                 (thread_id, request_id),

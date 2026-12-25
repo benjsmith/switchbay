@@ -40,7 +40,7 @@ def home(monkeypatch, tmp_path):
     admin_policy.reset_cache()
 
 
-async def _serve(tmp_path, name="server"):
+async def _serve(tmp_path, name="server", port=0):
     data = tmp_path / name
     data.mkdir(parents=True, exist_ok=True)
     config = ServerConfig(
@@ -50,10 +50,14 @@ async def _serve(tmp_path, name="server"):
     app = build_app(config)
     runner = web.AppRunner(app)
     await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", 0)
+    site = web.TCPSite(runner, "127.0.0.1", port)
     await site.start()
-    port = list(site._server.sockets)[0].getsockname()[1]
-    return f"http://127.0.0.1:{port}", runner, app
+    bound = list(site._server.sockets)[0].getsockname()[1]
+    return f"http://127.0.0.1:{bound}", runner, app
+
+
+def _loopback_tailnet(_host, port=8443):
+    return f"http://127.0.0.1:{int(port)}"
 
 
 def test_invite_keeps_another_servers_url():
@@ -565,6 +569,9 @@ async def test_viewer_cannot_accept_a_made_up_request_or_demote(home):
     await viewer.connect()
     with pytest.raises((SyncError, SyncDenied)):
         await viewer.accept_host_request(remote, "made-up-request", "https://evil.example.ts.net:8443")
+    await viewer.put_host_request(remote, "viewer-request")
+    with pytest.raises((SyncError, SyncDenied)):
+        await viewer.accept_host_request(remote, "viewer-request", "https://evil.example.ts.net:8443")
     with pytest.raises((SyncError, SyncDenied)):
         await viewer.demote_relay(remote, "https://evil.example.ts.net:8443")
     view = await viewer.relay_view(remote)
@@ -616,6 +623,8 @@ async def test_host_request_reaches_members_after_relay_stops(home, monkeypatch)
     assert state is not None
     assert state["host_request_id"] == asked["request_id"]
     assert state["ask_hosts"] is True
+    from switchbay.sync.local_replica import stop_local_replica_server
+    await stop_local_replica_server()
     await bea.aclose()
     await cal.aclose()
     await ada.aclose()
@@ -659,18 +668,19 @@ async def test_accept_hosting_when_relay_is_down_and_pull_still_works(home, monk
     await ada.aclose()
 
 
-@pytest.mark.asyncio
-async def test_second_accept_does_not_start_another_relay(home, monkeypatch):
+async def _two_machine_pair(home, monkeypatch, *, relay_up: bool):
     url, runner, _app = await _serve(home, "host")
-    ada_ws = home / "ada"
     bea_ws = home / "bea"
     cal_ws = home / "cal"
+    ada_ws = home / "ada"
     ada_ws.mkdir()
     bea_ws.mkdir()
     cal_ws.mkdir()
     ada = ThreadSync(ada_ws, identity=Identity.generate("Ada"))
     bea = ThreadSync(bea_ws, identity=Identity.generate("Bea"))
     cal = ThreadSync(cal_ws, identity=Identity.generate("Cal"))
+    bea.sync_port = 18451
+    cal.sync_port = 18452
     ada.configure(server_url=url)
     local = conversations.new_thread(ada_ws, "Hosted")
     await ada.share_thread(local)
@@ -684,18 +694,118 @@ async def test_second_accept_does_not_start_another_relay(home, monkeypatch):
     monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
     monkeypatch.setattr("switchbay.sync.hosting.learned_self_host", lambda *a, **k: HOST)
     monkeypatch.setattr("switchbay.sync.relay.learned_self_host", lambda **k: HOST)
-    monkeypatch.setattr("switchbay.sync.local_replica.configured_local_sync_port", lambda env=None: 18444)
-    monkeypatch.setattr("switchbay.tailscale_serve.configured_local_sync_port", lambda env=None: 18444)
+    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
+    await bea.pull(bea_joined["thread"]["local_thread_id"])
+    await cal.pull(cal_joined["thread"]["local_thread_id"])
+    await bea.pull(bea_joined["thread"]["local_thread_id"])
     await ada.ask_members_to_host(local)
     await bea.pull(bea_joined["thread"]["local_thread_id"])
     await cal.pull(cal_joined["thread"]["local_thread_id"])
+    if not relay_up:
+        await runner.cleanup()
+        runner = None
+    return ada, bea, cal, bea_joined, cal_joined, runner, local
+
+
+@pytest.mark.asyncio
+async def test_second_accept_does_not_start_another_relay(home, monkeypatch):
+    ada, bea, cal, bea_joined, cal_joined, runner, _local = await _two_machine_pair(
+        home, monkeypatch, relay_up=True,
+    )
     await bea.accept_hosting(bea_joined["thread"]["local_thread_id"])
     from switchbay.sync.errors import SyncError
     with pytest.raises(SyncError, match="already accepted"):
         await cal.accept_hosting(cal_joined["thread"]["local_thread_id"])
+    bea_state = bea.store.relay_state(bea_joined["thread"]["remote_thread_id"])
+    cal_state = cal.store.relay_state(cal_joined["thread"]["remote_thread_id"])
+    assert bea_state is not None and bea_state["role"] == "relay"
+    assert cal_state is None or cal_state["role"] != "relay"
     from switchbay.sync.local_replica import stop_local_replica_server
     await stop_local_replica_server()
     await ada.aclose()
     await bea.aclose()
     await cal.aclose()
+    if runner is not None:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_second_accept_while_relay_is_down_leaves_one_relay(home, monkeypatch):
+    ada, bea, cal, bea_joined, cal_joined, runner, _local = await _two_machine_pair(
+        home, monkeypatch, relay_up=False,
+    )
+    for client, joined in ((bea, bea_joined), (cal, cal_joined)):
+        try:
+            await client.pull(joined["thread"]["local_thread_id"])
+        except Exception:
+            pass
+    await bea.accept_hosting(bea_joined["thread"]["local_thread_id"])
+    from switchbay.sync.errors import SyncError
+    with pytest.raises(SyncError, match="already accepted"):
+        await cal.accept_hosting(cal_joined["thread"]["local_thread_id"])
+    bea_state = bea.store.relay_state(bea_joined["thread"]["remote_thread_id"])
+    cal_state = cal.store.relay_state(cal_joined["thread"]["remote_thread_id"])
+    assert bea_state is not None and bea_state["role"] == "relay"
+    assert cal_state is None or cal_state["role"] != "relay"
+    from switchbay.sync.local_replica import stop_local_replica_server
+    await stop_local_replica_server()
+    await ada.aclose()
+    await bea.aclose()
+    await cal.aclose()
+    if runner is not None:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_returned_old_relay_is_demoted(home, monkeypatch):
+    url, runner, _app = await _serve(home, "host", port=18460)
+    ada_ws = home / "ada"
+    bea_ws = home / "bea"
+    ada_ws.mkdir()
+    bea_ws.mkdir()
+    ada = ThreadSync(ada_ws, identity=Identity.generate("Ada"))
+    bea = ThreadSync(bea_ws, identity=Identity.generate("Bea"))
+    bea.sync_port = 18461
+    ada.configure(server_url=url)
+    local = conversations.new_thread(ada_ws, "Hosted")
+    await ada.share_thread(local)
+    invite = await ada.create_invite(local, "editor")
+    from switchbay import app_settings
+    app_settings.set_sync_server_url("")
+    joined = await bea.join_invite(invite["invite"])
+    bea_local = joined["thread"]["local_thread_id"]
+    monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
+    monkeypatch.setattr("switchbay.sync.hosting.learned_self_host", lambda *a, **k: HOST)
+    monkeypatch.setattr("switchbay.sync.relay.learned_self_host", lambda **k: HOST)
+    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
+    await bea.pull(bea_local)
     await runner.cleanup()
+    try:
+        await bea.pull(bea_local)
+    except Exception:
+        pass
+    await bea.accept_hosting(bea_local)
+    await bea.pull(bea_local)
+    state = bea.store.relay_state(joined["thread"]["remote_thread_id"])
+    assert state is not None and state.get("previous_relay_url") == url
+    url2, runner2, _app2 = await _serve(home, "host", port=18460)
+    assert url2 == url
+    from switchbay.sync.e2ee import E2EESyncTransport
+    old = E2EESyncTransport(server_url=url, identity=ada.identity)
+    await old.connect()
+    before = await old.relay_view(joined["thread"]["remote_thread_id"])
+    assert before["mode"] == "active"
+    await old.close()
+    await bea.pull(bea_local)
+    old = E2EESyncTransport(server_url=url, identity=ada.identity)
+    await old.connect()
+    after = await old.relay_view(joined["thread"]["remote_thread_id"])
+    await old.close()
+    assert after["mode"] == "replica"
+    assert after["relay_url"] == "http://127.0.0.1:18461"
+    from switchbay.sync.local_replica import stop_local_replica_server
+    await stop_local_replica_server()
+    await ada.aclose()
+    await bea.aclose()
+    await runner2.cleanup()
+

@@ -880,10 +880,13 @@ class LocalStore:
         host_request_id: str | None = None,
         ask_hosts: bool = False,
         member_addrs: list[dict[str, Any]] | None = None,
+        previous_relay_url: str | None = None,
     ) -> None:
+        previous = self.relay_state(remote_thread_id) or {}
         if member_addrs is None:
-            previous = self.relay_state(remote_thread_id) or {}
             member_addrs = list(previous.get("member_addrs") or [])
+        if previous_relay_url is None:
+            previous_relay_url = str(previous.get("previous_relay_url") or "")
         with self._conn() as conn:
             conn.execute(
                 """
@@ -907,7 +910,11 @@ class LocalStore:
                     int(replica_seq),
                     role,
                     json.dumps(
-                        {"standbys": standbys or [], "member_addrs": member_addrs or []},
+                        {
+                            "standbys": standbys or [],
+                            "member_addrs": member_addrs or [],
+                            "previous_relay_url": str(previous_relay_url or "").rstrip("/"),
+                        },
                         separators=(",", ":"),
                     ),
                     host_request_id,
@@ -933,9 +940,11 @@ class LocalStore:
         if isinstance(raw, dict):
             data["standbys"] = list(raw.get("standbys") or [])
             data["member_addrs"] = list(raw.get("member_addrs") or [])
+            data["previous_relay_url"] = str(raw.get("previous_relay_url") or "")
         else:
             data["standbys"] = list(raw or [])
             data["member_addrs"] = []
+            data["previous_relay_url"] = ""
         data["ask_hosts"] = bool(data.get("ask_hosts"))
         return data
 
