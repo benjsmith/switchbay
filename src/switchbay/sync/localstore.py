@@ -902,6 +902,8 @@ class LocalStore:
             host_asked_at = time.time()
         if key_epoch is None:
             key_epoch = int(previous.get("key_epoch") or 0)
+        if host_request_id is None:
+            host_request_id = previous.get("host_request_id")
         with self._conn() as conn:
             conn.execute(
                 """
