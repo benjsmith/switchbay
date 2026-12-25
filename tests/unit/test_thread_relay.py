@@ -62,7 +62,9 @@ def _loopback_tailnet(_host, port=8443):
 
 def _designated_client(clients, remote_thread_id):
     from switchbay.sync.relay import designated_host_member
-    wanted = designated_host_member(clients[0][0].store.members(remote_thread_id))
+    state = clients[0][0].store.relay_state(remote_thread_id) or {}
+    members = state.get("members") or clients[0][0].store.members(remote_thread_id)
+    wanted = designated_host_member(members, state.get("host_caps") or [])
     for client, local_id in clients:
         if client.identity.member_id == wanted:
             return client, local_id
@@ -656,6 +658,7 @@ async def test_accept_hosting_when_relay_is_down_and_pull_still_works(home, monk
     app_settings.set_sync_server_url("")
     joined = await bea.join_invite(invite["invite"])
     bea_local = joined["thread"]["local_thread_id"]
+    monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
     await ada.pull(local)
     await bea.pull(bea_local)
     await runner.cleanup()
@@ -664,7 +667,6 @@ async def test_accept_hosting_when_relay_is_down_and_pull_still_works(home, monk
             await client.pull(local_id)
         except Exception:
             pass
-    monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
     monkeypatch.setattr("switchbay.sync.hosting.learned_self_host", lambda *a, **k: HOST)
     monkeypatch.setattr("switchbay.sync.relay.learned_self_host", lambda **k: HOST)
     monkeypatch.setattr("switchbay.sync.local_replica.configured_local_sync_port", lambda env=None: 18443)
@@ -816,6 +818,7 @@ async def test_returned_old_relay_is_demoted(home, monkeypatch):
     monkeypatch.setattr("switchbay.sync.hosting.learned_self_host", lambda *a, **k: HOST)
     monkeypatch.setattr("switchbay.sync.relay.learned_self_host", lambda **k: HOST)
     monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
+    monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
     await ada.pull(local)
     await bea.pull(bea_local)
     await runner.cleanup()
@@ -883,6 +886,7 @@ async def test_second_accept_while_new_relay_is_unreachable(home, monkeypatch):
     monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
     monkeypatch.setattr("switchbay.sync.hosting.learned_self_host", lambda *a, **k: HOST)
     monkeypatch.setattr("switchbay.sync.relay.learned_self_host", lambda **k: HOST)
+    monkeypatch.setenv("SWITCHBAY_HOST_TAKEOVER_SECONDS", "30")
     # Tailnet URLs stay unresolved. They are not mapped onto loopback ports.
     await ada.pull(local)
     await bea.pull(bea_joined["thread"]["local_thread_id"])
@@ -974,3 +978,184 @@ async def test_editor_cannot_promote_then_redirect_the_active_relay(home):
     await ada.aclose()
     await bea.aclose()
     await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_removed_member_and_stale_list_leave_one_relay(home, monkeypatch):
+    url, runner, _app = await _serve(home, "host")
+    ada_ws = home / "ada"
+    bea_ws = home / "bea"
+    cal_ws = home / "cal"
+    ada_ws.mkdir()
+    bea_ws.mkdir()
+    cal_ws.mkdir()
+    ada = ThreadSync(ada_ws, identity=Identity.generate("Ada"))
+    bea = ThreadSync(bea_ws, identity=Identity.generate("Bea"))
+    cal = ThreadSync(cal_ws, identity=Identity.generate("Cal"))
+    ada.configure(server_url=url)
+    local = conversations.new_thread(ada_ws, "Hosted")
+    await ada.share_thread(local)
+    from switchbay import app_settings
+    bea_invite = await ada.create_invite(local, "editor")
+    app_settings.set_sync_server_url("")
+    bea_joined = await bea.join_invite(bea_invite["invite"])
+    cal_invite = await ada.create_invite(local, "editor")
+    app_settings.set_sync_server_url("")
+    cal_joined = await cal.join_invite(cal_invite["invite"])
+    monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
+    monkeypatch.setattr("switchbay.sync.hosting.learned_self_host", lambda *a, **k: HOST)
+    monkeypatch.setattr("switchbay.sync.relay.learned_self_host", lambda **k: HOST)
+    monkeypatch.setenv("SWITCHBAY_HOST_TAKEOVER_SECONDS", "30")
+    await ada.pull(local)
+    await bea.pull(bea_joined["thread"]["local_thread_id"])
+    await cal.pull(cal_joined["thread"]["local_thread_id"])
+    remote = bea_joined["thread"]["remote_thread_id"]
+    from switchbay.sync.relay import designated_host_member
+    state = ada.store.relay_state(remote) or {}
+    designated = designated_host_member(state.get("members") or ada.store.members(remote), state.get("host_caps") or [])
+    clients = {
+        ada.identity.member_id: (ada, local),
+        bea.identity.member_id: (bea, bea_joined["thread"]["local_thread_id"]),
+        cal.identity.member_id: (cal, cal_joined["thread"]["local_thread_id"]),
+    }
+    if designated == ada.identity.member_id:
+        designated = bea.identity.member_id if bea.identity.member_id < cal.identity.member_id else cal.identity.member_id
+    removed, removed_local = clients[designated]
+    await ada.remove_member(local, designated)
+    await ada.pull(local)
+    remaining = [
+        (client, local_id)
+        for client, local_id in (
+            (bea, bea_joined["thread"]["local_thread_id"]),
+            (cal, cal_joined["thread"]["local_thread_id"]),
+        )
+        if client is not removed
+    ]
+    fresh, fresh_local = remaining[0]
+    stale, stale_local = remaining[0]
+    if len(remaining) > 1:
+        stale, stale_local = remaining[1]
+    await fresh.pull(fresh_local)
+    # The removed member learns of the removal. The stale editor does not pull.
+    try:
+        await removed.pull(removed_local)
+    except Exception:
+        pass
+    await runner.cleanup()
+    for client, local_id in ((ada, local), (fresh, fresh_local), (stale, stale_local)):
+        try:
+            await client.pull(local_id)
+        except Exception:
+            pass
+    from switchbay.sync.errors import SyncError
+    with pytest.raises(SyncError):
+        await removed.accept_hosting(removed_local)
+    host, host_local = _designated_client([(ada, local), (fresh, fresh_local)], remote)
+    await host.accept_hosting(host_local)
+    if stale is not host:
+        with pytest.raises(SyncError):
+            await stale.accept_hosting(stale_local)
+    active = 0
+    for client in (ada, bea, cal):
+        row = client.store.thread_by_local(
+            local if client is ada else (
+                bea_joined["thread"]["local_thread_id"] if client is bea else cal_joined["thread"]["local_thread_id"]
+            )
+        )
+        state = client.store.relay_state(remote)
+        if state and state.get("role") == "relay" and row and row.get("role") != "revoked":
+            active += 1
+    assert active == 1
+    from switchbay.sync.local_replica import stop_local_replica_server
+    await stop_local_replica_server()
+    await ada.aclose()
+    await bea.aclose()
+    await cal.aclose()
+
+
+@pytest.mark.asyncio
+async def test_member_can_host_when_designated_member_cannot(home, monkeypatch):
+    url, runner, _app = await _serve(home, "host")
+    ada_ws = home / "ada"
+    bea_ws = home / "bea"
+    cal_ws = home / "cal"
+    ada_ws.mkdir()
+    bea_ws.mkdir()
+    cal_ws.mkdir()
+    ada = ThreadSync(ada_ws, identity=Identity.generate("Ada"))
+    bea = ThreadSync(bea_ws, identity=Identity.generate("Bea"))
+    cal = ThreadSync(cal_ws, identity=Identity.generate("Cal"))
+    ada.configure(server_url=url)
+    local = conversations.new_thread(ada_ws, "Hosted")
+    await ada.share_thread(local)
+    from switchbay import app_settings
+    bea_invite = await ada.create_invite(local, "editor")
+    app_settings.set_sync_server_url("")
+    bea_joined = await bea.join_invite(bea_invite["invite"])
+    cal_invite = await ada.create_invite(local, "editor")
+    app_settings.set_sync_server_url("")
+    cal_joined = await cal.join_invite(cal_invite["invite"])
+    monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
+    monkeypatch.setattr("switchbay.sync.hosting.learned_self_host", lambda *a, **k: HOST)
+    monkeypatch.setattr("switchbay.sync.relay.learned_self_host", lambda **k: HOST)
+    monkeypatch.setenv("SWITCHBAY_HOST_TAKEOVER_SECONDS", "0")
+    await ada.pull(local)
+    await bea.pull(bea_joined["thread"]["local_thread_id"])
+    await cal.pull(cal_joined["thread"]["local_thread_id"])
+    await ada.pull(local)
+    remote = bea_joined["thread"]["remote_thread_id"]
+    host, host_local = _designated_client(
+        [
+            (ada, local),
+            (bea, bea_joined["thread"]["local_thread_id"]),
+            (cal, cal_joined["thread"]["local_thread_id"]),
+        ],
+        remote,
+    )
+    host.can_host = False
+    await ada.pull(local)
+    await bea.pull(bea_joined["thread"]["local_thread_id"])
+    await cal.pull(cal_joined["thread"]["local_thread_id"])
+    await runner.cleanup()
+    for client, local_id in (
+        (ada, local),
+        (bea, bea_joined["thread"]["local_thread_id"]),
+        (cal, cal_joined["thread"]["local_thread_id"]),
+    ):
+        try:
+            await client.pull(local_id)
+        except Exception:
+            pass
+    from switchbay.sync.errors import SyncError
+    with pytest.raises(SyncError, match="Tailscale"):
+        await host.accept_hosting(host_local)
+    taker = None
+    taker_local = ""
+    for client, local_id in (
+        (ada, local),
+        (bea, bea_joined["thread"]["local_thread_id"]),
+        (cal, cal_joined["thread"]["local_thread_id"]),
+    ):
+        if client is host:
+            continue
+        try:
+            await client.accept_hosting(local_id)
+        except SyncError:
+            continue
+        taker = client
+        taker_local = local_id
+        break
+    assert taker is not None
+    state = taker.store.relay_state(remote)
+    assert state is not None and state["role"] == "relay"
+    active = 0
+    for client in (ada, bea, cal):
+        state = client.store.relay_state(remote)
+        if state and state.get("role") == "relay":
+            active += 1
+    assert active == 1
+    from switchbay.sync.local_replica import stop_local_replica_server
+    await stop_local_replica_server()
+    await ada.aclose()
+    await bea.aclose()
+    await cal.aclose()

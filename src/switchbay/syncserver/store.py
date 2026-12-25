@@ -128,6 +128,13 @@ CREATE TABLE IF NOT EXISTS member_addrs (
     updated_at DOUBLE PRECISION NOT NULL,
     PRIMARY KEY (thread_id, member_id)
 );
+CREATE TABLE IF NOT EXISTS host_caps (
+    thread_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    capable INTEGER NOT NULL,
+    updated_at DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (thread_id, member_id)
+);
 CREATE TABLE IF NOT EXISTS host_accepts (
     thread_id TEXT NOT NULL,
     request_id TEXT NOT NULL,
@@ -923,6 +930,17 @@ class ServerStore:
                 "SELECT member_id, url FROM member_addrs WHERE thread_id = ? ORDER BY member_id",
                 (thread_id,),
             )
+            host_caps = self._all(
+                "SELECT member_id, capable FROM host_caps WHERE thread_id = ? ORDER BY member_id",
+                (thread_id,),
+            )
+            members = self._all(
+                """
+                SELECT member_id, role, status FROM members
+                WHERE thread_id = ? ORDER BY member_id
+                """,
+                (thread_id,),
+            )
             requests = self._all(
                 """
                 SELECT request_id, asker_id, created_at FROM host_requests
@@ -950,6 +968,18 @@ class ServerStore:
                 "member_addrs": [
                     {"member_id": row["member_id"], "url": row["url"]}
                     for row in member_addrs
+                ],
+                "host_caps": [
+                    {"member_id": row["member_id"], "capable": bool(row["capable"])}
+                    for row in host_caps
+                ],
+                "members": [
+                    {
+                        "member_id": row["member_id"],
+                        "role": row["role"],
+                        "status": row["status"],
+                    }
+                    for row in members
                 ],
                 "host_requests": [
                     {"request_id": row["request_id"], "asker_id": row["asker_id"]}
@@ -1223,6 +1253,22 @@ class ServerStore:
                 ON CONFLICT(thread_id, request_id) DO NOTHING
                 """,
                 (thread_id, request_id, asker_id, time.time()),
+            )
+            if self.dialect == "postgres":
+                self._commit()
+
+    def put_host_cap(self, thread_id: str, member_id: str, capable: bool) -> None:
+        """Record whether this member can host. This does not publish a replica."""
+        with self._lock:
+            self._require_reader(thread_id, member_id)
+            self._exec(
+                """
+                INSERT INTO host_caps (thread_id, member_id, capable, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(thread_id, member_id) DO UPDATE SET
+                    capable=excluded.capable, updated_at=excluded.updated_at
+                """,
+                (thread_id, member_id, 1 if capable else 0, time.time()),
             )
             if self.dialect == "postgres":
                 self._commit()

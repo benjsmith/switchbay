@@ -145,6 +145,7 @@ def build_app(config: ServerConfig, *, store: ServerStore | None = None) -> web.
     app.router.add_get("/v1/threads/{thread_id}/relay", handle_relay_get)
     app.router.add_post("/v1/threads/{thread_id}/standby", handle_standby_put)
     app.router.add_post("/v1/threads/{thread_id}/member-addr", handle_member_addr)
+    app.router.add_post("/v1/threads/{thread_id}/host-cap", handle_host_cap)
     app.router.add_post("/v1/threads/{thread_id}/replica", handle_replica_import)
     app.router.add_post("/v1/threads/{thread_id}/relay/promote", handle_relay_promote)
     app.router.add_post("/v1/threads/{thread_id}/relay/demote", handle_relay_demote)
@@ -730,6 +731,14 @@ async def handle_relay_get(request: web.Request) -> web.Response:
     thread_id = _id(request.match_info["thread_id"], what="thread id")
     auth: AuthContext = request["auth"]
     return web.json_response(request.app["store"].relay_view(thread_id, auth.member_id))
+
+
+async def handle_host_cap(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    body = _json_body(request)
+    auth: AuthContext = request["auth"]
+    request.app["store"].put_host_cap(thread_id, auth.member_id, bool(body.get("capable")))
+    return web.json_response({"ok": True})
 
 
 async def handle_member_addr(request: web.Request) -> web.Response:

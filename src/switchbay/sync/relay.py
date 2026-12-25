@@ -126,12 +126,20 @@ def new_request_id() -> str:
     return uuid.uuid4().hex
 
 
-def designated_host_member(members: Iterable[dict[str, Any]]) -> str:
-    """The one member who may accept while the relay is down.
+def host_succession(
+    members: Iterable[dict[str, Any]],
+    host_caps: Iterable[dict[str, Any]] | None = None,
+) -> list[str]:
+    """Active owners and editors who may host, lowest member id first.
 
-    Every member has the same member list, so they agree without
-    reaching an unpublished or not-yet-shared replica.
+    A member recorded as unable to host is skipped, so another eligible
+    member can take over. Revoked members are never included.
     """
+    unable = {
+        str(row.get("member_id") or "")
+        for row in (host_caps or [])
+        if str(row.get("member_id") or "") and not row.get("capable")
+    }
     eligible = []
     for member in members:
         if str(member.get("status") or "") != "active":
@@ -139,9 +147,26 @@ def designated_host_member(members: Iterable[dict[str, Any]]) -> str:
         if str(member.get("role") or "") not in ("owner", "editor"):
             continue
         member_id = str(member.get("member_id") or "")
-        if member_id:
+        if member_id and member_id not in unable:
             eligible.append(member_id)
-    return min(eligible) if eligible else ""
+    return sorted(eligible)
+
+
+def designated_host_member(
+    members: Iterable[dict[str, Any]],
+    host_caps: Iterable[dict[str, Any]] | None = None,
+) -> str:
+    order = host_succession(members, host_caps)
+    return order[0] if order else ""
+
+
+def host_takeover_seconds() -> float:
+    import os
+    raw = str(os.environ.get("SWITCHBAY_HOST_TAKEOVER_SECONDS") or "8").strip()
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return 8.0
 
 
 def fallback_request_id(thread_id: str, generation: int) -> str:

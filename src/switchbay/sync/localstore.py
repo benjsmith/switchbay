@@ -881,12 +881,24 @@ class LocalStore:
         ask_hosts: bool = False,
         member_addrs: list[dict[str, Any]] | None = None,
         previous_relay_url: str | None = None,
+        host_caps: list[dict[str, Any]] | None = None,
+        members: list[dict[str, Any]] | None = None,
+        host_asked_at: float | None = None,
     ) -> None:
         previous = self.relay_state(remote_thread_id) or {}
         if member_addrs is None:
             member_addrs = list(previous.get("member_addrs") or [])
         if previous_relay_url is None:
             previous_relay_url = str(previous.get("previous_relay_url") or "")
+        if host_caps is None:
+            host_caps = list(previous.get("host_caps") or [])
+        if members is None:
+            members = list(previous.get("members") or [])
+        if host_asked_at is None:
+            host_asked_at = float(previous.get("host_asked_at") or 0)
+        if host_request_id and not host_asked_at:
+            import time
+            host_asked_at = time.time()
         with self._conn() as conn:
             conn.execute(
                 """
@@ -914,6 +926,9 @@ class LocalStore:
                             "standbys": standbys or [],
                             "member_addrs": member_addrs or [],
                             "previous_relay_url": str(previous_relay_url or "").rstrip("/"),
+                            "host_caps": host_caps or [],
+                            "members": members or [],
+                            "host_asked_at": float(host_asked_at or 0),
                         },
                         separators=(",", ":"),
                     ),
@@ -941,10 +956,16 @@ class LocalStore:
             data["standbys"] = list(raw.get("standbys") or [])
             data["member_addrs"] = list(raw.get("member_addrs") or [])
             data["previous_relay_url"] = str(raw.get("previous_relay_url") or "")
+            data["host_caps"] = list(raw.get("host_caps") or [])
+            data["members"] = list(raw.get("members") or [])
+            data["host_asked_at"] = float(raw.get("host_asked_at") or 0)
         else:
             data["standbys"] = list(raw or [])
             data["member_addrs"] = []
             data["previous_relay_url"] = ""
+            data["host_caps"] = []
+            data["members"] = []
+            data["host_asked_at"] = 0.0
         data["ask_hosts"] = bool(data.get("ask_hosts"))
         return data
 
