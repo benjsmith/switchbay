@@ -8,7 +8,7 @@ lock, so the CI post-job ``uv cache prune`` waits five minutes and
 exits 2.
 
 Track the PIDs those supervisors spawn and kill the process trees when
-each test ends, and again when the session finishes.
+the session finishes, before ``uv cache prune`` runs.
 """
 
 from __future__ import annotations

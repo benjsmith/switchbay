@@ -116,29 +116,22 @@ def _isolate_provider_discovery(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _reap_core_skill_processes(monkeypatch, _isolate_user_state):
-    """Do not leave CE viewer / okstratr ``uv run`` children after a test.
+def _reap_core_skill_processes(monkeypatch):
+    """Track CE viewer / okstratr children started by this test.
 
-    Those children hold the uv cache lock. Production daemon shutdown
-    leaves them up on purpose; the unit suite has to stop what it starts.
-    Pid and workspace files stay in the per-test state dir so a later
-    test does not inherit a previous viewer binding.
+    Those ``uv run`` children hold the uv cache lock. Production daemon
+    shutdown leaves them up on purpose, so the suite records the PIDs
+    and stops them when the session ends. Killing them after every test
+    makes the next daemon health check hit a closed port; on Windows
+    that connect can stall the event loop past a test timeout.
     """
-    state = _isolate_user_state["state"]
     monkeypatch.setattr(
         "switchbay.cebridge.install_skill",
         lambda **_k: (False, "unit tests do not install curiosity-engine"),
     )
-    monkeypatch.setattr(
-        "switchbay.ce_viewer_supervisor._state_dir", lambda: state,
-    )
-    monkeypatch.setattr(
-        "switchbay.okstratr_supervisor._state_dir", lambda: state,
-    )
     _track_supervisor_starts(monkeypatch)
     _track_skill_popens(monkeypatch)
     yield
-    skill_process_cleanup.reap_tracked_skill_processes()
 
 
 def pytest_sessionfinish(session, exitstatus):  # noqa: ARG001

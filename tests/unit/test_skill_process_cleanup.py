@@ -73,3 +73,7 @@ async def test_daemon_testserver_skill_children_are_reaped(tmp_path: Path):
             await asyncio.sleep(0.05)
     skill_process_cleanup.reap_tracked_skill_processes()
     assert skill_process_cleanup.live_tracked_pids() == []
+    # Leave no skill server behind for later tests in this session.
+    skill_process_cleanup.wait_for_starts()
+    skill_process_cleanup.reap_tracked_skill_processes()
+    assert skill_process_cleanup.live_tracked_pids() == []
