@@ -1958,9 +1958,6 @@ class ThreadSync:
             if not url or url in seen or self._url_is_this_machine(url):
                 continue
             seen.add(url)
-            loopback = self._same_machine_loopback_url(url)
-            if loopback and loopback not in seen and not self._url_is_this_machine(loopback):
-                urls.append(loopback)
             try:
                 import asyncio
                 transport = build(row["backend"], server_url=url, identity=self.identity)
@@ -1991,6 +1988,7 @@ class ThreadSync:
                 continue
         if row.get("role") == "owner":
             await self._offer_membership_replica(row)
+            answered = True
         if row.get("role") == "revoked":
             raise SyncError("a removed member cannot become the relay")
         if newest_members:
@@ -2002,6 +2000,8 @@ class ThreadSync:
                 role=str(state.get("role") or "participant"),
                 members=newest_members,
                 key_epoch=newest_epoch,
+                ask_hosts=bool(state.get("ask_hosts")),
+                host_request_id=str(state.get("host_request_id") or "") or None,
             )
         if newest_epoch > int(row.get("key_epoch") or 1) and self.store.get_key(row["remote_thread_id"], newest_epoch) is None:
             raise SyncError("a removed member cannot become the relay")
@@ -2026,17 +2026,12 @@ class ThreadSync:
         if me not in order:
             raise SyncError("a removed member cannot become the relay")
         earlier = order[:order.index(me)]
+        if not confirmed:
+            # Membership was not confirmed from a source other machines
+            # can reach, or from the owner who holds the current list.
+            raise SyncError("a removed member cannot become the relay")
         if not earlier:
-            if row.get("role") == "editor" and not confirmed:
-                import time
-                asked_at = float(state.get("host_asked_at") or 0)
-                if not asked_at or (time.time() - asked_at) < host_takeover_seconds():
-                    raise SyncError("a removed member cannot become the relay")
             return
-        # A later member may take over when no earlier member accepted.
-        # The first successful accept stays the only relay.
-        if not earlier:
-            raise SyncError("that host request was already accepted")
         asked_at = float(state.get("host_asked_at") or 0)
         delay = host_takeover_seconds()
         import time
@@ -2047,9 +2042,11 @@ class ThreadSync:
         copied = await self._copy_earlier_relay_log(row, earlier, state)
         if copied == "active":
             raise SyncError("that host request was already accepted")
-        if copied == "unreachable" and await self._earlier_relay_accepted(row, request_id, earlier, state):
-            # The earlier member already accepted. Do not replace that
-            # relay while it cannot be read, and do not drop its posts.
+        if await self._earlier_relay_accepted(row, request_id, earlier, state):
+            raise SyncError("that host request was already accepted")
+        if not await self._earlier_members_did_not_accept(row, earlier, state):
+            # An unreachable earlier member may already be the relay.
+            # Do not assume they never accepted.
             raise SyncError("that host request was already accepted")
 
     async def _earlier_relay_accepted(
@@ -2069,24 +2066,15 @@ class ThreadSync:
             if not url or url in seen:
                 continue
             seen.add(url)
-            candidates = [url]
-            loopback = self._same_machine_loopback_url(url)
-            if loopback and loopback not in candidates:
-                candidates.append(loopback)
-            view = None
-            for candidate in candidates:
+            try:
+                import asyncio
+                transport = build(row["backend"], server_url=url, identity=self.identity)
+                await asyncio.wait_for(transport.connect(), timeout=1)
                 try:
-                    import asyncio
-                    transport = build(row["backend"], server_url=candidate, identity=self.identity)
-                    await asyncio.wait_for(transport.connect(), timeout=1)
-                    try:
-                        view = await transport.relay_view(row["remote_thread_id"])
-                    finally:
-                        await transport.close()
-                    break
-                except (SyncError, SyncOffline, TimeoutError, OSError):
-                    continue
-            if view is None:
+                    view = await transport.relay_view(row["remote_thread_id"])
+                finally:
+                    await transport.close()
+            except (SyncError, SyncOffline, TimeoutError, OSError):
                 continue
             if str(view.get("mode") or "") == "active" and int(view.get("generation") or 1) > int(state.get("generation") or 1):
                 return True
@@ -2095,36 +2083,39 @@ class ThreadSync:
                     return True
         return False
 
-    def _takeover_without_earlier_log(
-        self, earlier: list[str], state: dict[str, Any], row: dict[str, Any],
+    async def _earlier_members_did_not_accept(
+        self, row: dict[str, Any], earlier: list[str], state: dict[str, Any],
     ) -> bool:
-        """Allow one successor to take over when the earlier relay cannot be read.
-
-        The previous relay being down is why the host request exists. A
-        different member who may already be hosting is not taken over
-        until that relay can be read, so its posts are not dropped.
-        """
+        """True only when every earlier member is known not to be hosting."""
         if self._earlier_member_unable(earlier, state):
             return True
-        # The previous relay is down. The owner who hosted it may take
-        # over only after that relay can be read. A different member who
-        # may already be hosting is not replaced while that relay is unseen.
-        previous = str(row.get("server_url") or "").rstrip("/")
-        owner_ids = {
-            str(member.get("member_id") or "")
-            for member in (state.get("members") or [])
-            if str(member.get("role") or "") == "owner"
-        }
-        if earlier and all(member_id in owner_ids for member_id in earlier):
-            # The owner machine is down, so the owner did not become the relay.
-            return True
+        pending = set(earlier)
         for item in state.get("member_addrs") or []:
-            if str(item.get("member_id") or "") not in earlier:
+            member_id = str(item.get("member_id") or "")
+            if member_id not in pending:
                 continue
             url = str(item.get("url") or "").rstrip("/")
-            if url and previous and url == previous:
-                return True
-        return False
+            if not url:
+                continue
+            try:
+                import asyncio
+                transport = build(row["backend"], server_url=url, identity=self.identity)
+                await asyncio.wait_for(transport.connect(), timeout=1)
+                try:
+                    view = await transport.relay_view(row["remote_thread_id"])
+                finally:
+                    await transport.close()
+            except (SyncError, SyncOffline, TimeoutError, OSError):
+                continue
+            if str(view.get("mode") or "") == "active":
+                return False
+            accepts = view.get("host_accepts")
+            if not isinstance(accepts, list):
+                continue
+            if any(str(item.get("member_id") or "") == member_id for item in accepts):
+                return False
+            pending.discard(member_id)
+        return not pending
 
     def _earlier_member_unable(self, earlier: list[str], state: dict[str, Any]) -> bool:
         unable = {
@@ -2148,66 +2139,23 @@ class ThreadSync:
             url = str(item.get("url") or "").rstrip("/")
             if not url:
                 continue
-            candidates = [url]
-            loopback = self._same_machine_loopback_url(url)
-            if loopback and loopback not in candidates:
-                candidates.append(loopback)
-            view = None
-            events = None
-            reached = ""
-            for candidate in candidates:
+            try:
+                import asyncio
+                transport = build(row["backend"], server_url=url, identity=self.identity)
+                await asyncio.wait_for(transport.connect(), timeout=1)
                 try:
-                    import asyncio
-                    transport = build(row["backend"], server_url=candidate, identity=self.identity)
-                    await asyncio.wait_for(transport.connect(), timeout=1)
-                    try:
-                        view = await transport.relay_view(row["remote_thread_id"])
-                        events = await transport.fetch_since(row["remote_thread_id"], 0)
-                    finally:
-                        await transport.close()
-                    reached = candidate
-                    break
-                except (SyncError, SyncOffline, TimeoutError, OSError):
-                    continue
-            if view is None or events is None:
+                    view = await transport.relay_view(row["remote_thread_id"])
+                    events = await transport.fetch_since(row["remote_thread_id"], 0)
+                finally:
+                    await transport.close()
+            except (SyncError, SyncOffline, TimeoutError, OSError):
                 continue
-            url = reached
             saw_reachable = True
             self.store.put_replica_events(row["remote_thread_id"], events)
             if str(view.get("mode") or "") == "active":
                 self.store.set_thread_server_url(row["remote_thread_id"], url)
                 return "active"
         return "copied" if saw_reachable else "unreachable"
-
-    async def _earlier_host_took_over(
-        self,
-        row: dict[str, Any],
-        request_id: str,
-        earlier: list[str],
-        state: dict[str, Any],
-    ) -> bool:
-        urls = []
-        for item in state.get("member_addrs") or []:
-            if str(item.get("member_id") or "") in earlier:
-                urls.append(str(item.get("url") or ""))
-        for url in urls:
-            if not url:
-                continue
-            try:
-                transport = build(row["backend"], server_url=url, identity=self.identity)
-                await transport.connect()
-                try:
-                    view = await transport.relay_view(row["remote_thread_id"])
-                finally:
-                    await transport.close()
-            except (SyncError, SyncOffline):
-                continue
-            if str(view.get("mode") or "") == "active":
-                return True
-            for item in view.get("host_accepts") or []:
-                if str(item.get("request_id") or "") == request_id and item.get("member_id") in earlier:
-                    return True
-        return False
 
     async def _yield_if_another_relay_won(
         self, row: dict[str, Any], request_id: str, public: str,
@@ -2387,19 +2335,6 @@ class ThreadSync:
         except (SyncError, SyncOffline):
             return False
         return str(view.get("mode") or "") == "active"
-
-    def _same_machine_loopback_url(self, url: str) -> str:
-        """Loopback URL for a member address that names this machine.
-
-        A tailnet URL for this machine can be unresolved while the local
-        listener is up. Other machines still cannot read that listener.
-        """
-        from .hosting import learned_self_host, tailnet_host, url_port
-        host = tailnet_host(url)
-        self_host = learned_self_host()
-        if not host or not self_host or host != self_host:
-            return ""
-        return f"http://127.0.0.1:{url_port(url)}"
 
     def _url_is_this_machine(self, url: str) -> bool:
         from .hosting import is_loopback_url, learned_self_host, tailnet_host

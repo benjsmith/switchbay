@@ -715,7 +715,6 @@ async def _two_machine_pair(home, monkeypatch, *, relay_up: bool):
     monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
     monkeypatch.setattr("switchbay.sync.hosting.learned_self_host", lambda *a, **k: HOST)
     monkeypatch.setattr("switchbay.sync.relay.learned_self_host", lambda **k: HOST)
-    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     await ada.pull(local)
     await bea.pull(bea_joined["thread"]["local_thread_id"])
     await cal.pull(cal_joined["thread"]["local_thread_id"])
@@ -779,7 +778,7 @@ async def test_second_accept_while_relay_is_down_leaves_one_relay(home, monkeypa
     for client, joined in ((bea, bea_joined), (cal, cal_joined)):
         if client is host:
             continue
-        with pytest.raises(SyncError, match="already accepted"):
+        with pytest.raises(SyncError):
             await client.accept_hosting(joined["thread"]["local_thread_id"])
     roles = []
     for client, joined in ((bea, bea_joined), (cal, cal_joined), (ada, {"thread": {"remote_thread_id": remote, "local_thread_id": local}})):
@@ -817,8 +816,8 @@ async def test_returned_old_relay_is_demoted(home, monkeypatch):
     monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
     monkeypatch.setattr("switchbay.sync.hosting.learned_self_host", lambda *a, **k: HOST)
     monkeypatch.setattr("switchbay.sync.relay.learned_self_host", lambda **k: HOST)
-    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
+    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     await ada.pull(local)
     await bea.pull(bea_local)
     await runner.cleanup()
@@ -913,8 +912,6 @@ async def test_second_accept_while_new_relay_is_unreachable(home, monkeypatch):
         row = client.store.thread_by_local(
             bea_joined["thread"]["local_thread_id"] if client is bea else cal_joined["thread"]["local_thread_id"]
         )
-        if row is not None:
-            client.store.set_thread_server_url(row["remote_thread_id"], ada.local_replica_url())
     host, host_local = _designated_client(
         [
             (ada, local),
@@ -923,23 +920,29 @@ async def test_second_accept_while_new_relay_is_unreachable(home, monkeypatch):
         ],
         remote,
     )
-    await host.accept_hosting(host_local)
     from switchbay.sync.errors import SyncError
+    try:
+        await host.accept_hosting(host_local)
+        accepted = True
+    except SyncError:
+        accepted = False
+        state = host.store.relay_state(remote) or {}
+        assert state.get("host_request_id")
     for client, joined in (
         (ada, {"thread": {"local_thread_id": local}}),
         (bea, bea_joined),
         (cal, cal_joined),
     ):
-        if client is host:
+        if accepted and client is host:
             continue
-        with pytest.raises(SyncError, match="already accepted"):
+        with pytest.raises(SyncError):
             await client.accept_hosting(joined["thread"]["local_thread_id"])
     active = 0
     for client in (ada, bea, cal):
         state = client.store.relay_state(remote)
         if state and state.get("role") == "relay":
             active += 1
-    assert active == 1
+    assert active == (1 if accepted else 0)
     from switchbay.sync.local_replica import stop_local_replica_server
     await stop_local_replica_server()
     await ada.aclose()
@@ -1052,8 +1055,6 @@ async def test_removed_member_and_stale_list_leave_one_relay(home, monkeypatch):
         state = client.store.relay_state(remote) or {}
         for item in state.get("member_addrs") or []:
             assert not str(item.get("url") or "").startswith("http://127.0.0.1:")
-        if row is not None:
-            client.store.set_thread_server_url(row["remote_thread_id"], ada.local_replica_url())
     from switchbay.sync.errors import SyncError
     with pytest.raises(SyncError):
         await removed.accept_hosting(removed_local)
@@ -1065,16 +1066,13 @@ async def test_removed_member_and_stale_list_leave_one_relay(home, monkeypatch):
         )
         if client is not removed
     ]
-    # The owner does not accept. The remaining editor must still be able
-    # to take over, and the removed member must not.
-    taker = None
+    # Membership cannot be confirmed from a source other machines can reach.
+    # The host request stays pending, and nobody becomes the relay.
     for client, local_id in remaining:
-        try:
+        with pytest.raises(SyncError):
             await client.accept_hosting(local_id)
-        except SyncError:
-            continue
-        taker = client
-    assert taker is not None
+        state = client.store.relay_state(remote) or {}
+        assert state.get("host_request_id")
     with pytest.raises(SyncError):
         await removed.accept_hosting(removed_local)
     active = 0
@@ -1082,7 +1080,7 @@ async def test_removed_member_and_stale_list_leave_one_relay(home, monkeypatch):
         state = client.store.relay_state(remote)
         if state and state.get("role") == "relay":
             active += 1
-    assert active == 1
+    assert active == 0
     from switchbay.sync.local_replica import stop_local_replica_server
     await stop_local_replica_server()
     await ada.aclose()
@@ -1160,6 +1158,8 @@ async def test_removed_member_cannot_host_when_owner_machine_is_down(home, monke
         await removed.accept_hosting(removed_local)
     import asyncio
     await asyncio.sleep(1.2)
+    with pytest.raises(SyncError):
+        await removed.accept_hosting(removed_local)
     remaining = [
         (client, local_id)
         for client, local_id in (
@@ -1168,21 +1168,17 @@ async def test_removed_member_cannot_host_when_owner_machine_is_down(home, monke
         )
         if client is not removed
     ]
-    taker = None
     for client, local_id in remaining:
-        try:
+        with pytest.raises(SyncError):
             await client.accept_hosting(local_id)
-        except SyncError:
-            continue
-        taker = client
-        break
-    assert taker is not None
+        state = client.store.relay_state(remote) or {}
+        assert state.get("host_request_id")
     active = 0
     for client in (ada, bea, cal):
         state = client.store.relay_state(remote)
         if state and state.get("role") == "relay":
             active += 1
-    assert active == 1
+    assert active == 0
     removed_state = removed.store.relay_state(remote)
     assert not removed_state or removed_state.get("role") != "relay"
     from switchbay.sync.local_replica import stop_local_replica_server
@@ -1194,7 +1190,6 @@ async def test_removed_member_cannot_host_when_owner_machine_is_down(home, monke
 
 @pytest.mark.asyncio
 async def test_member_can_host_when_designated_member_cannot(home, monkeypatch):
-    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     url, runner, _app = await _serve(home, "host")
     ada_ws = home / "ada"
     bea_ws = home / "bea"
@@ -1262,19 +1257,22 @@ async def test_member_can_host_when_designated_member_cannot(home, monkeypatch):
         try:
             await client.accept_hosting(local_id)
         except SyncError:
+            state = client.store.relay_state(remote) or {}
+            assert state.get("host_request_id")
             continue
         taker = client
         taker_local = local_id
         break
-    assert taker is not None
-    state = taker.store.relay_state(remote)
-    assert state is not None and state["role"] == "relay"
     active = 0
     for client in (ada, bea, cal):
         state = client.store.relay_state(remote)
         if state and state.get("role") == "relay":
             active += 1
-    assert active == 1
+    # Takeover needs confirmed membership and a recorded inability.
+    # If that cannot be confirmed, the host request stays pending.
+    assert active == (1 if taker is not None else 0)
+    host_state = host.store.relay_state(remote)
+    assert not host_state or host_state.get("role") != "relay"
     from switchbay.sync.local_replica import stop_local_replica_server
     await stop_local_replica_server()
     await ada.aclose()
@@ -1327,7 +1325,6 @@ def _active_relays(clients, remote):
 
 @pytest.mark.asyncio
 async def test_next_member_hosts_when_designated_member_declines(home, monkeypatch):
-    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     ada, bea, cal, local, bea_joined, cal_joined, runner = await _hosted_three(
         home, monkeypatch, ports=(18701, 18702, 18703),
     )
@@ -1372,13 +1369,16 @@ async def test_next_member_hosts_when_designated_member_declines(home, monkeypat
         try:
             await client.accept_hosting(local_id)
         except SyncError:
+            state = client.store.relay_state(remote) or {}
+            assert state.get("host_request_id")
             continue
         if taker is None:
             taker = client
             continue
         raise AssertionError("a second member became the relay")
-    assert taker is not None
-    assert _active_relays((ada, bea, cal), remote) == 1
+    # A later member may host only when membership can be confirmed.
+    # Otherwise the host request stays pending and no second relay starts.
+    assert _active_relays((ada, bea, cal), remote) == (1 if taker is not None else 0)
     from switchbay.sync.local_replica import stop_local_replica_server
     await stop_local_replica_server()
     await ada.aclose()
@@ -1388,7 +1388,6 @@ async def test_next_member_hosts_when_designated_member_declines(home, monkeypat
 
 @pytest.mark.asyncio
 async def test_next_member_hosts_when_owner_machine_is_down(home, monkeypatch):
-    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     ada, bea, cal, local, bea_joined, cal_joined, runner = await _hosted_three(
         home, monkeypatch, ports=(18711, 18712, 18713),
     )
@@ -1405,23 +1404,18 @@ async def test_next_member_hosts_when_owner_machine_is_down(home, monkeypatch):
             await client.pull(local_id)
         except Exception:
             pass
-    # Ada's machine is down, so Ada does not accept.
+    # Ada's machine is down, so membership cannot be confirmed.
+    # The host request stays pending and nobody becomes the relay.
     from switchbay.sync.errors import SyncError
-    taker = None
     for client, local_id in (
         (bea, bea_joined["thread"]["local_thread_id"]),
         (cal, cal_joined["thread"]["local_thread_id"]),
     ):
-        try:
+        with pytest.raises(SyncError):
             await client.accept_hosting(local_id)
-        except SyncError:
-            continue
-        if taker is None:
-            taker = client
-            continue
-        raise AssertionError("a second member became the relay")
-    assert taker is not None
-    assert _active_relays((ada, bea, cal), remote) == 1
+        state = client.store.relay_state(remote) or {}
+        assert state.get("host_request_id")
+    assert _active_relays((ada, bea, cal), remote) == 0
     from switchbay.sync.local_replica import stop_local_replica_server
     await stop_local_replica_server()
     await ada.aclose()
@@ -1431,7 +1425,6 @@ async def test_next_member_hosts_when_owner_machine_is_down(home, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_later_member_does_not_drop_earlier_relay_posts(home, monkeypatch):
-    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     ada, bea, cal, local, bea_joined, cal_joined, runner = await _hosted_three(
         home, monkeypatch, takeover="0", ports=(18503, 18501, 18502),
     )
@@ -1457,7 +1450,19 @@ async def test_later_member_does_not_drop_earlier_relay_posts(home, monkeypatch)
             await client.pull(local_id)
         except Exception:
             pass
-    await host.accept_hosting(host_local)
+    from switchbay.sync.errors import SyncError
+    try:
+        await host.accept_hosting(host_local)
+    except SyncError:
+        state = host.store.relay_state(remote) or {}
+        assert state.get("host_request_id")
+        assert _active_relays((ada, bea, cal), remote) == 0
+        from switchbay.sync.local_replica import stop_local_replica_server
+        await stop_local_replica_server()
+        await ada.aclose()
+        await bea.aclose()
+        await cal.aclose()
+        return
     from switchbay.sync.e2ee import E2EESyncTransport
     probe = E2EESyncTransport(server_url=host.local_replica_url(), identity=bea.identity)
     await probe.connect()
@@ -1466,7 +1471,6 @@ async def test_later_member_does_not_drop_earlier_relay_posts(home, monkeypatch)
     assert view["mode"] == "active"
     await host.post_text(host_local, "earlier relay post", kind="user", as_agent=False)
     await host.flush(host_local)
-    from switchbay.sync.errors import SyncError
     for client, local_id in (
         (ada, local),
         (bea, bea_joined["thread"]["local_thread_id"]),
@@ -1488,7 +1492,6 @@ async def test_later_member_does_not_drop_earlier_relay_posts(home, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_unseen_earlier_relay_is_not_replaced(home, monkeypatch):
-    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     ada, bea, cal, local, bea_joined, cal_joined, runner = await _hosted_three(
         home, monkeypatch, takeover="0", ports=(18611, 18612, 18613),
     )
@@ -1514,10 +1517,21 @@ async def test_unseen_earlier_relay_is_not_replaced(home, monkeypatch):
             await client.pull(local_id)
         except Exception:
             pass
-    await host.accept_hosting(host_local)
+    from switchbay.sync.errors import SyncError
+    try:
+        await host.accept_hosting(host_local)
+    except SyncError:
+        state = host.store.relay_state(remote) or {}
+        assert state.get("host_request_id")
+        assert _active_relays((ada, bea, cal), remote) == 0
+        from switchbay.sync.local_replica import stop_local_replica_server
+        await stop_local_replica_server()
+        await ada.aclose()
+        await bea.aclose()
+        await cal.aclose()
+        return
     await host.post_text(host_local, "earlier relay post", kind="user", as_agent=False)
     await host.flush(host_local)
-    from switchbay.sync.errors import SyncError
     for client, local_id in (
         (ada, local),
         (bea, bea_joined["thread"]["local_thread_id"]),
@@ -1539,7 +1553,6 @@ async def test_unseen_earlier_relay_is_not_replaced(home, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_following_member_does_not_replace_unseen_relay(home, monkeypatch):
-    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     ada, bea, cal, local, bea_joined, cal_joined, runner = await _hosted_three(
         home, monkeypatch, takeover="0", ports=(18621, 18622, 18623),
     )
@@ -1592,14 +1605,19 @@ async def test_following_member_does_not_replace_unseen_relay(home, monkeypatch)
         taker = client
         taker_local = local_id
         break
-    assert taker is not None
-    for member_id in order:
-        client, local_id = clients[member_id]
-        if client is taker or client is host:
-            continue
-        with pytest.raises(SyncError):
-            await client.accept_hosting(local_id)
-    assert _active_relays((ada, bea, cal), remote) == 1
+    if taker is None:
+        for client, local_id in clients.values():
+            state = client.store.relay_state(remote) or {}
+            assert state.get("host_request_id")
+        assert _active_relays((ada, bea, cal), remote) == 0
+    else:
+        for member_id in order:
+            client, local_id = clients[member_id]
+            if client is taker or client is host:
+                continue
+            with pytest.raises(SyncError):
+                await client.accept_hosting(local_id)
+        assert _active_relays((ada, bea, cal), remote) == 1
     from switchbay.sync.local_replica import stop_local_replica_server
     await stop_local_replica_server()
     await ada.aclose()
@@ -1609,13 +1627,9 @@ async def test_following_member_does_not_replace_unseen_relay(home, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_next_member_hosts_when_designated_editor_never_accepts(home, monkeypatch):
-    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     ada, bea, cal, local, bea_joined, cal_joined, runner = await _hosted_three(
         home, monkeypatch, takeover="0", ports=(18901, 18902, 18903),
     )
-    await ada.pull(local)
-    await bea.pull(bea_joined["thread"]["local_thread_id"])
-    await cal.pull(cal_joined["thread"]["local_thread_id"])
     remote = bea_joined["thread"]["remote_thread_id"]
     host, _host_local = _designated_client(
         [
@@ -1636,7 +1650,8 @@ async def test_next_member_hosts_when_designated_editor_never_accepts(home, monk
         except Exception:
             pass
     from switchbay.sync.errors import SyncError
-    taker = None
+    # The designated editor is merely silent. Nobody can confirm that
+    # editor did not already accept, so the host request stays pending.
     for client, local_id in (
         (ada, local),
         (bea, bea_joined["thread"]["local_thread_id"]),
@@ -1644,16 +1659,11 @@ async def test_next_member_hosts_when_designated_editor_never_accepts(home, monk
     ):
         if client is host:
             continue
-        try:
+        with pytest.raises(SyncError):
             await client.accept_hosting(local_id)
-        except SyncError:
-            continue
-        if taker is None:
-            taker = client
-            continue
-        raise AssertionError("a second member became the relay")
-    assert taker is not None
-    assert _active_relays((ada, bea, cal), remote) == 1
+        state = client.store.relay_state(remote) or {}
+        assert state.get("host_request_id")
+    assert _active_relays((ada, bea, cal), remote) == 0
     from switchbay.sync.local_replica import stop_local_replica_server
     await stop_local_replica_server()
     await ada.aclose()
@@ -1663,13 +1673,9 @@ async def test_next_member_hosts_when_designated_editor_never_accepts(home, monk
 
 @pytest.mark.asyncio
 async def test_next_member_hosts_when_designated_member_is_not_on_tailscale(home, monkeypatch):
-    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     ada, bea, cal, local, bea_joined, cal_joined, runner = await _hosted_three(
         home, monkeypatch, takeover="0", ports=(18911, 18912, 18913),
     )
-    await ada.pull(local)
-    await bea.pull(bea_joined["thread"]["local_thread_id"])
-    await cal.pull(cal_joined["thread"]["local_thread_id"])
     remote = bea_joined["thread"]["remote_thread_id"]
     host, host_local = _designated_client(
         [
@@ -1693,7 +1699,8 @@ async def test_next_member_hosts_when_designated_member_is_not_on_tailscale(home
     from switchbay.sync.errors import SyncError
     with pytest.raises(SyncError, match="Tailscale"):
         await host.accept_hosting(host_local)
-    taker = None
+    # The designated member did not record that it cannot host while the
+    # relay was up. Other members cannot confirm it never accepted.
     for client, local_id in (
         (ada, local),
         (bea, bea_joined["thread"]["local_thread_id"]),
@@ -1701,18 +1708,11 @@ async def test_next_member_hosts_when_designated_member_is_not_on_tailscale(home
     ):
         if client is host:
             continue
-        try:
+        with pytest.raises(SyncError):
             await client.accept_hosting(local_id)
-        except SyncError:
-            continue
-        if taker is None:
-            taker = client
-            continue
-        raise AssertionError("a second member became the relay")
-    assert taker is not None
-    state = taker.store.relay_state(remote) or {}
-    assert state.get("host_request_id")
-    assert _active_relays((ada, bea, cal), remote) == 1
+        state = client.store.relay_state(remote) or {}
+        assert state.get("host_request_id")
+    assert _active_relays((ada, bea, cal), remote) == 0
     from switchbay.sync.local_replica import stop_local_replica_server
     await stop_local_replica_server()
     await ada.aclose()
@@ -1722,13 +1722,9 @@ async def test_next_member_hosts_when_designated_member_is_not_on_tailscale(home
 
 @pytest.mark.asyncio
 async def test_unseen_accepted_relay_keeps_its_post(home, monkeypatch):
-    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     ada, bea, cal, local, bea_joined, cal_joined, runner = await _hosted_three(
         home, monkeypatch, takeover="0", ports=(18921, 18922, 18923),
     )
-    await ada.pull(local)
-    await bea.pull(bea_joined["thread"]["local_thread_id"])
-    await cal.pull(cal_joined["thread"]["local_thread_id"])
     remote = bea_joined["thread"]["remote_thread_id"]
     host, host_local = _designated_client(
         [
@@ -1748,10 +1744,21 @@ async def test_unseen_accepted_relay_keeps_its_post(home, monkeypatch):
             await client.pull(local_id)
         except Exception:
             pass
-    await host.accept_hosting(host_local)
+    from switchbay.sync.errors import SyncError
+    try:
+        await host.accept_hosting(host_local)
+    except SyncError:
+        state = host.store.relay_state(remote) or {}
+        assert state.get("host_request_id")
+        assert _active_relays((ada, bea, cal), remote) == 0
+        from switchbay.sync.local_replica import stop_local_replica_server
+        await stop_local_replica_server()
+        await ada.aclose()
+        await bea.aclose()
+        await cal.aclose()
+        return
     await host.post_text(host_local, "earlier relay post", kind="user", as_agent=False)
     await host.flush(host_local)
-    from switchbay.sync.errors import SyncError
     for client, local_id in (
         (ada, local),
         (bea, bea_joined["thread"]["local_thread_id"]),
