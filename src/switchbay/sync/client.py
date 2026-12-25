@@ -1958,6 +1958,9 @@ class ThreadSync:
             if not url or url in seen or self._url_is_this_machine(url):
                 continue
             seen.add(url)
+            loopback = self._same_machine_loopback_url(url)
+            if loopback and loopback not in seen and not self._url_is_this_machine(loopback):
+                urls.append(loopback)
             try:
                 import asyncio
                 transport = build(row["backend"], server_url=url, identity=self.identity)
@@ -2030,8 +2033,9 @@ class ThreadSync:
                 if not asked_at or (time.time() - asked_at) < host_takeover_seconds():
                     raise SyncError("a removed member cannot become the relay")
             return
-        # Only the next member in the succession may take over.
-        if len(order) < 2 or me != order[1]:
+        # A later member may take over when no earlier member accepted.
+        # The first successful accept stays the only relay.
+        if not earlier:
             raise SyncError("that host request was already accepted")
         asked_at = float(state.get("host_asked_at") or 0)
         delay = host_takeover_seconds()
@@ -2065,15 +2069,24 @@ class ThreadSync:
             if not url or url in seen:
                 continue
             seen.add(url)
-            try:
-                import asyncio
-                transport = build(row["backend"], server_url=url, identity=self.identity)
-                await asyncio.wait_for(transport.connect(), timeout=1)
+            candidates = [url]
+            loopback = self._same_machine_loopback_url(url)
+            if loopback and loopback not in candidates:
+                candidates.append(loopback)
+            view = None
+            for candidate in candidates:
                 try:
-                    view = await transport.relay_view(row["remote_thread_id"])
-                finally:
-                    await transport.close()
-            except (SyncError, SyncOffline, TimeoutError, OSError):
+                    import asyncio
+                    transport = build(row["backend"], server_url=candidate, identity=self.identity)
+                    await asyncio.wait_for(transport.connect(), timeout=1)
+                    try:
+                        view = await transport.relay_view(row["remote_thread_id"])
+                    finally:
+                        await transport.close()
+                    break
+                except (SyncError, SyncOffline, TimeoutError, OSError):
+                    continue
+            if view is None:
                 continue
             if str(view.get("mode") or "") == "active" and int(view.get("generation") or 1) > int(state.get("generation") or 1):
                 return True
@@ -2135,17 +2148,30 @@ class ThreadSync:
             url = str(item.get("url") or "").rstrip("/")
             if not url:
                 continue
-            try:
-                import asyncio
-                transport = build(row["backend"], server_url=url, identity=self.identity)
-                await asyncio.wait_for(transport.connect(), timeout=1)
+            candidates = [url]
+            loopback = self._same_machine_loopback_url(url)
+            if loopback and loopback not in candidates:
+                candidates.append(loopback)
+            view = None
+            events = None
+            reached = ""
+            for candidate in candidates:
                 try:
-                    view = await transport.relay_view(row["remote_thread_id"])
-                    events = await transport.fetch_since(row["remote_thread_id"], 0)
-                finally:
-                    await transport.close()
-            except (SyncError, SyncOffline, TimeoutError, OSError):
+                    import asyncio
+                    transport = build(row["backend"], server_url=candidate, identity=self.identity)
+                    await asyncio.wait_for(transport.connect(), timeout=1)
+                    try:
+                        view = await transport.relay_view(row["remote_thread_id"])
+                        events = await transport.fetch_since(row["remote_thread_id"], 0)
+                    finally:
+                        await transport.close()
+                    reached = candidate
+                    break
+                except (SyncError, SyncOffline, TimeoutError, OSError):
+                    continue
+            if view is None or events is None:
                 continue
+            url = reached
             saw_reachable = True
             self.store.put_replica_events(row["remote_thread_id"], events)
             if str(view.get("mode") or "") == "active":
@@ -2361,6 +2387,19 @@ class ThreadSync:
         except (SyncError, SyncOffline):
             return False
         return str(view.get("mode") or "") == "active"
+
+    def _same_machine_loopback_url(self, url: str) -> str:
+        """Loopback URL for a member address that names this machine.
+
+        A tailnet URL for this machine can be unresolved while the local
+        listener is up. Other machines still cannot read that listener.
+        """
+        from .hosting import learned_self_host, tailnet_host, url_port
+        host = tailnet_host(url)
+        self_host = learned_self_host()
+        if not host or not self_host or host != self_host:
+            return ""
+        return f"http://127.0.0.1:{url_port(url)}"
 
     def _url_is_this_machine(self, url: str) -> bool:
         from .hosting import is_loopback_url, learned_self_host, tailnet_host

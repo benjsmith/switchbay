@@ -1194,6 +1194,7 @@ async def test_removed_member_cannot_host_when_owner_machine_is_down(home, monke
 
 @pytest.mark.asyncio
 async def test_member_can_host_when_designated_member_cannot(home, monkeypatch):
+    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     url, runner, _app = await _serve(home, "host")
     ada_ws = home / "ada"
     bea_ws = home / "bea"
@@ -1608,9 +1609,13 @@ async def test_following_member_does_not_replace_unseen_relay(home, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_next_member_hosts_when_designated_editor_never_accepts(home, monkeypatch):
+    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     ada, bea, cal, local, bea_joined, cal_joined, runner = await _hosted_three(
         home, monkeypatch, takeover="0", ports=(18901, 18902, 18903),
     )
+    await ada.pull(local)
+    await bea.pull(bea_joined["thread"]["local_thread_id"])
+    await cal.pull(cal_joined["thread"]["local_thread_id"])
     remote = bea_joined["thread"]["remote_thread_id"]
     host, _host_local = _designated_client(
         [
@@ -1658,9 +1663,13 @@ async def test_next_member_hosts_when_designated_editor_never_accepts(home, monk
 
 @pytest.mark.asyncio
 async def test_next_member_hosts_when_designated_member_is_not_on_tailscale(home, monkeypatch):
+    monkeypatch.setattr("switchbay.sync.relay.tailnet_sync_url", _loopback_tailnet)
     ada, bea, cal, local, bea_joined, cal_joined, runner = await _hosted_three(
         home, monkeypatch, takeover="0", ports=(18911, 18912, 18913),
     )
+    await ada.pull(local)
+    await bea.pull(bea_joined["thread"]["local_thread_id"])
+    await cal.pull(cal_joined["thread"]["local_thread_id"])
     remote = bea_joined["thread"]["remote_thread_id"]
     host, host_local = _designated_client(
         [
@@ -1760,3 +1769,5 @@ async def test_unseen_accepted_relay_keeps_its_post(home, monkeypatch):
     await ada.aclose()
     await bea.aclose()
     await cal.aclose()
+
+
