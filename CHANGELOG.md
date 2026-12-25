@@ -7,14 +7,21 @@ Human-curated release notes. Earlier 0.9.x notes also live on the
 
 **Migration:** `switchbay sync-server` now listens on local port
 `8788` by default, not `8443`. If you already run the server, keep
-passing `--port 8443` or `SWITCHBAY_SYNC_PORT=8443`, or move it to
-`8788` and update the saved server URL. The Docker image now exposes
-`8788`. On a tailnet, publish the sync server yourself on `8443`,
-for example `tailscale serve --bg --https=8443 http://127.0.0.1:8788`.
-If remote preview previously published the Switch Bay UI on `8443`,
-that mapping is left in place: Switch Bay no longer creates, replaces,
-or turns it off. Retarget `8443` to the sync server if collaborators
-should reach it. `SWITCHBAY_TAILSCALE_UI_PORT` is ignored.
+passing `--port 8443` or `SWITCHBAY_SYNC_PORT=8443`, or move the
+listener to `8788`. A saved URL that names the local port, such as
+`https://127.0.0.1:8443`, then needs updating. A client using the
+tailnet URL `https://<host>.<tailnet>.ts.net:8443` keeps that URL;
+change the Serve forward to `http://127.0.0.1:8788`. The Docker image
+now listens on `8788`. The old `docker run ... -p 8443:8443` mapping
+no longer reaches the server unless the container is started with
+`--port 8443` or `SWITCHBAY_SYNC_PORT=8443`, or the mapping becomes
+`-p 8788:8788`. If remote preview previously published the Switch Bay
+UI, that leftover mapping is left in place, including when
+`SWITCHBAY_TAILSCALE_UI_PORT` named a port other than `8443`: Switch
+Bay no longer creates, replaces, or turns off a UI mapping. If that
+leftover mapping occupies the tailnet sync port, retarget it to the
+sync server if collaborators should reach it.
+`SWITCHBAY_TAILSCALE_UI_PORT` is ignored.
 
 Works with curiosity-engine v1.11.2
 (33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
@@ -35,8 +42,8 @@ Works with curiosity-engine v1.11.2
   turns off `8444` and leaves `8443` in place. (#99)
 - **`switchbay sync-server` defaults to local port `8788`.** The
   documented command, Docker image, and `SWITCHBAY_SYNC_PORT` default
-  now use `8788`, so the local sync server does not occupy the
-  tailnet Serve port. (#99)
+  now use `8788`, keeping the local sync port distinct from the
+  tailnet sync port `8443`. (#99)
 - **Remote preview publishing no longer needs the UI.** A
   collaborator on the tailnet opens
   `https://<host>.<tailnet>.ts.net:8444/<workspace>/`. A trusted
