@@ -1135,6 +1135,12 @@ class ServerStore:
                     raise SyncError("thread not found", code="not_found", status=404)
                 if int(thread.get("current_seq") or 0) < int(min_seq):
                     raise SyncError("this replica does not have the full log", code="incomplete_log", status=409)
+                if str(thread.get("relay_mode") or "active") == "active":
+                    raise SyncError(
+                        "this server is already the active relay for that thread",
+                        code="already_relay",
+                        status=409,
+                    )
                 next_gen = max(int(thread.get("relay_generation") or 1), int(generation)) + 1
                 self._exec(
                     """
@@ -1175,18 +1181,7 @@ class ServerStore:
                     """,
                     (thread_id, actor_id, wanted),
                 )
-                promoted = self._one(
-                    """
-                    SELECT actor_id FROM audit
-                    WHERE thread_id = ? AND action = 'relay' AND actor_id = ?
-                    ORDER BY id DESC LIMIT 1
-                    """,
-                    (thread_id, actor_id),
-                )
-                # The member who promoted this relay may step it down.
-                # A viewer cannot promote, so this does not let a viewer
-                # redirect the thread.
-                if (row is None or not wanted) and not (promoted is not None and wanted):
+                if row is None or not wanted:
                     raise SyncError("only an owner can demote the relay", code="forbidden", status=403)
                 relay_url = wanted
             self._exec(

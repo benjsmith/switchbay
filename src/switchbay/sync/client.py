@@ -1734,6 +1734,11 @@ class ThreadSync:
             if getattr(exc, "code", "") == "already_accepted" or "already accepted" in str(exc):
                 raise SyncError("that host request was already accepted") from exc
             raise
+        if not relay_claimed:
+            from .relay import designated_host_member
+            designated = designated_host_member(self.store.members(row["remote_thread_id"]))
+            if designated != self.identity.member_id:
+                raise SyncError("that host request was already accepted")
         local_url = await self._ensure_replica()
         await self._seed_local_replica(row, local_url)
         transport = build(row["backend"], server_url=local_url, identity=self.identity)
@@ -1920,7 +1925,9 @@ class ThreadSync:
             local = build(row["backend"], server_url=local_url, identity=self.identity)
             await local.connect()
             try:
-                await local.demote_relay(row["remote_thread_id"], winner_url)
+                # Step this relay down to the acceptance URL recorded here.
+                # Other members follow the winner from the winner's address.
+                await local.demote_relay(row["remote_thread_id"], public or winner_url)
             finally:
                 await local.close()
         except (SyncError, SyncOffline):

@@ -126,6 +126,24 @@ def new_request_id() -> str:
     return uuid.uuid4().hex
 
 
+def designated_host_member(members: Iterable[dict[str, Any]]) -> str:
+    """The one member who may accept while the relay is down.
+
+    Every member has the same member list, so they agree without
+    reaching an unpublished or not-yet-shared replica.
+    """
+    eligible = []
+    for member in members:
+        if str(member.get("status") or "") != "active":
+            continue
+        if str(member.get("role") or "") not in ("owner", "editor"):
+            continue
+        member_id = str(member.get("member_id") or "")
+        if member_id:
+            eligible.append(member_id)
+    return min(eligible) if eligible else ""
+
+
 def fallback_request_id(thread_id: str, generation: int) -> str:
     """Same request id on every member when the relay is down and no standby answers."""
     import hashlib
