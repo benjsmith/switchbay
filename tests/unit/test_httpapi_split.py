@@ -29,6 +29,7 @@ _INTERNAL_HTTPAPI_HELPERS = {
     "switchbay.httpapi.project_kg_sources._read_sources_body",
     "switchbay.httpapi.guard._tailscale_access",
     "switchbay.httpapi.workspaces_open._optional_store_fields",
+    "switchbay.httpapi.thread_sync._refresh_serve_after_sharing_change",
 }
 
 

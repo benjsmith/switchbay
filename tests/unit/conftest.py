@@ -80,8 +80,13 @@ def _isolate_user_state(tmp_path_factory, monkeypatch):
         "SWITCHBAY_TAILSCALE_SYNC_PORT",
         "SWITCHBAY_TAILSCALE_PREVIEW_PORT",
         "SWITCHBAY_TAILSCALE_USERS",
+        "SWITCHBAY_SYNC_PORT",
     ):
         monkeypatch.delenv(key, raising=False)
+    # Keep the unit suite from reading or changing a live Tailscale Serve
+    # configuration. Tests that exercise Serve inject their own runner.
+    monkeypatch.setattr("switchbay.tailscale_serve._read_serve_status", lambda: None)
+    monkeypatch.setattr("switchbay.tailscale_serve._run_argv", lambda _argv: 127)
     for key in _KEY_ENV:
         monkeypatch.delenv(key, raising=False)
     from switchbay import admin_policy

@@ -62,6 +62,13 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
 
     try:
         await ws.send_json(_daemon_ns._hello_payload(request.app))
+        notices = request.app.get("tailscale_notices") or []
+        if isinstance(notices, list):
+            for notice in notices:
+                text = str(notice or "").strip()
+                if text:
+                    await ws.send_json(protocol.notice(text))
+            request.app["tailscale_notices"] = []
         # 6-week local-model refresh nudge (non-blocking).
         try:
             if await asyncio.to_thread(local_models.should_prompt_refresh):

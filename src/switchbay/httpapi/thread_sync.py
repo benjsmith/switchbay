@@ -63,6 +63,17 @@ def _slot(app: web.Application) -> dict:
     return slot
 
 
+async def _refresh_serve_after_sharing_change(request: web.Request) -> None:
+    from switchbay.tailscale_serve import refresh_tailscale_serve
+
+    config = await asyncio.to_thread(refresh_tailscale_serve, request.app)
+    notices = list(getattr(config, "notices", ()) or ())
+    if notices:
+        request.app["tailscale_notices"] = notices
+        for notice in notices:
+            await _daemon_ns._broadcast(request.app, protocol.notice(str(notice)))
+
+
 def _client(request: web.Request) -> ThreadSync:
     workspace: Path = request.app["workspace"]
     slot = _slot(request.app)
@@ -112,6 +123,7 @@ async def handle_settings(request: web.Request) -> web.Response:
         )
     except SyncError as exc:
         return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    await _refresh_serve_after_sharing_change(request)
     return web.json_response(view)
 
 
@@ -164,6 +176,7 @@ async def handle_join(request: web.Request) -> web.Response:
     await _daemon_ns._broadcast(request.app, protocol.thread_focused(
         thread_id, kind, workspace=str(workspace),
     ))
+    await _refresh_serve_after_sharing_change(request)
     return web.json_response(view)
 
 

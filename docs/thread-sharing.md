@@ -141,12 +141,14 @@ On a tailnet the usual URLs are:
 | What | Local | Shared URL |
 |---|---|---|
 | Switch Bay UI | `http://127.0.0.1:8765` | not shared |
-| Sync server | `http://127.0.0.1:8788` | `https://<host>.<tailnet>.ts.net:8443` |
-| Live Preview | `http://<workspace>.localhost:8769/` | `https://<host>.<tailnet>.ts.net:8444/<workspace>/` |
+| Sync server | `http://127.0.0.1:8443` | `https://<host>.<tailnet>.ts.net:8443` |
+| Live Preview | `http://<workspace>.localhost:8769/` | `https://<host>.<tailnet>.ts.net:8769/<workspace>/` |
 
-Keep those three local ports distinct. Publish the sync server on
-`8443` yourself. Switch Bay does not replace that mapping. Live Preview
-uses `8444` when remote preview is on. See [Remote Live Preview](remote-preview.md).
+Keep those three local ports distinct. A local listener and a tailnet
+Serve port may use the same number. When sharing is configured with
+this machine's tailnet sync URL, Switch Bay publishes the sync server
+on tailnet `8443` and forwards to local `8443`. Live Preview uses
+tailnet `8769` when remote preview is on. See [Remote Live Preview](remote-preview.md).
 
 The Share button stays off the rail when an admin file sets
 `features.thread_sharing` to false, unless that thread is already
@@ -188,7 +190,7 @@ A collaborator on the owner's tailnet needs:
 3. An invite link, or a directory add after both installs have used
    the same server.
 4. For Live Preview, the tailnet preview link and Tailscale access to
-   port `8444`. The owner's UI is not required.
+   port `8769`. The owner's UI is not required.
 
 The share panel also shows who is online and whether a shared agent
 is running.
@@ -198,7 +200,7 @@ is running.
 From a checkout:
 
 ```bash
-python -m switchbay sync-server --http --host 127.0.0.1 --port 8788 --data ./sync-data
+python -m switchbay sync-server --http --host 127.0.0.1 --port 8443 --data ./sync-data
 ```
 
 `--http` is refused on a non-loopback address unless
@@ -213,7 +215,7 @@ Useful flags and environment variables:
 |---|---|---|
 | `--data` | `SWITCHBAY_SYNC_DATA` | `./switchbay-sync-data` |
 | `--host` | `SWITCHBAY_SYNC_HOST` | `127.0.0.1` |
-| `--port` | `SWITCHBAY_SYNC_PORT` | `8788` |
+| `--port` | `SWITCHBAY_SYNC_PORT` | `8443` |
 | `--database` | `SWITCHBAY_SYNC_DATABASE` | SQLite file in the data directory |
 | `--max-bytes` | `SWITCHBAY_SYNC_MAX_BYTES` | 26214400 (25 MB) |
 | `--retention-days` | `SWITCHBAY_SYNC_RETENTION_DAYS` | 0, keep blobs |
@@ -256,13 +258,17 @@ SQLite and blobs under `/var/lib/switchbay-sync`.
 
 ```bash
 docker build -t switchbay-sync .
-docker run --rm -p 8788:8788 -v switchbay-sync:/var/lib/switchbay-sync switchbay-sync
+docker run --rm -p 8443:8443 -v switchbay-sync:/var/lib/switchbay-sync switchbay-sync
 ```
 
 The container listens on HTTPS with a certificate generated on first
 start. Mount your own `tls.crt` and `tls.key` into the data directory,
-or pass `--cert` and `--key`. On a tailnet, publish that local port
-with Tailscale Serve on `8443`. Do not turn Funnel on.
+or pass `--cert` and `--key`. `SWITCHBAY_SYNC_PORT` sets the listen
+port when `--port` is omitted. An explicit `--port` wins over that
+variable. The image command passes `--port 8443`, so changing only
+`SWITCHBAY_SYNC_PORT` does not move the container listener. On a
+tailnet, Switch Bay publishes that local port on tailnet `8443` when
+sharing is configured. Do not turn Funnel on.
 
 ### OIDC
 
