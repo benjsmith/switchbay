@@ -146,13 +146,15 @@ On a tailnet the usual URLs are:
 
 Keep those three local ports distinct. A local listener and a tailnet
 Serve port may use the same number. When sharing is configured with
-this machine's tailnet sync URL, or with a loopback sync URL on the
-machine that runs the server, Switch Bay publishes the sync server
+this machine's tailnet sync URL, Switch Bay publishes the sync server
 on tailnet `8443` and forwards to local `8443`. It learns this
 machine's tailnet name from Tailscale when `SWITCHBAY_TAILSCALE_HOST`
 is not set. A sharing URL for another machine does not publish this
-machine's sync server. Live Preview uses tailnet `8769` when remote
-preview is on. See [Remote Live Preview](remote-preview.md).
+machine's sync server. A loopback URL such as `http://127.0.0.1:8443`
+does not publish the sync server on the tailnet, because that address
+does not say which machine runs the server. Save this machine's
+tailnet sync URL to publish it. Live Preview uses tailnet `8769` when
+remote preview is on. See [Remote Live Preview](remote-preview.md).
 
 The Share button stays off the rail when an admin file sets
 `features.thread_sharing` to false, unless that thread is already

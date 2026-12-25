@@ -369,7 +369,6 @@ def sharing_publish_host(
     if not url:
         return None
     self_host = this_machine_magic_dns_host(env, self_host_reader=self_host_reader)
-    url_host = (urlsplit(url).hostname or "").lower()
     url_tailnet = _host_from_sharing_url(url)
     if url_tailnet:
         # A tailnet URL is this machine only when it matches this node's
@@ -378,8 +377,10 @@ def sharing_publish_host(
         if not self_host or self_host != url_tailnet:
             return None
         return url_tailnet
-    if url_host in _LOOPBACK_HOSTS:
-        return self_host
+    # A loopback URL does not say which machine runs the sync server.
+    # An invite can copy the owner's loopback URL onto a collaborator,
+    # so loopback stays unpublished. The owner should save this
+    # machine's tailnet sync URL.
     return None
 
 

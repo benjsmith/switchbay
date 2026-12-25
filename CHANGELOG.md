@@ -15,11 +15,12 @@ moves from `8444` to `8769`. If a tailnet preview URL still uses
 - **Sync server default port restored, and Switch Bay publishes it.**
   `switchbay sync-server`, `SWITCHBAY_SYNC_PORT`, and the Docker image
   listen on `8443` unless `--port` says otherwise. When sharing is
-  configured with this machine's tailnet sync URL, or with a loopback
-  sync URL on the machine that runs the server, Switch Bay publishes
+  configured with this machine's tailnet sync URL, Switch Bay publishes
   tailnet `8443` to local `8443`. It learns this machine's tailnet name
   from Tailscale when the host variable is not set. A sharing URL for
-  another machine does not publish this machine's sync server. The
+  another machine does not publish this machine's sync server. A
+  loopback sharing URL does not publish the sync server on the tailnet;
+  save this machine's tailnet sync URL to publish it. The
   local UI stays on `8765` and is never published. A leftover UI
   mapping on tailnet `8443`, or on a
   custom `SWITCHBAY_TAILSCALE_UI_PORT`, is turned off. When sharing is
