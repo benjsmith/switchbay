@@ -915,7 +915,7 @@ class ServerStore:
             self._require_reader(thread_id, member_id)
             thread = self._one(
                 """
-                SELECT current_seq, relay_mode, relay_generation, relay_url
+                SELECT current_seq, current_epoch, relay_mode, relay_generation, relay_url
                 FROM threads WHERE id = ?
                 """,
                 (thread_id,),
@@ -960,6 +960,7 @@ class ServerStore:
                 "mode": str(thread.get("relay_mode") or "active"),
                 "generation": int(thread.get("relay_generation") or 1),
                 "last_seq": int(thread.get("current_seq") or 0),
+                "key_epoch": int(thread.get("current_epoch") or 1),
                 "relay_url": str(thread.get("relay_url") or ""),
                 "standbys": [
                     {"member_id": row["member_id"], "url": row["url"]}

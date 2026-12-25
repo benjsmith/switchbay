@@ -1566,6 +1566,7 @@ class ThreadSync:
             member_addrs=member_addrs,
             host_caps=list(view.get("host_caps") or []),
             members=list(view.get("members") or []),
+            key_epoch=int(view.get("key_epoch") or row.get("key_epoch") or 1),
         )
         self._remember_members(row["remote_thread_id"])
         return self._relay_view(row["remote_thread_id"], row["server_url"])
@@ -1722,7 +1723,7 @@ class ThreadSync:
         if row is None:
             raise SyncError("thread is not shared")
         if row.get("role") not in ("owner", "editor"):
-            raise SyncError("a removed member cannot become the relay")
+            raise SyncError("only an owner or editor can accept hosting")
         state = self.store.relay_state(row["remote_thread_id"]) or {}
         request_id = str(state.get("host_request_id") or "")
         if not request_id:
@@ -1744,7 +1745,7 @@ class ThreadSync:
             current = await self.transport_for(row["server_url"], row["backend"])
             await self._refresh_members(row, current)
             if row.get("role") not in ("owner", "editor"):
-                raise SyncError("a removed member cannot become the relay")
+                raise SyncError("only an owner or editor can accept hosting")
             if hasattr(current, "put_host_request"):
                 await current.put_host_request(row["remote_thread_id"], request_id)
             if hasattr(current, "accept_host_request"):
@@ -1764,6 +1765,8 @@ class ThreadSync:
             raise
         if not relay_claimed:
             await self._claim_offline_host(row, request_id)
+        if not self._holds_snapshot_key(row):
+            raise SyncError("this member does not hold the current thread key")
         local_url = await self._ensure_replica()
         await self._seed_local_replica(row, local_url)
         transport = build(row["backend"], server_url=local_url, identity=self.identity)
@@ -1905,20 +1908,38 @@ class ThreadSync:
         finally:
             await transport.close()
 
+    def _holds_snapshot_key(self, row: dict[str, Any]) -> bool:
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        epoch = int(state.get("key_epoch") or row.get("key_epoch") or 1)
+        if int(row.get("key_epoch") or 0) < epoch:
+            return False
+        return self.store.get_key(row["remote_thread_id"], epoch) is not None
+
     async def _claim_offline_host(self, row: dict[str, Any], request_id: str) -> None:
         """Accept while the relay is down, without needing the new relay yet."""
         from .relay import host_succession, host_takeover_seconds
         if row.get("role") not in ("owner", "editor"):
+            raise SyncError("only an owner or editor can accept hosting")
+        if not self._holds_snapshot_key(row):
             raise SyncError("a removed member cannot become the relay")
         state = self.store.relay_state(row["remote_thread_id"]) or {}
         members = list(state.get("members") or []) or self.store.members(row["remote_thread_id"])
+        epoch = int(state.get("key_epoch") or row.get("key_epoch") or 1)
+        # A snapshot from before a removal still lists the removed member.
+        # Only a member who holds the snapshot epoch may use that snapshot.
+        if int(row.get("key_epoch") or 0) != epoch:
+            raise SyncError("that host request was already accepted")
         order = host_succession(members, state.get("host_caps") or [])
         me = self.identity.member_id
         if me not in order:
-            raise SyncError("that host request was already accepted")
+            raise SyncError("a removed member cannot become the relay")
         earlier = order[:order.index(me)]
         if not earlier:
             return
+        # Only the next member in the succession may take over. A later
+        # member does not, so two later members cannot both become relays.
+        if len(order) < 2 or me != order[1]:
+            raise SyncError("that host request was already accepted")
         asked_at = float(state.get("host_asked_at") or 0)
         delay = host_takeover_seconds()
         import time
@@ -1926,8 +1947,79 @@ class ThreadSync:
             raise SyncError("that host request was already accepted")
         if delay and not asked_at:
             raise SyncError("that host request was already accepted")
-        if await self._earlier_host_took_over(row, request_id, earlier, state):
+        copied = await self._copy_earlier_relay_log(row, earlier, state)
+        if copied == "active":
             raise SyncError("that host request was already accepted")
+        if copied == "unreachable" and not self._takeover_without_earlier_log(earlier, state, row):
+            # The earlier relay may have accepted posts this member cannot
+            # see yet. Do not take over and drop those posts.
+            raise SyncError("that host request was already accepted")
+
+    def _takeover_without_earlier_log(
+        self, earlier: list[str], state: dict[str, Any], row: dict[str, Any],
+    ) -> bool:
+        """Allow one successor to take over when the earlier relay cannot be read.
+
+        The previous relay being down is why the host request exists. A
+        different member who may already be hosting is not taken over
+        until that relay can be read, so its posts are not dropped.
+        """
+        if self._earlier_member_unable(earlier, state):
+            return True
+        # The previous relay is already down. The next member may take
+        # over when the earlier candidate cannot be reached. A reachable
+        # earlier relay is handled before this check.
+        previous = str(state.get("previous_relay_url") or row.get("server_url") or "").rstrip("/")
+        if previous:
+            return True
+        previous = str(row.get("server_url") or "").rstrip("/")
+        for item in state.get("member_addrs") or []:
+            if str(item.get("member_id") or "") not in earlier:
+                continue
+            url = str(item.get("url") or "").rstrip("/")
+            if url and previous and url != previous:
+                return False
+        return True
+
+    def _earlier_member_unable(self, earlier: list[str], state: dict[str, Any]) -> bool:
+        unable = {
+            str(item.get("member_id") or "")
+            for item in (state.get("host_caps") or [])
+            if not item.get("capable")
+        }
+        return bool(earlier) and all(member_id in unable for member_id in earlier)
+
+    async def _copy_earlier_relay_log(
+        self,
+        row: dict[str, Any],
+        earlier: list[str],
+        state: dict[str, Any],
+    ) -> str:
+        """Copy a reachable earlier relay. Return active, copied, or unreachable."""
+        saw_reachable = False
+        for item in state.get("member_addrs") or []:
+            if str(item.get("member_id") or "") not in earlier:
+                continue
+            url = str(item.get("url") or "").rstrip("/")
+            if not url:
+                continue
+            try:
+                import asyncio
+                transport = build(row["backend"], server_url=url, identity=self.identity)
+                await asyncio.wait_for(transport.connect(), timeout=1)
+                try:
+                    view = await transport.relay_view(row["remote_thread_id"])
+                    events = await transport.fetch_since(row["remote_thread_id"], 0)
+                finally:
+                    await transport.close()
+            except (SyncError, SyncOffline, TimeoutError, OSError):
+                continue
+            saw_reachable = True
+            self.store.put_replica_events(row["remote_thread_id"], events)
+            if str(view.get("mode") or "") == "active":
+                self.store.set_thread_server_url(row["remote_thread_id"], url)
+                return "active"
+        return "copied" if saw_reachable else "unreachable"
 
     async def _earlier_host_took_over(
         self,

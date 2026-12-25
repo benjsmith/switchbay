@@ -884,6 +884,7 @@ class LocalStore:
         host_caps: list[dict[str, Any]] | None = None,
         members: list[dict[str, Any]] | None = None,
         host_asked_at: float | None = None,
+        key_epoch: int | None = None,
     ) -> None:
         previous = self.relay_state(remote_thread_id) or {}
         if member_addrs is None:
@@ -899,6 +900,8 @@ class LocalStore:
         if host_request_id and not host_asked_at:
             import time
             host_asked_at = time.time()
+        if key_epoch is None:
+            key_epoch = int(previous.get("key_epoch") or 0)
         with self._conn() as conn:
             conn.execute(
                 """
@@ -929,6 +932,7 @@ class LocalStore:
                             "host_caps": host_caps or [],
                             "members": members or [],
                             "host_asked_at": float(host_asked_at or 0),
+                            "key_epoch": int(key_epoch or 0),
                         },
                         separators=(",", ":"),
                     ),
@@ -959,6 +963,7 @@ class LocalStore:
             data["host_caps"] = list(raw.get("host_caps") or [])
             data["members"] = list(raw.get("members") or [])
             data["host_asked_at"] = float(raw.get("host_asked_at") or 0)
+            data["key_epoch"] = int(raw.get("key_epoch") or 0)
         else:
             data["standbys"] = list(raw or [])
             data["member_addrs"] = []
@@ -966,6 +971,7 @@ class LocalStore:
             data["host_caps"] = []
             data["members"] = []
             data["host_asked_at"] = 0.0
+            data["key_epoch"] = 0
         data["ask_hosts"] = bool(data.get("ask_hosts"))
         return data
 

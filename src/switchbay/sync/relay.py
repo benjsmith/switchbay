@@ -179,8 +179,9 @@ def fallback_request_id(thread_id: str, generation: int) -> str:
 async def probe_relay(url: str, thread_id: str, transport_factory) -> dict[str, Any] | None:
     """Health plus log length for one candidate relay."""
     try:
+        import asyncio
         transport = transport_factory(url)
-        await transport.connect()
+        await asyncio.wait_for(transport.connect(), timeout=1)
         try:
             health = await transport.health()
             if not health.get("ok", True):
@@ -194,7 +195,7 @@ async def probe_relay(url: str, thread_id: str, transport_factory) -> dict[str, 
             }
         finally:
             await transport.close()
-    except (SyncOffline, SyncError, OSError):
+    except (SyncOffline, SyncError, OSError, TimeoutError):
         return None
 
 
