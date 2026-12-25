@@ -19,9 +19,12 @@ moves from `8444` to `8769`. If a tailnet preview URL still uses
   tailnet `8443` to local `8443`. It learns this machine's tailnet name
   from Tailscale when the host variable is not set. A sharing URL for
   another machine does not publish this machine's sync server. A
-  loopback sharing URL does not publish the sync server on the tailnet;
-  save this machine's tailnet sync URL to publish it. The
-  local UI stays on `8765` and is never published. A leftover UI
+  loopback URL saved in Settings means the sync server is on this
+  computer, and Switch Bay publishes it when this machine's tailnet
+  name can be learned. A loopback URL copied from an invite does not
+  publish. Invites for a thread hosted here carry this machine's
+  tailnet sync URL. The local UI stays on `8765` and is never
+  published. A leftover UI
   mapping on tailnet `8443`, or on a
   custom `SWITCHBAY_TAILSCALE_UI_PORT`, is turned off. When sharing is
   configured, Switch Bay then publishes the sync server on that port.
@@ -34,6 +37,16 @@ moves from `8444` to `8769`. If a tailnet preview URL still uses
   it to `8769` when it publishes preview, turns off `8444` only for
   that preview mapping, and notifies the owner in the rail and the
   daemon log. A foreign `8444` mapping is left in place.
+- **Shared threads keep a spare copy of the encrypted log.** While the
+  current relay is online, participants copy the log. One relay assigns
+  message order. If that relay goes offline, Switch Bay fails over to a
+  reachable standby that already has the log. If none is reachable, a
+  member can ask the others whether someone already running Tailscale
+  for Switch Bay can host the path. A machine that is not running
+  Tailscale ignores the request, and the asker is not told who was
+  skipped. Accepting asks that person to share tailnet access. Switch
+  Bay does not change tailnet policy. Ownership transfer stays a role
+  change and does not move the relay.
 
 ## 2026-12-22 — v0.43.1
 

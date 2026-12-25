@@ -67,9 +67,10 @@ export default function ThreadSyncSettings({ open }: { open: boolean }) {
         sync server URL, for example
         {" "}<code>https://machine.tailnet.ts.net:8443</code>.
         The Switch Bay UI stays on this machine and is not shared.
-        When this URL is this machine's tailnet sync address, Switch Bay
-        publishes the local sync server on tailnet port 8443. A loopback
-        URL does not publish it.
+        When this URL is this machine's tailnet sync address, or a
+        loopback address saved here, Switch Bay publishes the local sync
+        server on tailnet port 8443. A loopback URL copied from an invite
+        does not publish it.
       </p>
       {reason && <p className="sy-share-note">{reason}</p>}
       <div className="sy-settings-fields">

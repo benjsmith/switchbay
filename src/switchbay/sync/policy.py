@@ -51,6 +51,9 @@ def effective() -> dict[str, Any]:
         "backend": backend,
         "backends": allowed,
         "server_url": server_url,
+        "server_url_origin": (
+            "settings" if lock and policy_url else app_settings.get_sync_server_url_origin()
+        ),
         "backend_ready": backend in _READY,
         "feature_enabled": feature_on,
     }
@@ -92,7 +95,12 @@ def require_sharing(*, server_url: str | None = None, backend: str | None = None
     return view
 
 
-def configure(*, server_url: str | None = None, backend: str | None = None) -> dict[str, Any]:
+def configure(
+    *,
+    server_url: str | None = None,
+    backend: str | None = None,
+    origin: str = "settings",
+) -> dict[str, Any]:
     """Save the user's server URL and backend, unless policy locks them."""
     view = effective()
     if not view["feature_enabled"]:
@@ -117,5 +125,5 @@ def configure(*, server_url: str | None = None, backend: str | None = None) -> d
                 raise PolicyLocked("enterprise policy locks the sync server URL")
         if url and not (url.startswith("https://") or url.startswith("http://")):
             raise SharingDisabled("sync server URL must start with https:// or http://", code="bad_url")
-        app_settings.set_sync_server_url(url)
+        app_settings.set_sync_server_url(url, origin=origin)
     return effective()

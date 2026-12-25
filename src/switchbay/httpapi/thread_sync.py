@@ -53,6 +53,9 @@ def register_routes(app: web.Application) -> None:
     app.router.add_post("/api/threads/{thread_id}/share/invoke", handle_invoke)
     app.router.add_post("/api/threads/{thread_id}/share/transfer", handle_transfer)
     app.router.add_post("/api/threads/{thread_id}/share/merge", handle_merge)
+    app.router.add_post("/api/threads/{thread_id}/share/ask-hosts", handle_ask_hosts)
+    app.router.add_post("/api/threads/{thread_id}/share/accept-host", handle_accept_host)
+    app.router.add_post("/api/threads/{thread_id}/share/move-relay", handle_move_relay)
 
 
 def _slot(app: web.Application) -> dict:
@@ -410,6 +413,42 @@ async def handle_transfer(request: web.Request) -> web.Response:
     return web.json_response(view)
 
 
+async def handle_ask_hosts(request: web.Request) -> web.Response:
+    client = _client(request)
+    try:
+        result = await client.ask_members_to_host(request.match_info["thread_id"])
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    return web.json_response(result)
+
+
+async def handle_accept_host(request: web.Request) -> web.Response:
+    client = _client(request)
+    try:
+        view = await client.accept_hosting(request.match_info["thread_id"])
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    request.app["sync_active_relay"] = True
+    await _refresh_serve_after_sharing_change(request)
+    if view.get("notice"):
+        await _daemon_ns._broadcast(request.app, protocol.notice(str(view["notice"])))
+    return web.json_response(view)
+
+
+async def handle_move_relay(request: web.Request) -> web.Response:
+    body = await _body(request)
+    client = _client(request)
+    try:
+        view = await client.move_relay(
+            request.match_info["thread_id"],
+            str(body.get("member_id") or ""),
+            str(body.get("relay_url") or ""),
+        )
+    except SyncError as exc:
+        return web.json_response({"error": exc.code, "message": str(exc)}, status=exc.status)
+    return web.json_response(view)
+
+
 async def handle_merge(request: web.Request) -> web.Response:
     body = await _body(request)
     client = _client(request)
@@ -452,6 +491,8 @@ async def stop_sync_pump(app: web.Application) -> None:
     if client is not None:
         await client.aclose()
         slot["client"] = None
+    from switchbay.sync.local_replica import stop_local_replica_server
+    await stop_local_replica_server()
 
 
 def _sharing_ready() -> bool:
@@ -489,6 +530,19 @@ async def _pump_tick(app: web.Application) -> None:
         log.exception("membership catch-up failed")
     if client.store.shared_count() == 0:
         return
+    try:
+        from switchbay.sync.local_replica import ensure_local_replica_server
+        replica_threads = [
+            row for row in client.store.list_threads()
+            if (client.store.relay_state(row["remote_thread_id"]) or {}).get("role") == "replica"
+        ]
+        if replica_threads:
+            local_url = await ensure_local_replica_server()
+            for row in replica_threads:
+                await client._seed_local_replica(row, local_url)
+        app["sync_active_relay"] = client.store.any_active_relay()
+    except Exception:  # noqa: BLE001
+        log.exception("local replica catch-up failed")
     messages = await client.flush_all()
     from switchbay.sync.runtime import on_applied_messages
     await on_applied_messages(app, messages)

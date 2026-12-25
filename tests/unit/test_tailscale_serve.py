@@ -516,7 +516,36 @@ def test_another_machines_tailnet_sharing_url_does_not_publish_local_sync():
     assert calls == []
 
 
-def test_loopback_sharing_url_does_not_publish_even_when_this_machine_knows_its_name():
+def test_locally_saved_loopback_sharing_url_publishes_when_this_machine_knows_its_name():
+    for sharing_url in (
+        "http://127.0.0.1:8443",
+        "http://localhost:8443",
+        "http://[::1]:8443",
+    ):
+        calls: list[list[str]] = []
+        result = activate_tailscale_serve(
+            daemon_port=8765,
+            local_preview_port=8769,
+            env={},
+            run=lambda argv, calls=calls: calls.append(list(argv)) or 0,
+            status_reader=lambda: {
+                "Web": {
+                    f"{HOST}:8443": {
+                        "Handlers": {"/": {"Proxy": "http://127.0.0.1:8443"}},
+                    },
+                },
+            },
+            sharing_url=sharing_url,
+            sharing_origin="settings",
+            self_host_reader=lambda: HOST,
+        )
+        assert result is not None and result.sync_published is True
+        assert calls == [
+            ["tailscale", "serve", "--bg", "--https=8443", "http://127.0.0.1:8443"],
+        ]
+
+
+def test_invite_loopback_sharing_url_does_not_publish_even_when_this_machine_knows_its_name():
     for sharing_url in (
         "http://127.0.0.1:8443",
         "http://localhost:8443",
@@ -530,6 +559,7 @@ def test_loopback_sharing_url_does_not_publish_even_when_this_machine_knows_its_
             run=lambda argv, calls=calls: calls.append(list(argv)) or 0,
             status_reader=lambda: {},
             sharing_url=sharing_url,
+            sharing_origin="invite",
             self_host_reader=lambda: HOST,
         )
         assert result is None
@@ -544,6 +574,7 @@ def test_loopback_sharing_url_does_not_publish_even_when_this_machine_knows_its_
         run=lambda argv: calls.append(list(argv)) or 0,
         status_reader=lambda: {},
         sharing_url="http://127.0.0.1:8443",
+        sharing_origin="settings",
         self_host_reader=lambda: None,
     )
     assert unpublished is None

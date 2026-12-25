@@ -19,8 +19,17 @@ the self-hosted server.
 
 A thread can have more than one owner. An owner can promote another
 member to owner, and can transfer ownership and hosting to another
-member. The audit log records the transfer. Removal and key rotation
-need at least one remaining owner, not the original owner alone.
+member. That transfer changes roles and the designated host of shared
+agent profiles. It does not move the sync server. Moving the relay is
+a separate step, and it checks that the new relay already has the
+thread log. The audit log records the transfer. Removal and key
+rotation need at least one remaining owner, not the original owner
+alone.
+
+Several people can each run their own sync server. Each shared thread
+keeps the server it lives on. A person can host one thread and join
+another on a different server. Guests do not publish the host's sync
+server.
 
 A viewer can read the thread. The composer on their machine is told
 the thread is read-only, and the server rejects a post from them.
@@ -145,16 +154,16 @@ On a tailnet the usual URLs are:
 | Live Preview | `http://<workspace>.localhost:8769/` | `https://<host>.<tailnet>.ts.net:8769/<workspace>/` |
 
 Keep those three local ports distinct. A local listener and a tailnet
-Serve port may use the same number. When sharing is configured with
-this machine's tailnet sync URL, Switch Bay publishes the sync server
-on tailnet `8443` and forwards to local `8443`. It learns this
-machine's tailnet name from Tailscale when `SWITCHBAY_TAILSCALE_HOST`
-is not set. A sharing URL for another machine does not publish this
-machine's sync server. A loopback URL such as `http://127.0.0.1:8443`
-does not publish the sync server on the tailnet, because that address
-does not say which machine runs the server. Save this machine's
-tailnet sync URL to publish it. Live Preview uses tailnet `8769` when
-remote preview is on. See [Remote Live Preview](remote-preview.md).
+Serve port may use the same number. When sharing is configured with this machine's tailnet sync URL, or
+with a loopback URL saved on this install, Switch Bay treats the sync
+server as running on this computer. It publishes tailnet `8443` to
+local `8443` when it can learn this machine's tailnet name. It learns
+that name from Tailscale when `SWITCHBAY_TAILSCALE_HOST` is not set.
+A sharing URL for another machine does not publish this machine's
+sync server. A loopback URL that arrived in an invite is not treated
+as this machine hosting the server, and joining does not publish
+because of it. Live Preview uses tailnet `8769` when remote preview
+is on. See [Remote Live Preview](remote-preview.md).
 
 The Share button stays off the rail when an admin file sets
 `features.thread_sharing` to false, unless that thread is already
@@ -181,13 +190,21 @@ the role, the server URL, the thread id, and a 24-hour expiry. It
 can optionally name the recipient's public id, in which case only
 that install can use it. Each link works once.
 
+When this machine creates an invite for a thread hosted on this
+machine's sync server, the invite carries this machine's tailnet sync
+URL, even if Settings still shows the loopback address. An invite for
+a thread hosted on someone else's server keeps that thread's server
+URL.
+
 The recipient pastes the link into Join on their share panel. Their
 install opens a thread named Shared thread, switches to it, and pulls
 the history it can decrypt. If that install had no sync server URL
-yet, joining saves the URL from the invite. The owner publishes the
-current thread key to them on the next sync. Messages from before they
-joined use that key. After a removal, a new key is used and the
-removed person does not receive it.
+yet, joining saves the URL from the invite. That saved invite URL does
+not make the joining machine publish a sync server. Joining may keep
+a local unpublished copy of the encrypted log on local `8443`. The
+owner publishes the current thread key to them on the next sync.
+Messages from before they joined use that key. After a removal, a new
+key is used and the removed person does not receive it.
 
 A collaborator on the owner's tailnet needs:
 
@@ -312,6 +329,33 @@ messages queued on one machine keep the order they were queued in.
 A message another person sent while you were offline is numbered
 ahead of yours if it arrived first. There is no merge of conflicting
 edits; the log is append-only.
+
+## If the current relay goes offline
+
+While the current relay is online, each participant keeps a copy of
+the encrypted thread log. One relay assigns message order. A second
+copy does not accept new posts, so the log cannot split.
+
+Switch Bay records reachable standby addresses while the relay is up.
+If the relay cannot be reached, it fails over to a standby that is
+already reachable and already has the log.
+
+If no standby is reachable, the share panel can ask members of that
+shared thread whether someone already running Tailscale for Switch Bay
+can host the network path. Each machine checks locally. A machine that
+is not running Tailscale for Switch Bay ignores the request, and the
+person who asked is not told who was skipped. The person who accepts
+is shown, because the others need the new address. Accepting asks them
+to share access on their tailnet. Switch Bay does not change tailnet
+policy.
+
+A local copy stays unpublished until that machine is the active relay.
+Then Switch Bay publishes it on that machine's tailnet port `8443`.
+Invites and failover addresses use the reachable tailnet URL of the
+machine currently relaying that thread.
+
+People only see users and threads they share a thread with. Someone
+on another member's other thread or tailnet is not revealed.
 
 ## Attachments
 

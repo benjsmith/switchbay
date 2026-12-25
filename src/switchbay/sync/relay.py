@@ -1,0 +1,139 @@
+"""One active relay, unpublished replicas, and failover.
+
+The active relay assigns message order. Participants copy the encrypted
+log while that relay is reachable. A replica stays unpublished until
+this machine becomes the relay for that thread.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from typing import Any, Callable, Iterable
+from urllib.parse import urlsplit
+
+from .errors import SyncError, SyncOffline
+from .hosting import is_loopback_url, learned_self_host, url_port
+
+log = logging.getLogger("switchbay.sync.relay")
+
+Probe = Callable[[str], dict[str, Any] | None]
+
+
+def tailnet_sync_url(self_host: str | None, port: int = 8443) -> str:
+    if not self_host:
+        return ""
+    return f"https://{self_host}:{int(port)}"
+
+
+def running_tailscale_for_switchbay(
+    *,
+    self_host_reader: Callable[[], str | None] | None = None,
+) -> bool:
+    """True when this install can learn its own tailnet name."""
+    return bool(learned_self_host(self_host_reader=self_host_reader))
+
+
+def consider_host_request(
+    *,
+    running_tailscale: bool,
+) -> str:
+    """Local check for a host request.
+
+    A machine that is not running Tailscale for Switchbay ignores the
+    request. The asker is not told that this machine skipped it.
+    """
+    if not running_tailscale:
+        return "ignored"
+    return "offer"
+
+
+def choose_standby(
+    standbys: Iterable[dict[str, Any]],
+    *,
+    min_seq: int,
+    probe: Probe,
+) -> dict[str, Any] | None:
+    """Pick a standby that is already reachable and has the log."""
+    for row in standbys:
+        url = str(row.get("url") or "").strip().rstrip("/")
+        if not url or is_loopback_url(url):
+            continue
+        info = probe(url)
+        if not info:
+            continue
+        if int(info.get("last_seq") or 0) < int(min_seq):
+            continue
+        if not info.get("ok", True):
+            continue
+        return {"url": url, "member_id": row.get("member_id") or "", "last_seq": int(info.get("last_seq") or 0)}
+    return None
+
+
+def failover_plan(
+    *,
+    active_url: str,
+    active_reachable: bool,
+    standbys: Iterable[dict[str, Any]],
+    min_seq: int,
+    probe: Probe,
+) -> dict[str, Any]:
+    """Decide the next relay step when the current relay may be down."""
+    if active_reachable:
+        return {"action": "stay", "url": active_url}
+    chosen = choose_standby(standbys, min_seq=min_seq, probe=probe)
+    if chosen is not None:
+        return {"action": "failover", "url": chosen["url"], "standby": chosen}
+    return {"action": "ask_hosts", "url": active_url}
+
+
+def visible_accepts(accepts: Iterable[dict[str, Any]]) -> list[dict[str, str]]:
+    """Only people who accepted are revealed. Skipped machines stay hidden."""
+    out = []
+    for row in accepts:
+        member_id = str(row.get("member_id") or "")
+        url = str(row.get("url") or "")
+        if member_id and url:
+            out.append({"member_id": member_id, "url": url})
+    return out
+
+
+def replica_listen_url(port: int = 8443) -> str:
+    return f"http://127.0.0.1:{int(port)}"
+
+
+def public_relay_url(server_url: str, self_host: str | None) -> str:
+    """Invites and failover addresses use the reachable tailnet URL."""
+    if is_loopback_url(server_url) and self_host:
+        return tailnet_sync_url(self_host, url_port(server_url))
+    return (server_url or "").strip().rstrip("/")
+
+
+def new_request_id() -> str:
+    return uuid.uuid4().hex
+
+
+async def probe_relay(url: str, thread_id: str, transport_factory) -> dict[str, Any] | None:
+    """Health plus log length for one candidate relay."""
+    try:
+        transport = transport_factory(url)
+        await transport.connect()
+        try:
+            health = await transport.health()
+            if not health.get("ok", True):
+                return None
+            view = await transport.relay_view(thread_id)
+            return {
+                "ok": True,
+                "last_seq": int(view.get("last_seq") or 0),
+                "mode": view.get("mode") or "",
+                "generation": int(view.get("generation") or 1),
+            }
+        finally:
+            await transport.close()
+    except (SyncOffline, SyncError, OSError):
+        return None
+
+
+def host_from_url(url: str) -> str:
+    return (urlsplit(url or "").hostname or "").lower()

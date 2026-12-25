@@ -276,6 +276,22 @@ def sharing_server_url() -> str:
     return str(view.get("server_url") or "").strip()
 
 
+def sharing_server_origin() -> str:
+    """``settings`` when the owner saved the URL, ``invite`` when join copied it."""
+    try:
+        from .sync.policy import effective
+        view = effective()
+    except Exception:  # noqa: BLE001
+        return ""
+    return str(view.get("server_url_origin") or "").strip()
+
+
+def _sharing_url_is_loopback(url: str) -> bool:
+    parts = urlsplit((url or "").strip())
+    host = (parts.hostname or "").lower().rstrip(".")
+    return host in {"127.0.0.1", "localhost", "::1"}
+
+
 def _optional_host_from_env(env: Mapping[str, str]) -> str | None:
     full = str(env.get(ENV_HOST) or "").strip()
     name = str(env.get(ENV_HOSTNAME) or "").strip()
@@ -363,12 +379,16 @@ def sharing_publish_host(
     env: Mapping[str, str],
     *,
     self_host_reader: Callable[[], str | None] | None = None,
+    origin: str = "settings",
+    active_relay: bool = False,
 ) -> str | None:
     """MagicDNS host to publish sync on, or ``None`` when this machine should not."""
+    self_host = this_machine_magic_dns_host(env, self_host_reader=self_host_reader)
+    if active_relay:
+        return self_host
     url = (sharing_url or "").strip()
     if not url:
         return None
-    self_host = this_machine_magic_dns_host(env, self_host_reader=self_host_reader)
     url_tailnet = _host_from_sharing_url(url)
     if url_tailnet:
         # A tailnet URL is this machine only when it matches this node's
@@ -377,10 +397,11 @@ def sharing_publish_host(
         if not self_host or self_host != url_tailnet:
             return None
         return url_tailnet
-    # A loopback URL does not say which machine runs the sync server.
-    # An invite can copy the owner's loopback URL onto a collaborator,
-    # so loopback stays unpublished. The owner should save this
-    # machine's tailnet sync URL.
+    # A loopback URL saved in Settings means the sync server is on this
+    # computer. The same URL copied from an invite does not identify the
+    # host, so that case stays unpublished.
+    if _sharing_url_is_loopback(url) and origin != "invite" and self_host:
+        return self_host
     return None
 
 
@@ -1133,6 +1154,8 @@ def _build_runtime_config(
     env: Mapping[str, str],
     sharing_url: str,
     self_host_reader: Callable[[], str | None] | None = None,
+    sharing_origin: str = "settings",
+    active_relay: bool = False,
 ) -> TailscaleServeConfig | None:
     preview_config = config_from_environ(
         env,
@@ -1143,7 +1166,11 @@ def _build_runtime_config(
     publish_preview = preview_config is not None
     host = preview_config.magic_dns_host if preview_config is not None else None
     publish_host = sharing_publish_host(
-        sharing_url, env, self_host_reader=self_host_reader,
+        sharing_url,
+        env,
+        self_host_reader=self_host_reader,
+        origin=sharing_origin,
+        active_relay=active_relay,
     )
     publish_sync = publish_host is not None
     if publish_sync and host is None:
@@ -1201,6 +1228,8 @@ def activate_tailscale_serve(
     status_reader: Callable[[], Mapping[str, Any] | None] | None = None,
     sharing_url: str | None = None,
     self_host_reader: Callable[[], str | None] | None = None,
+    sharing_origin: str | None = None,
+    active_relay: bool = False,
 ) -> TailscaleServeConfig | None:
     """Publish tailnet sync and Live Preview when each is configured.
 
@@ -1215,6 +1244,9 @@ def activate_tailscale_serve(
     source = os.environ if env is None else env
     reject_funnel(source.get(ENV_FUNNEL), where=ENV_FUNNEL)
     url = sharing_server_url() if sharing_url is None else str(sharing_url or "").strip()
+    origin = sharing_server_origin() if sharing_origin is None else str(sharing_origin or "")
+    if sharing_url is not None and sharing_origin is None:
+        origin = "settings"
     config = _build_runtime_config(
         daemon_port=daemon_port,
         local_preview_port=local_preview_port,
@@ -1222,6 +1254,8 @@ def activate_tailscale_serve(
         env=source,
         sharing_url=url,
         self_host_reader=self_host_reader,
+        sharing_origin=origin or "settings",
+        active_relay=active_relay,
     )
     runner = run if run is not None else _run_argv
     reader = status_reader if status_reader is not None else _read_serve_status
@@ -1426,6 +1460,8 @@ def refresh_tailscale_serve(
     status_reader: Callable[[], Mapping[str, Any] | None] | None = None,
     sharing_url: str | None = None,
     self_host_reader: Callable[[], str | None] | None = None,
+    sharing_origin: str | None = None,
+    active_relay: bool | None = None,
 ) -> TailscaleServeConfig | None:
     """Re-apply Serve after sharing settings change."""
     getter = getattr(app, "get", None)
@@ -1439,6 +1475,7 @@ def refresh_tailscale_serve(
         deactivate_tailscale_serve(
             previous, run=run, status_reader=status_reader,
         )
+    relay = bool(getter("sync_active_relay")) if active_relay is None else bool(active_relay)
     config = activate_tailscale_serve(
         daemon_port=int(daemon_port),
         local_preview_port=int(preview_port) if preview_port else None,
@@ -1447,6 +1484,8 @@ def refresh_tailscale_serve(
         status_reader=status_reader,
         sharing_url=sharing_url,
         self_host_reader=self_host_reader,
+        sharing_origin=sharing_origin,
+        active_relay=relay,
     )
     setter("tailscale_runtime", config)
     preview_cfg = config if isinstance(config, TailscaleServeConfig) and config.active else None

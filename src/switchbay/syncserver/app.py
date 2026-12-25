@@ -141,6 +141,14 @@ def build_app(config: ServerConfig, *, store: ServerStore | None = None) -> web.
     app.router.add_post("/v1/threads/{thread_id}/members", handle_add_member)
     app.router.add_post("/v1/threads/{thread_id}/presence", handle_presence_put)
     app.router.add_get("/v1/threads/{thread_id}/presence", handle_presence_get)
+    app.router.add_get("/v1/threads/{thread_id}/relay", handle_relay_get)
+    app.router.add_post("/v1/threads/{thread_id}/standby", handle_standby_put)
+    app.router.add_post("/v1/threads/{thread_id}/replica", handle_replica_import)
+    app.router.add_post("/v1/threads/{thread_id}/relay/promote", handle_relay_promote)
+    app.router.add_post("/v1/threads/{thread_id}/relay/demote", handle_relay_demote)
+    app.router.add_post("/v1/threads/{thread_id}/host-request", handle_host_request)
+    app.router.add_post("/v1/threads/{thread_id}/host-request/accept", handle_host_accept)
+    app.router.add_get("/v1/threads/{thread_id}/host-request/{request_id}", handle_host_accepts)
     app.on_startup.append(_start_cleanup)
     app.on_cleanup.append(_stop_cleanup)
     return app
@@ -697,6 +705,129 @@ async def handle_presence_get(request: web.Request) -> web.Response:
     auth: AuthContext = request["auth"]
     rows = request.app["store"].list_presence(thread_id, auth.member_id)
     return web.json_response({"presence": rows})
+
+
+async def handle_relay_get(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    auth: AuthContext = request["auth"]
+    return web.json_response(request.app["store"].relay_view(thread_id, auth.member_id))
+
+
+async def handle_standby_put(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    body = _json_body(request)
+    auth: AuthContext = request["auth"]
+    request.app["store"].put_standby(thread_id, auth.member_id, str(body.get("url") or ""))
+    return web.json_response({"ok": True})
+
+
+async def handle_replica_import(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    body = _json_body(request)
+    auth: AuthContext = request["auth"]
+    members = []
+    for row in body.get("members") or []:
+        if not isinstance(row, dict):
+            continue
+        members.append({
+            "member_id": str(row.get("member_id") or ""),
+            "role": str(row.get("role") or "viewer"),
+            "sign_pub": b64decode(str(row.get("sign_pub") or "")),
+            "kx_pub": b64decode(str(row.get("kx_pub") or "")),
+            "kind": str(row.get("kind") or "person"),
+            "editor_id": row.get("editor_id") or None,
+            "display_name": str(row.get("display_name") or ""),
+            "status": str(row.get("status") or "active"),
+        })
+    events = []
+    for row in body.get("events") or []:
+        if not isinstance(row, dict):
+            continue
+        events.append({
+            "seq": int(row.get("seq") or 0),
+            "client_id": str(row.get("client_id") or ""),
+            "sender_id": str(row.get("sender_id") or ""),
+            "sender_kind": str(row.get("sender_kind") or "person"),
+            "editor_id": row.get("editor_id") or None,
+            "key_epoch": int(row.get("key_epoch") or 0),
+            "nonce": b64decode(str(row.get("nonce") or "")),
+            "ciphertext": b64decode(str(row.get("ciphertext") or "")),
+            "signature": b64decode(str(row.get("signature") or "")),
+            "agent_cert": str(row.get("agent_cert") or ""),
+            "created_at": row.get("created_at"),
+        })
+    wraps = []
+    for row in body.get("wraps") or []:
+        if not isinstance(row, dict):
+            continue
+        wraps.append({
+            "epoch": int(row.get("epoch") or 0),
+            "member_id": str(row.get("member_id") or ""),
+            "wrap": b64decode(str(row.get("wrap") or "")),
+        })
+    result = request.app["store"].import_replica(
+        thread_id=thread_id,
+        actor_id=auth.member_id,
+        epoch=int(body.get("epoch") or 1),
+        events=events,
+        members=members,
+        wraps=wraps,
+    )
+    return web.json_response(result)
+
+
+async def handle_relay_promote(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    body = _json_body(request)
+    auth: AuthContext = request["auth"]
+    result = request.app["store"].promote_relay(
+        thread_id,
+        auth.member_id,
+        generation=int(body.get("generation") or 1),
+        min_seq=int(body.get("min_seq") or 0),
+    )
+    return web.json_response(result)
+
+
+async def handle_relay_demote(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    auth: AuthContext = request["auth"]
+    request.app["store"].demote_relay(thread_id, auth.member_id)
+    return web.json_response({"ok": True, "mode": "replica"})
+
+
+async def handle_host_request(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    body = _json_body(request)
+    auth: AuthContext = request["auth"]
+    request_id = _id(body.get("request_id"), what="request id")
+    request.app["store"].put_host_request(thread_id, request_id, auth.member_id)
+    return web.json_response({"ok": True, "request_id": request_id})
+
+
+async def handle_host_accept(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    body = _json_body(request)
+    auth: AuthContext = request["auth"]
+    request_id = _id(body.get("request_id"), what="request id")
+    url = str(body.get("url") or "").strip()
+    if not url:
+        raise SyncError("accepting needs the new relay URL")
+    request.app["store"].accept_host_request(thread_id, request_id, auth.member_id, url)
+    return web.json_response({"ok": True})
+
+
+async def handle_host_accepts(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    request_id = _id(request.match_info["request_id"], what="request id")
+    auth: AuthContext = request["auth"]
+    rows = request.app["store"].host_accepts(thread_id, request_id, auth.member_id)
+    return web.json_response({
+        "accepts": [
+            {"member_id": row["member_id"], "url": row["url"]}
+            for row in rows
+        ],
+    })
 
 
 def _member_json(row: dict[str, Any]) -> dict[str, Any]:

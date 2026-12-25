@@ -22,8 +22,10 @@ tailnet Serve port may use the same number; they are separate.
 | Sync server | `8443` (`SWITCHBAY_SYNC_PORT`) | `8443` | yes, when sharing is configured |
 | Live Preview | `8769` | `8769` (`SWITCHBAY_TAILSCALE_PREVIEW_PORT`) | yes, when remote preview is on |
 
-When sharing is configured, Switch Bay publishes the sync server on
-tailnet `8443` and forwards to local `8443`. When remote preview is
+When sharing is configured with this machine's tailnet sync URL, or
+with a loopback URL saved on this install, Switch Bay publishes the
+sync server on tailnet `8443` and forwards to local `8443`. A loopback
+URL copied from an invite does not publish it. When remote preview is
 on, Switch Bay publishes Live Preview on tailnet `8769` and forwards
 to local `8769`. The UI is never published.
 

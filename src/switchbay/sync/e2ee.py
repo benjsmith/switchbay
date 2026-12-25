@@ -405,6 +405,54 @@ class E2EESyncTransport(SyncTransport):
         data = await self._request("GET", f"/v1/threads/{thread_id}/presence")
         return list(data.get("presence") or [])
 
+    async def relay_view(self, thread_id: str) -> dict[str, Any]:
+        data = await self._request("GET", f"/v1/threads/{thread_id}/relay")
+        return data if isinstance(data, dict) else {}
+
+    async def put_standby(self, thread_id: str, url: str) -> None:
+        await self._request(
+            "POST", f"/v1/threads/{thread_id}/standby", _json({"url": url}),
+        )
+
+    async def import_replica(self, thread_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        data = await self._request(
+            "POST", f"/v1/threads/{thread_id}/replica", _json(payload),
+        )
+        return data if isinstance(data, dict) else {}
+
+    async def promote_relay(
+        self, thread_id: str, *, generation: int, min_seq: int,
+    ) -> dict[str, Any]:
+        data = await self._request(
+            "POST",
+            f"/v1/threads/{thread_id}/relay/promote",
+            _json({"generation": generation, "min_seq": min_seq}),
+        )
+        return data if isinstance(data, dict) else {}
+
+    async def demote_relay(self, thread_id: str) -> None:
+        await self._request("POST", f"/v1/threads/{thread_id}/relay/demote", _json({}))
+
+    async def put_host_request(self, thread_id: str, request_id: str) -> None:
+        await self._request(
+            "POST",
+            f"/v1/threads/{thread_id}/host-request",
+            _json({"request_id": request_id}),
+        )
+
+    async def accept_host_request(self, thread_id: str, request_id: str, url: str) -> None:
+        await self._request(
+            "POST",
+            f"/v1/threads/{thread_id}/host-request/accept",
+            _json({"request_id": request_id, "url": url}),
+        )
+
+    async def host_accepts(self, thread_id: str, request_id: str) -> list[dict[str, Any]]:
+        data = await self._request(
+            "GET", f"/v1/threads/{thread_id}/host-request/{request_id}",
+        )
+        return list(data.get("accepts") or [])
+
 
 def _json(body: dict) -> bytes:
     return json.dumps(body, separators=(",", ":")).encode("utf-8")

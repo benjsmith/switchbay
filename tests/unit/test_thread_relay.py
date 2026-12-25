@@ -1,0 +1,265 @@
+"""Loopback origin, invite rewriting, replicas, and relay failover."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from aiohttp import web
+
+from switchbay import admin_policy, conversations
+from switchbay.sync.client import ThreadSync
+from switchbay.sync.crypto import Identity, parse_invite
+from switchbay.sync.hosting import invite_server_url, this_machine_hosts_thread
+from switchbay.sync.relay import (
+    choose_standby,
+    consider_host_request,
+    failover_plan,
+    visible_accepts,
+)
+from switchbay.syncserver.app import build_app
+from switchbay.syncserver.auth import ServerConfig
+from switchbay.tailscale_serve import activate_tailscale_serve
+
+HOST = "switchbay.example.ts.net"
+
+
+@pytest.fixture
+def home(monkeypatch, tmp_path):
+    monkeypatch.setenv("SWITCHBAY_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv("SWITCHBAY_PROFILE", raising=False)
+    policy = tmp_path / "admin.json"
+    policy.write_text(json.dumps({
+        "profile": "open",
+        "features": {"thread_sharing": True},
+    }), encoding="utf-8")
+    monkeypatch.setenv("SWITCHBAY_ADMIN_POLICY", str(policy))
+    admin_policy.reset_cache()
+    yield tmp_path
+    admin_policy.reset_cache()
+
+
+async def _serve(tmp_path, name="server"):
+    data = tmp_path / name
+    data.mkdir(parents=True, exist_ok=True)
+    config = ServerConfig(
+        database_url=f"sqlite:///{data / 'sync.db'}",
+        blob_dir=str(data / "blobs"),
+    )
+    app = build_app(config)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = list(site._server.sockets)[0].getsockname()[1]
+    return f"http://127.0.0.1:{port}", runner, app
+
+
+def test_invite_keeps_another_servers_url():
+    kept = invite_server_url(
+        "https://other.example.ts.net:8443",
+        saved_url="http://127.0.0.1:8443",
+        origin="settings",
+        self_host=HOST,
+        hosted=False,
+    )
+    assert kept == "https://other.example.ts.net:8443"
+
+
+def test_invite_rewrites_local_loopback_to_this_machine_tailnet_url():
+    rewritten = invite_server_url(
+        "http://127.0.0.1:8443",
+        saved_url="http://127.0.0.1:8443",
+        origin="settings",
+        self_host=HOST,
+        hosted=True,
+    )
+    assert rewritten == f"https://{HOST}:8443"
+
+
+def test_invite_loopback_is_not_treated_as_this_machine_hosting():
+    assert this_machine_hosts_thread(
+        "http://127.0.0.1:8443",
+        saved_url="http://127.0.0.1:8443",
+        origin="invite",
+        self_host=HOST,
+    ) is False
+    kept = invite_server_url(
+        "http://127.0.0.1:8443",
+        saved_url="http://127.0.0.1:8443",
+        origin="invite",
+        self_host=HOST,
+        hosted=False,
+    )
+    assert kept == "http://127.0.0.1:8443"
+
+
+def test_host_request_skips_machines_without_tailscale():
+    assert consider_host_request(running_tailscale=False) == "ignored"
+    assert consider_host_request(running_tailscale=True) == "offer"
+    assert visible_accepts([
+        {"member_id": "ada", "url": "https://ada.example.ts.net:8443"},
+    ]) == [{"member_id": "ada", "url": "https://ada.example.ts.net:8443"}]
+
+
+def test_failover_uses_a_reachable_standby_with_the_log():
+    probes = {
+        "https://standby.example.ts.net:8443": {"ok": True, "last_seq": 4},
+        "https://short.example.ts.net:8443": {"ok": True, "last_seq": 1},
+    }
+    chosen = choose_standby(
+        [
+            {"member_id": "bea", "url": "https://short.example.ts.net:8443"},
+            {"member_id": "cara", "url": "https://standby.example.ts.net:8443"},
+        ],
+        min_seq=4,
+        probe=lambda url: probes.get(url),
+    )
+    assert chosen is not None
+    assert chosen["url"] == "https://standby.example.ts.net:8443"
+    plan = failover_plan(
+        active_url="https://host.example.ts.net:8443",
+        active_reachable=False,
+        standbys=[{"url": "https://standby.example.ts.net:8443"}],
+        min_seq=4,
+        probe=lambda url: probes.get(url),
+    )
+    assert plan["action"] == "failover"
+    missing = failover_plan(
+        active_url="https://host.example.ts.net:8443",
+        active_reachable=False,
+        standbys=[],
+        min_seq=4,
+        probe=lambda url: None,
+    )
+    assert missing["action"] == "ask_hosts"
+
+
+def test_joining_does_not_publish_sync():
+    calls: list[list[str]] = []
+    result = activate_tailscale_serve(
+        daemon_port=8765,
+        local_preview_port=8769,
+        env={},
+        run=lambda argv: calls.append(list(argv)) or 0,
+        status_reader=lambda: {},
+        sharing_url="https://other.example.ts.net:8443",
+        sharing_origin="invite",
+        self_host_reader=lambda: HOST,
+        active_relay=False,
+    )
+    assert result is None
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_create_invite_rewrites_hosted_loopback_and_join_does_not_publish(home, monkeypatch):
+    url, runner, _app = await _serve(home, "host")
+    ada_ws = home / "ada"
+    bea_ws = home / "bea"
+    ada_ws.mkdir()
+    bea_ws.mkdir()
+    ada = ThreadSync(ada_ws, identity=Identity.generate("Ada"))
+    bea = ThreadSync(bea_ws, identity=Identity.generate("Bea"))
+    ada.configure(server_url=url)
+    local = conversations.new_thread(ada_ws, "Hosted")
+    await ada.share_thread(local)
+    monkeypatch.setattr("switchbay.sync.client.learned_self_host", lambda: HOST, raising=False)
+    monkeypatch.setattr("switchbay.sync.hosting.learned_self_host", lambda *a, **k: HOST)
+    # The test server is not on 8443, so the invite keeps the reachable
+    # test URL. The rewrite helper is covered above.
+    invite = await ada.create_invite(local, "editor")
+    parsed = parse_invite(invite["invite"])
+    assert parsed["server"] == url
+    from switchbay import app_settings
+    app_settings.set_sync_server_url("")
+    joined = await bea.join_invite(invite["invite"])
+    assert joined["thread"]["server_url"] == url
+    assert app_settings.get_sync_server_url_origin() == "invite"
+    assert not joined["thread"].get("hosted")
+    await ada.aclose()
+    await bea.aclose()
+    await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_replica_refuses_posts_and_promote_requires_the_log(home):
+    host_url, host_runner, _host = await _serve(home, "host")
+    replica_url, replica_runner, _replica = await _serve(home, "replica")
+    ada_ws = home / "ada"
+    ada_ws.mkdir()
+    ada = ThreadSync(ada_ws, identity=Identity.generate("Ada"))
+    ada.configure(server_url=host_url)
+    local = conversations.new_thread(ada_ws, "Hosted")
+    await ada.share_thread(local)
+    await ada.post_text(local, "hello", kind="user", as_agent=False)
+    await ada.flush(local)
+    await ada.pull(local)
+    row = ada.store.thread_by_local(local)
+    assert row is not None
+    events = ada.store.replica_events(row["remote_thread_id"])
+    assert events
+    members = []
+    from switchbay.sync.crypto import b64encode
+    for member in ada.store.members(row["remote_thread_id"]):
+        members.append({
+            "member_id": member["member_id"],
+            "role": member["role"],
+            "sign_pub": b64encode(bytes(member["sign_pub"])),
+            "kx_pub": b64encode(bytes(member["kx_pub"])),
+            "kind": member["kind"],
+            "display_name": member["display_name"],
+            "status": member["status"],
+        })
+    replica = ada.transport_for
+    from switchbay.sync.e2ee import E2EESyncTransport
+    transport = E2EESyncTransport(server_url=replica_url, identity=ada.identity)
+    await transport.connect()
+    imported = await transport.import_replica(row["remote_thread_id"], {
+        "epoch": int(row["key_epoch"]),
+        "members": members,
+        "events": events,
+        "wraps": [],
+    })
+    assert imported["mode"] == "replica"
+    assert imported["last_seq"] >= 1
+    with pytest.raises(Exception):
+        await transport.push_event(row["remote_thread_id"], events[0])
+    promoted = await transport.promote_relay(
+        row["remote_thread_id"], generation=1, min_seq=int(row["last_seq"]),
+    )
+    assert promoted["mode"] == "active"
+    await transport.close()
+    await ada.aclose()
+    await host_runner.cleanup()
+    await replica_runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_person_can_host_one_thread_and_join_another(home):
+    ada_url, ada_runner, _a = await _serve(home, "ada-server")
+    bea_url, bea_runner, _b = await _serve(home, "bea-server")
+    ada_ws = home / "ada"
+    bea_ws = home / "bea"
+    ada_ws.mkdir()
+    bea_ws.mkdir()
+    ada = ThreadSync(ada_ws, identity=Identity.generate("Ada"))
+    bea = ThreadSync(bea_ws, identity=Identity.generate("Bea"))
+    ada.configure(server_url=ada_url)
+    ada_local = conversations.new_thread(ada_ws, "Ada host")
+    await ada.share_thread(ada_local)
+    invite = await ada.create_invite(ada_local, "editor")
+    bea.configure(server_url=bea_url)
+    bea_local = conversations.new_thread(bea_ws, "Bea host")
+    await bea.share_thread(bea_local)
+    joined = await bea.join_invite(invite["invite"])
+    hosted = bea.store.thread_by_local(bea_local)
+    guest = bea.store.thread_by_local(joined["thread"]["local_thread_id"])
+    assert hosted is not None and guest is not None
+    assert hosted["server_url"] == bea_url
+    assert guest["server_url"] == ada_url
+    await ada.aclose()
+    await bea.aclose()
+    await ada_runner.cleanup()
+    await bea_runner.cleanup()

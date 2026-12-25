@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS sync_threads (
     role             TEXT NOT NULL,
     key_epoch        INTEGER NOT NULL,
     last_seq         INTEGER NOT NULL DEFAULT 0,
+    hosted           INTEGER NOT NULL DEFAULT 0,
     created_at       REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sync_keys (
@@ -129,7 +130,31 @@ CREATE INDEX IF NOT EXISTS sync_log_thread_idx
     ON sync_log(remote_thread_id, seq);
 CREATE INDEX IF NOT EXISTS sync_outbox_thread_idx
     ON sync_outbox(remote_thread_id, id);
+CREATE TABLE IF NOT EXISTS sync_replica_events (
+    remote_thread_id TEXT NOT NULL,
+    seq              INTEGER NOT NULL,
+    event_json       TEXT NOT NULL,
+    PRIMARY KEY (remote_thread_id, seq)
+);
+CREATE TABLE IF NOT EXISTS sync_relay (
+    remote_thread_id TEXT PRIMARY KEY,
+    active_url       TEXT NOT NULL,
+    generation       INTEGER NOT NULL DEFAULT 1,
+    replica_seq      INTEGER NOT NULL DEFAULT 0,
+    role             TEXT NOT NULL DEFAULT 'participant',
+    standbys_json    TEXT NOT NULL DEFAULT '[]',
+    host_request_id  TEXT,
+    ask_hosts        INTEGER NOT NULL DEFAULT 0
+);
 """
+
+
+def _migrate_hosted(conn: sqlite3.Connection) -> None:
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(sync_threads)")}
+    if cols and "hosted" not in cols:
+        conn.execute(
+            "ALTER TABLE sync_threads ADD COLUMN hosted INTEGER NOT NULL DEFAULT 0"
+        )
 
 
 def _migrate_links(conn: sqlite3.Connection) -> None:
@@ -205,6 +230,7 @@ class LocalStore:
         try:
             conn.executescript(_SCHEMA)
             _migrate_links(conn)
+            _migrate_hosted(conn)
             yield conn
             conn.commit()
         finally:
@@ -245,6 +271,7 @@ class LocalStore:
         server_url: str,
         role: str,
         key_epoch: int,
+        hosted: bool = False,
     ) -> None:
         now = time.time()
         with self._conn() as conn:
@@ -252,16 +279,20 @@ class LocalStore:
                 """
                 INSERT INTO sync_threads (
                     local_thread_id, remote_thread_id, backend, server_url,
-                    role, key_epoch, last_seq, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+                    role, key_epoch, last_seq, hosted, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
                 ON CONFLICT(local_thread_id) DO UPDATE SET
                     remote_thread_id=excluded.remote_thread_id,
                     backend=excluded.backend,
                     server_url=excluded.server_url,
                     role=excluded.role,
-                    key_epoch=MAX(sync_threads.key_epoch, excluded.key_epoch)
+                    key_epoch=MAX(sync_threads.key_epoch, excluded.key_epoch),
+                    hosted=MAX(sync_threads.hosted, excluded.hosted)
                 """,
-                (local_thread_id, remote_thread_id, backend, server_url, role, int(key_epoch), now),
+                (
+                    local_thread_id, remote_thread_id, backend, server_url,
+                    role, int(key_epoch), 1 if hosted else 0, now,
+                ),
             )
 
     def thread_by_local(self, local_thread_id: str) -> dict[str, Any] | None:
@@ -787,3 +818,126 @@ class LocalStore:
                 "UPDATE sync_drafts SET status = ? WHERE id = ?",
                 (status, draft_id),
             )
+
+    def put_replica_events(self, remote_thread_id: str, events: list[dict[str, Any]]) -> int:
+        highest = 0
+        with self._conn() as conn:
+            for event in events:
+                seq = int(event.get("seq") or 0)
+                if seq <= 0:
+                    continue
+                highest = max(highest, seq)
+                conn.execute(
+                    """
+                    INSERT INTO sync_replica_events (remote_thread_id, seq, event_json)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(remote_thread_id, seq) DO UPDATE SET event_json=excluded.event_json
+                    """,
+                    (remote_thread_id, seq, json.dumps(event, separators=(",", ":"))),
+                )
+        return highest
+
+    def replica_events(self, remote_thread_id: str) -> list[dict[str, Any]]:
+        if "sync_replica_events" not in self._tables():
+            return []
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT event_json FROM sync_replica_events
+                WHERE remote_thread_id = ? ORDER BY seq
+                """,
+                (remote_thread_id,),
+            ).fetchall()
+        out = []
+        for row in rows:
+            try:
+                item = json.loads(row["event_json"])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(item, dict):
+                out.append(item)
+        return out
+
+    def replica_seq(self, remote_thread_id: str) -> int:
+        if "sync_replica_events" not in self._tables():
+            return 0
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT MAX(seq) AS n FROM sync_replica_events WHERE remote_thread_id = ?",
+                (remote_thread_id,),
+            ).fetchone()
+        return int(row["n"] or 0) if row else 0
+
+    def put_relay_state(
+        self,
+        remote_thread_id: str,
+        *,
+        active_url: str,
+        generation: int = 1,
+        replica_seq: int = 0,
+        role: str = "participant",
+        standbys: list[dict[str, Any]] | None = None,
+        host_request_id: str | None = None,
+        ask_hosts: bool = False,
+    ) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO sync_relay (
+                    remote_thread_id, active_url, generation, replica_seq, role,
+                    standbys_json, host_request_id, ask_hosts
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(remote_thread_id) DO UPDATE SET
+                    active_url=excluded.active_url,
+                    generation=excluded.generation,
+                    replica_seq=MAX(sync_relay.replica_seq, excluded.replica_seq),
+                    role=excluded.role,
+                    standbys_json=excluded.standbys_json,
+                    host_request_id=excluded.host_request_id,
+                    ask_hosts=excluded.ask_hosts
+                """,
+                (
+                    remote_thread_id,
+                    active_url.rstrip("/"),
+                    int(generation),
+                    int(replica_seq),
+                    role,
+                    json.dumps(standbys or [], separators=(",", ":")),
+                    host_request_id,
+                    1 if ask_hosts else 0,
+                ),
+            )
+
+    def relay_state(self, remote_thread_id: str) -> dict[str, Any] | None:
+        if "sync_relay" not in self._tables():
+            return None
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM sync_relay WHERE remote_thread_id = ?",
+                (remote_thread_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        try:
+            data["standbys"] = json.loads(data.get("standbys_json") or "[]")
+        except json.JSONDecodeError:
+            data["standbys"] = []
+        data["ask_hosts"] = bool(data.get("ask_hosts"))
+        return data
+
+    def set_thread_server_url(self, remote_thread_id: str, server_url: str) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE sync_threads SET server_url = ? WHERE remote_thread_id = ?",
+                (server_url.rstrip("/"), remote_thread_id),
+            )
+
+    def any_active_relay(self) -> bool:
+        if "sync_relay" not in self._tables():
+            return False
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT 1 AS n FROM sync_relay WHERE role = 'relay' LIMIT 1"
+            ).fetchone()
+        return row is not None
