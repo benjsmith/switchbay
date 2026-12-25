@@ -576,6 +576,10 @@ class ThreadSync:
         try:
             transport = await self.transport_for(row["server_url"], row["backend"])
             await self._refresh_members(row, transport)
+            if hasattr(transport, "relay_view"):
+                view = await transport.relay_view(row["remote_thread_id"])
+                if str(view.get("mode") or "active") != "active" and not str(view.get("relay_url") or "").strip():
+                    raise SyncOffline("the relay is down")
             if await self._discover_newer_relay(row):
                 row = self.store.thread_by_local(local_thread_id) or row
                 transport = await self.transport_for(row["server_url"], row["backend"])
@@ -588,6 +592,7 @@ class ThreadSync:
                     str(state.get("active_url") or ""),
                 )
         except SyncOffline:
+            await self._offer_membership_replica(row)
             if await self._failover_thread(row):
                 row = self.store.thread_by_local(local_thread_id) or row
                 transport = await self.transport_for(row["server_url"], row["backend"])
@@ -1564,8 +1569,8 @@ class ThreadSync:
             host_request_id=state.get("host_request_id"),
             ask_hosts=bool(state.get("ask_hosts")),
             member_addrs=member_addrs,
-            host_caps=list(view.get("host_caps") or []),
-            members=list(view.get("members") or []),
+            host_caps=list(view.get("host_caps") or []) or None,
+            members=list(view.get("members") or []) or None,
             key_epoch=int(view.get("key_epoch") or row.get("key_epoch") or 1),
         )
         self._remember_members(row["remote_thread_id"])
@@ -1764,6 +1769,10 @@ class ThreadSync:
                 raise SyncError("that host request was already accepted") from exc
             raise
         if not relay_claimed:
+            await self._confirm_membership_while_relay_down(row)
+            row = self.store.thread_by_local(local_thread_id) or row
+            if row.get("role") not in ("owner", "editor"):
+                raise SyncError("a removed member cannot become the relay")
             await self._claim_offline_host(row, request_id)
         if not self._holds_snapshot_key(row):
             raise SyncError("this member does not hold the current thread key")
@@ -1915,6 +1924,87 @@ class ThreadSync:
             return False
         return self.store.get_key(row["remote_thread_id"], epoch) is not None
 
+    async def _offer_membership_replica(self, row: dict[str, Any]) -> None:
+        """Keep membership readable after the relay stops.
+
+        The listener stays a replica. It does not accept posts and it is
+        not published merely because the relay stopped.
+        """
+        if row.get("role") != "owner":
+            return
+        from .local_replica import ensure_local_replica_server
+        try:
+            local_url = await ensure_local_replica_server(port=self.sync_listen_port())
+            await self._seed_local_replica(row, local_url)
+        except (RuntimeError, SyncError, SyncOffline, OSError):
+            return
+
+    async def _confirm_membership_while_relay_down(self, row: dict[str, Any]) -> None:
+        """Refresh membership from any member that still answers.
+
+        A removed member who did not pull still has an old local role.
+        A reachable member who saw the removal can refuse that member.
+        """
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        urls = [str(row.get("server_url") or ""), self.public_sync_url()]
+        urls.extend(str(item.get("url") or "") for item in (state.get("member_addrs") or []))
+        urls.extend(str(item.get("url") or "") for item in (state.get("standbys") or []))
+        seen: set[str] = set()
+        newest_epoch = int(row.get("key_epoch") or 1)
+        newest_members: list[dict[str, Any]] = []
+        answered = False
+        for raw in urls:
+            url = str(raw or "").rstrip("/")
+            if not url or url in seen or self._url_is_this_machine(url):
+                continue
+            seen.add(url)
+            try:
+                import asyncio
+                transport = build(row["backend"], server_url=url, identity=self.identity)
+                await asyncio.wait_for(transport.connect(), timeout=1)
+                try:
+                    await self._refresh_members(row, transport)
+                    await self._pull_keys(row, transport)
+                    if hasattr(transport, "relay_view"):
+                        view = await transport.relay_view(row["remote_thread_id"])
+                        epoch = int(view.get("key_epoch") or 0)
+                        if epoch > newest_epoch:
+                            newest_epoch = epoch
+                        if view.get("members"):
+                            newest_members = list(view.get("members") or [])
+                    answered = True
+                finally:
+                    await transport.close()
+            except SyncDenied:
+                self.store.set_role_epoch(row["remote_thread_id"], role="revoked")
+                row["role"] = "revoked"
+                raise SyncError("a removed member cannot become the relay")
+            except SyncError as exc:
+                if getattr(exc, "code", "") == "revoked" or "removed" in str(exc):
+                    self.store.set_role_epoch(row["remote_thread_id"], role="revoked")
+                    row["role"] = "revoked"
+                    raise SyncError("a removed member cannot become the relay") from exc
+            except (SyncOffline, TimeoutError, OSError):
+                continue
+        if row.get("role") == "owner":
+            await self._offer_membership_replica(row)
+        elif not answered and row.get("role") not in ("owner", "editor"):
+            raise SyncError("a removed member cannot become the relay")
+        if row.get("role") == "revoked":
+            raise SyncError("a removed member cannot become the relay")
+        if newest_members:
+            self.store.put_relay_state(
+                row["remote_thread_id"],
+                active_url=str(state.get("active_url") or row.get("server_url") or ""),
+                generation=int(state.get("generation") or 1),
+                replica_seq=int(state.get("replica_seq") or 0),
+                role=str(state.get("role") or "participant"),
+                members=newest_members,
+                key_epoch=newest_epoch,
+            )
+        if newest_epoch > int(row.get("key_epoch") or 1) and self.store.get_key(row["remote_thread_id"], newest_epoch) is None:
+            raise SyncError("a removed member cannot become the relay")
+
     async def _claim_offline_host(self, row: dict[str, Any], request_id: str) -> None:
         """Accept while the relay is down, without needing the new relay yet."""
         from .relay import host_succession, host_takeover_seconds
@@ -1966,20 +2056,25 @@ class ThreadSync:
         """
         if self._earlier_member_unable(earlier, state):
             return True
-        # The previous relay is already down. The next member may take
-        # over when the earlier candidate cannot be reached. A reachable
-        # earlier relay is handled before this check.
-        previous = str(state.get("previous_relay_url") or row.get("server_url") or "").rstrip("/")
-        if previous:
-            return True
+        # The previous relay is down. The owner who hosted it may take
+        # over only after that relay can be read. A different member who
+        # may already be hosting is not replaced while that relay is unseen.
         previous = str(row.get("server_url") or "").rstrip("/")
+        owner_ids = {
+            str(member.get("member_id") or "")
+            for member in (state.get("members") or [])
+            if str(member.get("role") or "") == "owner"
+        }
+        if earlier and all(member_id in owner_ids for member_id in earlier):
+            # The owner machine is down, so the owner did not become the relay.
+            return True
         for item in state.get("member_addrs") or []:
             if str(item.get("member_id") or "") not in earlier:
                 continue
             url = str(item.get("url") or "").rstrip("/")
-            if url and previous and url != previous:
-                return False
-        return True
+            if url and previous and url == previous:
+                return True
+        return False
 
     def _earlier_member_unable(self, earlier: list[str], state: dict[str, Any]) -> bool:
         unable = {
@@ -2423,7 +2518,7 @@ class ThreadSync:
         urls.extend(str(item.get("url") or "") for item in (state.get("standbys") or []))
         try:
             from .local_replica import replica_server_running
-            if replica_server_running():
+            if replica_server_running() and self.local_replica_url() not in urls:
                 urls.append(self.local_replica_url())
         except Exception:  # noqa: BLE001
             pass
@@ -2431,13 +2526,14 @@ class ThreadSync:
             if not url:
                 continue
             try:
+                import asyncio
                 transport = build(row["backend"], server_url=url, identity=self.identity)
-                await transport.connect()
+                await asyncio.wait_for(transport.connect(), timeout=1)
                 try:
                     view = await transport.relay_view(row["remote_thread_id"])
                 finally:
                     await transport.close()
-            except (SyncError, SyncOffline):
+            except (SyncError, SyncOffline, TimeoutError, OSError):
                 continue
             for item in view.get("host_accepts") or []:
                 if str(item.get("request_id") or "") == request_id and item.get("member_id"):
