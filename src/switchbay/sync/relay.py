@@ -108,7 +108,10 @@ def visible_accepts(accepts: Iterable[dict[str, Any]]) -> list[dict[str, str]]:
     return out
 
 
-def replica_listen_url(port: int = 8443) -> str:
+def replica_listen_url(port: int | None = None) -> str:
+    if port is None:
+        from ..tailscale_serve import configured_local_sync_port
+        port = configured_local_sync_port()
     return f"http://127.0.0.1:{int(port)}"
 
 
@@ -121,6 +124,13 @@ def public_relay_url(server_url: str, self_host: str | None) -> str:
 
 def new_request_id() -> str:
     return uuid.uuid4().hex
+
+
+def fallback_request_id(thread_id: str, generation: int) -> str:
+    """Same request id on every member when the relay is down and no standby answers."""
+    import hashlib
+    raw = f"{thread_id}:{int(generation)}:host".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:32]
 
 
 async def probe_relay(url: str, thread_id: str, transport_factory) -> dict[str, Any] | None:

@@ -121,6 +121,13 @@ CREATE TABLE IF NOT EXISTS host_requests (
     created_at DOUBLE PRECISION NOT NULL,
     PRIMARY KEY (thread_id, request_id)
 );
+CREATE TABLE IF NOT EXISTS member_addrs (
+    thread_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    updated_at DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (thread_id, member_id)
+);
 CREATE TABLE IF NOT EXISTS host_accepts (
     thread_id TEXT NOT NULL,
     request_id TEXT NOT NULL,
@@ -912,6 +919,10 @@ class ServerStore:
                 "SELECT member_id, url, updated_at FROM standbys WHERE thread_id = ? ORDER BY member_id",
                 (thread_id,),
             )
+            member_addrs = self._all(
+                "SELECT member_id, url FROM member_addrs WHERE thread_id = ? ORDER BY member_id",
+                (thread_id,),
+            )
             requests = self._all(
                 """
                 SELECT request_id, asker_id, created_at FROM host_requests
@@ -935,6 +946,10 @@ class ServerStore:
                 "standbys": [
                     {"member_id": row["member_id"], "url": row["url"]}
                     for row in standbys
+                ],
+                "member_addrs": [
+                    {"member_id": row["member_id"], "url": row["url"]}
+                    for row in member_addrs
                 ],
                 "host_requests": [
                     {"request_id": row["request_id"], "asker_id": row["asker_id"]}
@@ -1152,8 +1167,24 @@ class ServerStore:
                     """,
                     (thread_id, actor_id),
                 )
-                if accepted is None or not str(relay_url or "").strip():
+                wanted = str(relay_url or "").strip().rstrip("/")
+                row = None
+                if accepted is not None:
+                    row = self._one(
+                        """
+                        SELECT host_accepts.url FROM host_accepts
+                        JOIN host_requests
+                          ON host_requests.thread_id = host_accepts.thread_id
+                         AND host_requests.request_id = host_accepts.request_id
+                        WHERE host_accepts.thread_id = ?
+                          AND host_accepts.member_id = ?
+                          AND host_accepts.url = ?
+                        """,
+                        (thread_id, actor_id, wanted),
+                    )
+                if row is None or not wanted:
                     raise SyncError("only an owner can demote the relay", code="forbidden", status=403)
+                relay_url = wanted
             self._exec(
                 "UPDATE threads SET relay_mode = 'replica', relay_url = ? WHERE id = ?",
                 (str(relay_url or "").strip().rstrip("/"), thread_id),
@@ -1197,11 +1228,50 @@ class ServerStore:
             if self.dialect == "postgres":
                 self._commit()
 
+    def put_member_addr(self, thread_id: str, member_id: str, url: str) -> None:
+        """Record this member's own sync URL. This does not publish it."""
+        with self._lock:
+            self._require_reader(thread_id, member_id)
+            cleaned = str(url or "").strip().rstrip("/")
+            if not cleaned:
+                return
+            self._exec(
+                """
+                INSERT INTO member_addrs (thread_id, member_id, url, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(thread_id, member_id) DO UPDATE SET
+                    url=excluded.url, updated_at=excluded.updated_at
+                """,
+                (thread_id, member_id, cleaned, time.time()),
+            )
+            if self.dialect == "postgres":
+                self._commit()
+
     def accept_host_request(
         self, thread_id: str, request_id: str, member_id: str, url: str,
     ) -> None:
         with self._lock:
             self._require_reader(thread_id, member_id)
+            request = self._one(
+                "SELECT request_id FROM host_requests WHERE thread_id = ? AND request_id = ?",
+                (thread_id, request_id),
+            )
+            if request is None:
+                raise SyncError("that host request does not exist", code="not_found", status=404)
+            existing = self._one(
+                """
+                SELECT member_id, url FROM host_accepts
+                WHERE thread_id = ? AND request_id = ?
+                ORDER BY accepted_at
+                """,
+                (thread_id, request_id),
+            )
+            if existing is not None and existing["member_id"] != member_id:
+                raise SyncError(
+                    "that host request was already accepted",
+                    code="already_accepted",
+                    status=409,
+                )
             self._exec(
                 """
                 INSERT INTO host_accepts (thread_id, request_id, member_id, url, accepted_at)

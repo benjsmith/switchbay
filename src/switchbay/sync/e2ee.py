@@ -409,6 +409,11 @@ class E2EESyncTransport(SyncTransport):
         data = await self._request("GET", f"/v1/threads/{thread_id}/relay")
         return data if isinstance(data, dict) else {}
 
+    async def put_member_addr(self, thread_id: str, url: str) -> None:
+        await self._request(
+            "POST", f"/v1/threads/{thread_id}/member-addr", _json({"url": url}),
+        )
+
     async def put_standby(self, thread_id: str, url: str) -> None:
         await self._request(
             "POST", f"/v1/threads/{thread_id}/standby", _json({"url": url}),

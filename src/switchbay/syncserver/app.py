@@ -144,6 +144,7 @@ def build_app(config: ServerConfig, *, store: ServerStore | None = None) -> web.
     app.router.add_get("/v1/threads/{thread_id}/presence", handle_presence_get)
     app.router.add_get("/v1/threads/{thread_id}/relay", handle_relay_get)
     app.router.add_post("/v1/threads/{thread_id}/standby", handle_standby_put)
+    app.router.add_post("/v1/threads/{thread_id}/member-addr", handle_member_addr)
     app.router.add_post("/v1/threads/{thread_id}/replica", handle_replica_import)
     app.router.add_post("/v1/threads/{thread_id}/relay/promote", handle_relay_promote)
     app.router.add_post("/v1/threads/{thread_id}/relay/demote", handle_relay_demote)
@@ -729,6 +730,14 @@ async def handle_relay_get(request: web.Request) -> web.Response:
     thread_id = _id(request.match_info["thread_id"], what="thread id")
     auth: AuthContext = request["auth"]
     return web.json_response(request.app["store"].relay_view(thread_id, auth.member_id))
+
+
+async def handle_member_addr(request: web.Request) -> web.Response:
+    thread_id = _id(request.match_info["thread_id"], what="thread id")
+    body = _json_body(request)
+    auth: AuthContext = request["auth"]
+    request.app["store"].put_member_addr(thread_id, auth.member_id, str(body.get("url") or ""))
+    return web.json_response({"ok": True})
 
 
 async def handle_standby_put(request: web.Request) -> web.Response:

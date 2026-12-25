@@ -879,7 +879,11 @@ class LocalStore:
         standbys: list[dict[str, Any]] | None = None,
         host_request_id: str | None = None,
         ask_hosts: bool = False,
+        member_addrs: list[dict[str, Any]] | None = None,
     ) -> None:
+        if member_addrs is None:
+            previous = self.relay_state(remote_thread_id) or {}
+            member_addrs = list(previous.get("member_addrs") or [])
         with self._conn() as conn:
             conn.execute(
                 """
@@ -902,7 +906,10 @@ class LocalStore:
                     int(generation),
                     int(replica_seq),
                     role,
-                    json.dumps(standbys or [], separators=(",", ":")),
+                    json.dumps(
+                        {"standbys": standbys or [], "member_addrs": member_addrs or []},
+                        separators=(",", ":"),
+                    ),
                     host_request_id,
                     1 if ask_hosts else 0,
                 ),
@@ -920,9 +927,15 @@ class LocalStore:
             return None
         data = dict(row)
         try:
-            data["standbys"] = json.loads(data.get("standbys_json") or "[]")
+            raw = json.loads(data.get("standbys_json") or "[]")
         except json.JSONDecodeError:
-            data["standbys"] = []
+            raw = []
+        if isinstance(raw, dict):
+            data["standbys"] = list(raw.get("standbys") or [])
+            data["member_addrs"] = list(raw.get("member_addrs") or [])
+        else:
+            data["standbys"] = list(raw or [])
+            data["member_addrs"] = []
         data["ask_hosts"] = bool(data.get("ask_hosts"))
         return data
 
