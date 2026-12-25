@@ -7,7 +7,8 @@ owner's machine and is never published.
 Remote preview is off until `SWITCHBAY_TAILSCALE_SERVE=1` and a
 MagicDNS host are set. Switch Bay then publishes one tailnet-only
 Tailscale Serve port for Live Preview. If Tailscale Funnel is enabled
-on any port, Switch Bay refuses to publish.
+on any port, Switch Bay refuses to publish. A leftover mapping that
+points at the local UI is still turned off.
 
 ## Ports
 

@@ -18,10 +18,11 @@ moves from `8444` to `8769`. If a tailnet preview URL still uses
   configured with this machine's tailnet sync URL, Switch Bay publishes
   tailnet `8443` to local `8443`. The local UI stays on `8765` and is
   never published. A leftover UI mapping on tailnet `8443`, or on a
-  custom `SWITCHBAY_TAILSCALE_UI_PORT`, is replaced with the sync
-  server when sharing is configured, or turned off when it is not.
+  custom `SWITCHBAY_TAILSCALE_UI_PORT`, is turned off. When sharing is
+  configured, Switch Bay then publishes the sync server on that port.
   A mapping that points at something else is left in place and
-  reported. Funnel stays refused.
+  reported. Funnel stays refused, and leftover UI mappings are still
+  turned off while Funnel is on.
 - **Live Preview uses tailnet port `8769`.** Remote preview forwards
   tailnet `8769` to local `8769`. If an older preview mapping is still
   on `8444` and points at the local preview listener, Switch Bay moves

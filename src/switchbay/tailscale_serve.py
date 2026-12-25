@@ -80,10 +80,19 @@ _FUNNEL_OFF = frozenset({"", "0", "false", "off", "no"})
 _FUNNEL_WORDS = frozenset({"funnel"})
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
-PREVIEW_PORT_MIGRATION_NOTICE = (
-    "Live Preview on the tailnet moved from port 8444 to port 8769. "
-    "Use the tailnet preview URL on port 8769. The old 8444 preview "
-    "mapping was turned off."
+
+def preview_port_migration_notice(old_port: int, new_port: int) -> str:
+    """Owner notice after a leftover preview mapping moves to the new port."""
+    return (
+        f"Live Preview on the tailnet moved from port {old_port} to port {new_port}. "
+        f"Use the tailnet preview URL on port {new_port}. The old {old_port} preview "
+        "mapping was turned off."
+    )
+
+
+PREVIEW_PORT_MIGRATION_NOTICE = preview_port_migration_notice(
+    LEGACY_PREVIEW_SERVE_PORT,
+    DEFAULT_PREVIEW_SERVE_PORT,
 )
 
 
@@ -302,7 +311,10 @@ def sharing_publish_host(
     url_host = (urlsplit(url).hostname or "").lower()
     url_tailnet = _host_from_sharing_url(url)
     if url_tailnet:
-        if env_host and env_host != url_tailnet:
+        # A tailnet URL is this machine only when the local MagicDNS host
+        # is known and matches. Otherwise a collaborator using someone
+        # else's sync server could publish their own local listener.
+        if not env_host or env_host != url_tailnet:
             return None
         return url_tailnet
     if url_host in _LOOPBACK_HOSTS:
@@ -837,13 +849,18 @@ def deactivate_tailscale_serve(
     runner = run if run is not None else _run_argv
     reader = status_reader if status_reader is not None else _read_serve_status
     status = reader()
+    if not isinstance(status, Mapping):
+        log.warning(
+            "tailscale serve status unavailable; leaving Serve mappings in place"
+        )
+        return
     ports: list[tuple[int, int]] = []
     if config.active:
         ports.append((config.preview_serve_port, config.local_preview_port))
     if config.sync_published:
         ports.append((config.sync_serve_port, config.local_sync_port))
     for serve_port, local_port in ports:
-        if isinstance(status, Mapping) and not _mapping_is_ours(
+        if not _mapping_is_ours(
             status, serve_port=serve_port, local_port=local_port,
         ):
             current = serve_proxy_target(status, serve_port=serve_port)
@@ -936,6 +953,47 @@ def _assert_legacy_ui_mapping_safe(
         # A foreign mapping on the old preview port 8444 is left alone.
 
 
+def _status_serve_ports(status: Mapping[str, Any]) -> tuple[int, ...]:
+    ports: list[int] = []
+    for web in _web_tables(status):
+        for hostport in web:
+            port = _port_of_key(str(hostport))
+            if port is not None and port not in ports:
+                ports.append(port)
+    return tuple(ports)
+
+
+def _turn_off_leftover_ui_mappings(
+    status: Mapping[str, Any],
+    *,
+    daemon_port: int,
+    runner: Callable[[list[str]], int],
+    extra_ports: tuple[int, ...] = (),
+) -> None:
+    """Turn off Serve mappings whose target is the local UI daemon."""
+    ports: list[int] = []
+    for port in (*extra_ports, *_status_serve_ports(status)):
+        if port not in ports:
+            ports.append(port)
+    for port in ports:
+        current = serve_proxy_target(status, serve_port=port)
+        if not _targets_port(current, daemon_port):
+            continue
+        command = serve_off_argv(port)
+        code = runner(command)
+        if code != 0:
+            log.error(
+                "could not turn off leftover UI mapping on tailnet port %s",
+                port,
+            )
+        else:
+            log.info(
+                "turned off leftover UI mapping on tailnet port %s; "
+                "the UI is never published",
+                port,
+            )
+
+
 def _ui_mapping_ports(config: TailscaleServeConfig) -> tuple[int, ...]:
     ports = [config.sync_serve_port, LEGACY_PREVIEW_SERVE_PORT, config.preview_serve_port]
     if config.legacy_ui_port is not None:
@@ -957,36 +1015,9 @@ def _clear_or_replace_ui_mapping(
     current = serve_proxy_target(status, serve_port=serve_port)
     if not _targets_port(current, config.daemon_port):
         return
-    if config.publish_sync and serve_port == config.sync_serve_port:
-        target = validate_serve_target(
-            f"http://127.0.0.1:{config.local_sync_port}",
-            kind="sync",
-            daemon_port=config.daemon_port,
-        )
-        command = serve_argv(serve_port, target)
-        code = runner(command)
-        if code != 0:
-            raise TailscaleServeError(
-                f"could not replace leftover UI mapping on tailnet port {serve_port}"
-            )
-        log.info(
-            "replaced leftover UI mapping on tailnet port %s with the sync server",
-            serve_port,
-        )
-        return
-    if config.publish_preview and serve_port == config.preview_serve_port:
-        target = validate_serve_target(
-            f"http://127.0.0.1:{config.local_preview_port}",
-            kind="preview",
-            daemon_port=config.daemon_port,
-        )
-        command = serve_argv(serve_port, target)
-        code = runner(command)
-        if code != 0:
-            raise TailscaleServeError(
-                f"could not replace leftover UI mapping on tailnet port {serve_port}"
-            )
-        return
+    # Turn the leftover UI mapping off first. Publishing, when allowed,
+    # happens afterwards so a later refusal cannot leave an untracked
+    # sync or preview mapping behind.
     command = serve_off_argv(serve_port)
     code = runner(command)
     if code != 0:
@@ -1025,8 +1056,11 @@ def _migrate_legacy_preview_mapping(
         raise TailscaleServeError(
             "could not turn off the old Live Preview mapping on tailnet port 8444"
         )
-    log.warning(PREVIEW_PORT_MIGRATION_NOTICE)
-    return (PREVIEW_PORT_MIGRATION_NOTICE,)
+    notice = preview_port_migration_notice(
+        LEGACY_PREVIEW_SERVE_PORT, config.preview_serve_port,
+    )
+    log.warning(notice)
+    return (notice,)
 
 
 def _build_runtime_config(
@@ -1147,6 +1181,12 @@ def activate_tailscale_serve(
                 "Tailscale Funnel is enabled; remote serve stays off and "
                 "no Serve mapping is left published"
             )
+            _turn_off_leftover_ui_mappings(
+                status,
+                daemon_port=config.daemon_port,
+                runner=runner,
+                extra_ports=_ui_mapping_ports(config),
+            )
             return replace(config, active=False, sync_published=False)
         except TailscaleServeError:
             # Leftover UI on the preview port is handled below.
@@ -1220,6 +1260,13 @@ def activate_tailscale_serve(
             run=runner,
             status_reader=reader,
         )
+        if isinstance(after, Mapping):
+            _turn_off_leftover_ui_mappings(
+                after,
+                daemon_port=config.daemon_port,
+                runner=runner,
+                extra_ports=_ui_mapping_ports(config),
+            )
         return replace(config, active=False, sync_published=False)
     if isinstance(after, Mapping):
         try:
@@ -1262,8 +1309,9 @@ def _cleanup_leftover_ui_without_publish(
             daemon_port=daemon_port,
         )
     except TailscaleFunnelRefused:
-        log.error("Tailscale Funnel is enabled; leftover UI mappings are left unchanged")
-        return
+        log.error(
+            "Tailscale Funnel is enabled; leftover UI mappings are still turned off"
+        )
     except TailscaleServeError:
         pass
     host = _optional_host_from_env(env) or "switchbay.example.ts.net"
@@ -1280,15 +1328,17 @@ def _cleanup_leftover_ui_without_publish(
         local_sync_port=configured_local_sync_port(env),
     )
     try:
+        _turn_off_leftover_ui_mappings(
+            status,
+            daemon_port=daemon_port,
+            runner=runner,
+            extra_ports=_ui_mapping_ports(config),
+        )
         for port in _ui_mapping_ports(config):
             current = serve_proxy_target(status, serve_port=port)
-            if current is None:
+            if current is None or _targets_port(current, daemon_port):
                 continue
-            if _targets_port(current, daemon_port):
-                _clear_or_replace_ui_mapping(
-                    status, config, serve_port=port, runner=runner,
-                )
-            elif port in {config.sync_serve_port, config.legacy_ui_port} and not (
+            if port in {config.sync_serve_port, config.legacy_ui_port} and not (
                 _targets_port(current, config.local_sync_port)
                 or _targets_port(current, config.local_preview_port)
             ):

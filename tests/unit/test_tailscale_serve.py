@@ -10,6 +10,7 @@ from switchbay.tailscale_serve import (
     DEFAULT_SYNC_SERVE_PORT,
     LEGACY_PREVIEW_SERVE_PORT,
     PREVIEW_PORT_MIGRATION_NOTICE,
+    preview_port_migration_notice,
     TailscaleFunnelRefused,
     TailscaleServeConfig,
     TailscaleServeError,
@@ -461,6 +462,18 @@ def test_activate_publishes_sync_only_when_sharing_is_configured():
     assert other_host is None
     assert calls == []
 
+    calls.clear()
+    unknown_host = activate_tailscale_serve(
+        daemon_port=8765,
+        local_preview_port=8769,
+        env={},
+        run=run,
+        status_reader=lambda: {},
+        sharing_url="https://other.example.ts.net:8443",
+    )
+    assert unknown_host is None
+    assert calls == []
+
 
 def test_activate_refuses_to_replace_a_foreign_preview_mapping():
     calls: list[list[str]] = []
@@ -676,3 +689,89 @@ def test_deactivate_does_not_turn_off_a_foreign_mapping():
         },
     )
     assert calls == []
+
+
+def _funnel_ui_status(port: int) -> dict:
+    return {
+        "AllowFunnel": {f"{HOST}:{port}": True},
+        "Web": {
+            f"{HOST}:{port}": {
+                "Handlers": {"/": {"Proxy": "http://127.0.0.1:8765"}},
+            },
+        },
+    }
+
+
+def test_funnel_still_turns_off_leftover_ui_mappings():
+    cases = [
+        ({}, "", 8443),
+        ({"SWITCHBAY_TAILSCALE_HOST": HOST}, SHARING_URL, 8443),
+        (_env(), "", 8444),
+        ({"SWITCHBAY_TAILSCALE_UI_PORT": "9443"}, "", 9443),
+        (_env(), SHARING_URL, 8443),
+    ]
+    for env, sharing_url, port in cases:
+        calls: list[list[str]] = []
+        result = activate_tailscale_serve(
+            daemon_port=8765,
+            local_preview_port=8769,
+            env=env,
+            run=lambda argv, calls=calls: calls.append(list(argv)) or 0,
+            status_reader=lambda port=port: _funnel_ui_status(port),
+            sharing_url=sharing_url,
+        )
+        if sharing_url or env.get("SWITCHBAY_TAILSCALE_SERVE"):
+            assert result is not None and result.active is False
+            assert result.sync_published is False
+        else:
+            assert result is None
+        assert calls == [["tailscale", "serve", f"--https={port}", "off"]]
+        assert all("--bg" not in command for command in calls)
+        assert all("funnel" not in part.lower() for command in calls for part in command)
+        assert all(command[-1] != "http://127.0.0.1:8765" for command in calls)
+
+
+def test_leftover_ui_is_turned_off_before_a_foreign_preview_refuse():
+    calls: list[list[str]] = []
+    refused = activate_tailscale_serve(
+        daemon_port=8765,
+        local_preview_port=8769,
+        env=_env(),
+        run=lambda argv: calls.append(list(argv)) or 0,
+        status_reader=lambda: {
+            "Web": {
+                f"{HOST}:8443": {
+                    "Handlers": {"/": {"Proxy": "http://127.0.0.1:8765"}},
+                },
+                f"{HOST}:8769": {
+                    "Handlers": {"/": {"Proxy": "http://127.0.0.1:9999"}},
+                },
+            },
+        },
+        sharing_url=SHARING_URL,
+    )
+    assert refused is not None and refused.active is False
+    assert refused.sync_published is False
+    assert ["tailscale", "serve", "--https=8443", "off"] in calls
+    assert all("--bg" not in command for command in calls)
+
+
+def test_deactivate_leaves_mappings_alone_when_status_cannot_be_read():
+    calls: list[list[str]] = []
+    deactivate_tailscale_serve(
+        TailscaleServeConfig(
+            magic_dns_host=HOST,
+            active=True,
+            sync_published=True,
+        ),
+        run=lambda argv: calls.append(list(argv)) or 0,
+        status_reader=lambda: None,
+    )
+    assert calls == []
+
+
+def test_migration_notice_uses_the_configured_preview_port():
+    notice = preview_port_migration_notice(8444, 9444)
+    assert "8444" in notice
+    assert "9444" in notice
+    assert "8769" not in notice
