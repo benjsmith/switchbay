@@ -86,6 +86,7 @@ def _isolate_user_state(tmp_path_factory, monkeypatch):
     # Keep the unit suite from reading or changing a live Tailscale Serve
     # configuration. Tests that exercise Serve inject their own runner.
     monkeypatch.setattr("switchbay.tailscale_serve._read_serve_status", lambda: None)
+    monkeypatch.setattr("switchbay.tailscale_serve._read_self_magic_dns_host", lambda: None)
     monkeypatch.setattr("switchbay.tailscale_serve._run_argv", lambda _argv: 127)
     for key in _KEY_ENV:
         monkeypatch.delenv(key, raising=False)

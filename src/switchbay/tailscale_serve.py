@@ -299,26 +299,87 @@ def _host_from_sharing_url(url: str) -> str | None:
         return None
 
 
+def _read_self_magic_dns_host() -> str | None:
+    """Return this node's MagicDNS name from ``tailscale status --json``."""
+    try:
+        completed = subprocess.run(
+            ["tailscale", "status", "--json"],
+            check=False,
+            capture_output=True,
+            timeout=20,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return None
+    if completed.returncode != 0:
+        return None
+    import json
+    try:
+        payload = json.loads(completed.stdout.decode("utf-8") or "null")
+    except (UnicodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    self_info = payload.get("Self") or payload.get("self")
+    dns = ""
+    if isinstance(self_info, dict):
+        dns = str(self_info.get("DNSName") or self_info.get("dnsName") or "")
+    if not dns.strip():
+        suffix = str(payload.get("MagicDNSSuffix") or payload.get("magicDNSSuffix") or "")
+        hostname = ""
+        if isinstance(self_info, dict):
+            hostname = str(self_info.get("HostName") or self_info.get("hostName") or "")
+        if hostname.strip() and suffix.strip():
+            dns = f"{hostname.strip()}.{suffix.strip().rstrip('.')}"
+    dns = dns.strip().rstrip(".")
+    if not dns:
+        return None
+    try:
+        return normalize_magic_dns_host(dns)
+    except TailscaleServeError:
+        return None
+
+
+def this_machine_magic_dns_host(
+    env: Mapping[str, str],
+    *,
+    self_host_reader: Callable[[], str | None] | None = None,
+) -> str | None:
+    """This machine's MagicDNS name from the environment, else Tailscale."""
+    env_host = _optional_host_from_env(env)
+    if env_host:
+        return env_host
+    reader = self_host_reader if self_host_reader is not None else _read_self_magic_dns_host
+    learned = reader()
+    if not learned:
+        return None
+    try:
+        return normalize_magic_dns_host(learned)
+    except TailscaleServeError:
+        return None
+
+
 def sharing_publish_host(
     sharing_url: str,
     env: Mapping[str, str],
+    *,
+    self_host_reader: Callable[[], str | None] | None = None,
 ) -> str | None:
     """MagicDNS host to publish sync on, or ``None`` when this machine should not."""
     url = (sharing_url or "").strip()
     if not url:
         return None
-    env_host = _optional_host_from_env(env)
+    self_host = this_machine_magic_dns_host(env, self_host_reader=self_host_reader)
     url_host = (urlsplit(url).hostname or "").lower()
     url_tailnet = _host_from_sharing_url(url)
     if url_tailnet:
-        # A tailnet URL is this machine only when the local MagicDNS host
-        # is known and matches. Otherwise a collaborator using someone
-        # else's sync server could publish their own local listener.
-        if not env_host or env_host != url_tailnet:
+        # A tailnet URL is this machine only when it matches this node's
+        # own MagicDNS name. Someone else's sync server must not publish
+        # this machine's local listener.
+        if not self_host or self_host != url_tailnet:
             return None
         return url_tailnet
     if url_host in _LOOPBACK_HOSTS:
-        return env_host
+        return self_host
     return None
 
 
@@ -1070,6 +1131,7 @@ def _build_runtime_config(
     local_sync_port: int | None,
     env: Mapping[str, str],
     sharing_url: str,
+    self_host_reader: Callable[[], str | None] | None = None,
 ) -> TailscaleServeConfig | None:
     preview_config = config_from_environ(
         env,
@@ -1079,7 +1141,9 @@ def _build_runtime_config(
     )
     publish_preview = preview_config is not None
     host = preview_config.magic_dns_host if preview_config is not None else None
-    publish_host = sharing_publish_host(sharing_url, env)
+    publish_host = sharing_publish_host(
+        sharing_url, env, self_host_reader=self_host_reader,
+    )
     publish_sync = publish_host is not None
     if publish_sync and host is None:
         host = publish_host
@@ -1135,6 +1199,7 @@ def activate_tailscale_serve(
     run: Callable[[list[str]], int] | None = None,
     status_reader: Callable[[], Mapping[str, Any] | None] | None = None,
     sharing_url: str | None = None,
+    self_host_reader: Callable[[], str | None] | None = None,
 ) -> TailscaleServeConfig | None:
     """Publish tailnet sync and Live Preview when each is configured.
 
@@ -1155,6 +1220,7 @@ def activate_tailscale_serve(
         local_sync_port=local_sync_port,
         env=source,
         sharing_url=url,
+        self_host_reader=self_host_reader,
     )
     runner = run if run is not None else _run_argv
     reader = status_reader if status_reader is not None else _read_serve_status
@@ -1358,6 +1424,7 @@ def refresh_tailscale_serve(
     run: Callable[[list[str]], int] | None = None,
     status_reader: Callable[[], Mapping[str, Any] | None] | None = None,
     sharing_url: str | None = None,
+    self_host_reader: Callable[[], str | None] | None = None,
 ) -> TailscaleServeConfig | None:
     """Re-apply Serve after sharing settings change."""
     getter = getattr(app, "get", None)
@@ -1378,6 +1445,7 @@ def refresh_tailscale_serve(
         run=run,
         status_reader=status_reader,
         sharing_url=sharing_url,
+        self_host_reader=self_host_reader,
     )
     setter("tailscale_runtime", config)
     preview_cfg = config if isinstance(config, TailscaleServeConfig) and config.active else None

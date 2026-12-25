@@ -470,8 +470,85 @@ def test_activate_publishes_sync_only_when_sharing_is_configured():
         run=run,
         status_reader=lambda: {},
         sharing_url="https://other.example.ts.net:8443",
+        self_host_reader=lambda: None,
     )
     assert unknown_host is None
+    assert calls == []
+
+
+def test_own_tailnet_sharing_url_publishes_without_host_variable():
+    calls: list[list[str]] = []
+    published = activate_tailscale_serve(
+        daemon_port=8765,
+        local_preview_port=8769,
+        env={},
+        run=lambda argv: calls.append(list(argv)) or 0,
+        status_reader=lambda: {
+            "Web": {
+                f"{HOST}:8443": {
+                    "Handlers": {"/": {"Proxy": "http://127.0.0.1:8443"}},
+                },
+            },
+        },
+        sharing_url=SHARING_URL,
+        self_host_reader=lambda: HOST,
+    )
+    assert published is not None and published.sync_published is True
+    assert published.active is False
+    assert calls == [
+        ["tailscale", "serve", "--bg", "--https=8443", "http://127.0.0.1:8443"],
+    ]
+    assert all("8765" not in " ".join(command) for command in calls)
+
+
+def test_another_machines_tailnet_sharing_url_does_not_publish_local_sync():
+    calls: list[list[str]] = []
+    result = activate_tailscale_serve(
+        daemon_port=8765,
+        local_preview_port=8769,
+        env={},
+        run=lambda argv: calls.append(list(argv)) or 0,
+        status_reader=lambda: {},
+        sharing_url="https://other.example.ts.net:8443",
+        self_host_reader=lambda: HOST,
+    )
+    assert result is None
+    assert calls == []
+
+
+def test_loopback_sharing_url_publishes_only_when_this_machine_is_the_host():
+    calls: list[list[str]] = []
+    published = activate_tailscale_serve(
+        daemon_port=8765,
+        local_preview_port=8769,
+        env={},
+        run=lambda argv: calls.append(list(argv)) or 0,
+        status_reader=lambda: {
+            "Web": {
+                f"{HOST}:8443": {
+                    "Handlers": {"/": {"Proxy": "http://127.0.0.1:8443"}},
+                },
+            },
+        },
+        sharing_url="http://127.0.0.1:8443",
+        self_host_reader=lambda: HOST,
+    )
+    assert published is not None and published.sync_published is True
+    assert calls == [
+        ["tailscale", "serve", "--bg", "--https=8443", "http://127.0.0.1:8443"],
+    ]
+
+    calls.clear()
+    unpublished = activate_tailscale_serve(
+        daemon_port=8765,
+        local_preview_port=8769,
+        env={},
+        run=lambda argv: calls.append(list(argv)) or 0,
+        status_reader=lambda: {},
+        sharing_url="http://127.0.0.1:8443",
+        self_host_reader=lambda: None,
+    )
+    assert unpublished is None
     assert calls == []
 
 
