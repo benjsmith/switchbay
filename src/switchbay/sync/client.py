@@ -1559,9 +1559,12 @@ class ThreadSync:
             row["server_url"] = redirect
         await self._read_host_requests(row, view)
         state = self.store.relay_state(row["remote_thread_id"]) or state
+        active_url = row["server_url"]
+        if role == "relay":
+            active_url = self.public_sync_url() or str(state.get("active_url") or "") or active_url
         self.store.put_relay_state(
             row["remote_thread_id"],
-            active_url=row["server_url"],
+            active_url=active_url,
             generation=int(view.get("generation") or state.get("generation") or 1),
             replica_seq=highest,
             role=role,
@@ -1939,11 +1942,23 @@ class ThreadSync:
         except (RuntimeError, SyncError, SyncOffline, OSError):
             return
 
-    async def _confirm_membership_while_relay_down(self, row: dict[str, Any]) -> None:
-        """Refresh membership from any member that still answers.
+    def _membership_source_is_current(self, view: dict[str, Any], row: dict[str, Any]) -> bool:
+        """True only for an active relay that is not behind this member's log."""
+        if str(view.get("mode") or "") != "active":
+            return False
+        if int(view.get("last_seq") or 0) < int(row.get("last_seq") or 0):
+            return False
+        if int(view.get("key_epoch") or 0) < int(row.get("key_epoch") or 0):
+            return False
+        return True
 
-        A removed member who did not pull still has an old local role.
-        A reachable member who saw the removal can refuse that member.
+    async def _confirm_membership_while_relay_down(self, row: dict[str, Any]) -> bool:
+        """Confirm membership only from the owner or a current active relay.
+
+        A replica or a standby that answers is not proof that membership
+        is current. A stale standby can still list a member who was
+        removed after that standby last copied the log. Any reachable
+        server may still refuse a member it knows was removed.
         """
         state = self.store.relay_state(row["remote_thread_id"]) or {}
         urls = [str(row.get("server_url") or ""), self.public_sync_url()]
@@ -1952,7 +1967,7 @@ class ThreadSync:
         seen: set[str] = set()
         newest_epoch = int(row.get("key_epoch") or 1)
         newest_members: list[dict[str, Any]] = []
-        answered = False
+        confirmed = False
         for raw in urls:
             url = str(raw or "").rstrip("/")
             if not url or url in seen or self._url_is_this_machine(url):
@@ -1963,16 +1978,23 @@ class ThreadSync:
                 transport = build(row["backend"], server_url=url, identity=self.identity)
                 await asyncio.wait_for(transport.connect(), timeout=1)
                 try:
-                    await self._refresh_members(row, transport)
-                    await self._pull_keys(row, transport)
+                    view = {}
                     if hasattr(transport, "relay_view"):
                         view = await transport.relay_view(row["remote_thread_id"])
+                    current = self._membership_source_is_current(view, row)
+                    if current:
+                        await self._refresh_members(row, transport)
+                        await self._pull_keys(row, transport)
                         epoch = int(view.get("key_epoch") or 0)
                         if epoch > newest_epoch:
                             newest_epoch = epoch
                         if view.get("members"):
                             newest_members = list(view.get("members") or [])
-                    answered = True
+                        confirmed = True
+                    else:
+                        # A behind replica cannot confirm membership, but it
+                        # can still deny a member it already knows was removed.
+                        await transport.list_members(row["remote_thread_id"])
                 finally:
                     await transport.close()
             except SyncDenied:
@@ -1988,7 +2010,7 @@ class ThreadSync:
                 continue
         if row.get("role") == "owner":
             await self._offer_membership_replica(row)
-            answered = True
+            confirmed = True
         if row.get("role") == "revoked":
             raise SyncError("a removed member cannot become the relay")
         if newest_members:
@@ -2005,7 +2027,7 @@ class ThreadSync:
             )
         if newest_epoch > int(row.get("key_epoch") or 1) and self.store.get_key(row["remote_thread_id"], newest_epoch) is None:
             raise SyncError("a removed member cannot become the relay")
-        return answered
+        return confirmed
 
     async def _claim_offline_host(self, row: dict[str, Any], request_id: str, *, confirmed: bool = True) -> None:
         """Accept while the relay is down, without needing the new relay yet."""
@@ -2087,9 +2109,14 @@ class ThreadSync:
         self, row: dict[str, Any], earlier: list[str], state: dict[str, Any],
     ) -> bool:
         """True only when every earlier member is known not to be hosting."""
-        if self._earlier_member_unable(earlier, state):
+        unable = {
+            str(item.get("member_id") or "")
+            for item in (state.get("host_caps") or [])
+            if not item.get("capable")
+        }
+        pending = {member_id for member_id in earlier if member_id not in unable}
+        if not pending:
             return True
-        pending = set(earlier)
         for item in state.get("member_addrs") or []:
             member_id = str(item.get("member_id") or "")
             if member_id not in pending:
@@ -2106,6 +2133,10 @@ class ThreadSync:
                 finally:
                     await transport.close()
             except (SyncError, SyncOffline, TimeoutError, OSError):
+                continue
+            if int(view.get("last_seq") or 0) < int(row.get("last_seq") or 0):
+                continue
+            if int(view.get("key_epoch") or 0) < int(row.get("key_epoch") or 0):
                 continue
             if str(view.get("mode") or "") == "active":
                 return False
@@ -2302,7 +2333,7 @@ class ThreadSync:
             return False
         if self._url_is_this_machine(redirect):
             from .relay import replica_listen_url
-            redirect = replica_listen_url()
+            redirect = replica_listen_url(self.sync_listen_port())
         self.store.set_thread_server_url(row["remote_thread_id"], redirect)
         row["server_url"] = redirect
         self._transport = None
@@ -2395,7 +2426,7 @@ class ThreadSync:
                 local = new_url
                 if self._url_is_this_machine(new_url):
                     from .relay import replica_listen_url
-                    local = replica_listen_url()
+                    local = replica_listen_url(self.sync_listen_port())
                 self.store.set_thread_server_url(row["remote_thread_id"], local)
         if not requests:
             return
