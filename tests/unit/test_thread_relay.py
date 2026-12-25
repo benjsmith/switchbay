@@ -1828,3 +1828,83 @@ async def test_removed_member_is_not_confirmed_by_a_stale_standby(home, monkeypa
     await bea.aclose()
     await cal.aclose()
     await standby_runner.cleanup()
+
+@pytest.mark.asyncio
+async def test_owner_can_host_when_a_member_server_hosts_another_thread(home, monkeypatch):
+    from switchbay.sync.e2ee import E2EESyncTransport
+    from switchbay.sync.errors import SyncDenied
+    from switchbay.sync.local_replica import stop_local_replica_server
+
+    await stop_local_replica_server()
+    ada_url, ada_runner, _a = await _serve(home, "ada-relay")
+    bea_url, bea_runner, _b = await _serve(home, "bea-relay")
+    ada_ws = home / "ada"
+    bea_ws = home / "bea"
+    ada_ws.mkdir()
+    bea_ws.mkdir()
+    ada_id, bea_id = _identities_in_order("Ada", "Bea")
+    ada = ThreadSync(ada_ws, identity=ada_id)
+    bea = ThreadSync(bea_ws, identity=bea_id)
+    ada.sync_port = 18951
+    bea.sync_port = 18952
+    ada.configure(server_url=ada_url)
+    local = conversations.new_thread(ada_ws, "Shared")
+    await ada.share_thread(local)
+    invite = await ada.create_invite(local, "editor")
+    from switchbay import app_settings
+    app_settings.set_sync_server_url("")
+    joined = await bea.join_invite(invite["invite"])
+    bea.configure(server_url=bea_url)
+    bea_host = conversations.new_thread(bea_ws, "Bea host")
+    await bea.share_thread(bea_host)
+    monkeypatch.setattr("switchbay.sync.relay.running_tailscale_for_switchbay", lambda **k: True)
+    monkeypatch.setattr("switchbay.sync.hosting.learned_self_host", lambda *a, **k: HOST)
+    monkeypatch.setattr("switchbay.sync.relay.learned_self_host", lambda **k: HOST)
+    monkeypatch.setenv("SWITCHBAY_HOST_TAKEOVER_SECONDS", "0")
+    remote = joined["thread"]["remote_thread_id"]
+    peer = E2EESyncTransport(server_url=ada_url, identity=bea.identity)
+    await peer.connect()
+    await peer.put_member_addr(remote, bea_url)
+    await peer.close()
+    foreign = E2EESyncTransport(server_url=bea_url, identity=ada.identity)
+    await foreign.connect()
+    with pytest.raises(SyncDenied) as denied:
+        await foreign.relay_view(remote)
+    await foreign.close()
+    assert denied.value.code == "forbidden"
+    await ada.pull(local)
+    await bea.pull(joined["thread"]["local_thread_id"])
+    state = ada.store.relay_state(remote) or {}
+    assert any(str(item.get("url") or "") == bea_url for item in (state.get("member_addrs") or []))
+    await ada.ask_members_to_host(local)
+    await ada.pull(local)
+    await ada_runner.cleanup()
+    try:
+        await ada.pull(local)
+    except Exception:
+        pass
+    row = ada.store.thread_by_local(local)
+    assert row is not None and row.get("role") == "owner"
+    # The pull records Bea's tailnet address. On separate machines that
+    # address reaches Bea's sync server, which hosts a different thread.
+    state = ada.store.relay_state(remote) or {}
+    ada.store.put_relay_state(
+        remote,
+        active_url=str(state.get("active_url") or row.get("server_url") or ""),
+        generation=int(state.get("generation") or 1),
+        replica_seq=int(state.get("replica_seq") or 0),
+        role=str(state.get("role") or "participant"),
+        member_addrs=[{"member_id": bea.identity.member_id, "url": bea_url}],
+        host_request_id=str(state.get("host_request_id") or "") or None,
+        ask_hosts=bool(state.get("ask_hosts")),
+    )
+    await ada.accept_hosting(local)
+    row = ada.store.thread_by_local(local)
+    assert row is not None and row.get("role") == "owner"
+    relay = ada.store.relay_state(remote)
+    assert relay is not None and relay.get("role") == "relay"
+    await stop_local_replica_server()
+    await ada.aclose()
+    await bea.aclose()
+    await bea_runner.cleanup()
+

@@ -1209,8 +1209,9 @@ class ThreadSync:
     async def _refresh_members(self, row: dict[str, Any], transport: SyncTransport) -> None:
         try:
             remote = await transport.list_members(row["remote_thread_id"])
-        except SyncDenied:
-            self.store.set_role_epoch(row["remote_thread_id"], role="revoked")
+        except SyncDenied as exc:
+            if getattr(exc, "code", "") == "revoked":
+                self.store.set_role_epoch(row["remote_thread_id"], role="revoked")
             raise
         for member in remote:
             self.store.upsert_member(row["remote_thread_id"], {
@@ -1997,10 +1998,14 @@ class ThreadSync:
                         await transport.list_members(row["remote_thread_id"])
                 finally:
                     await transport.close()
-            except SyncDenied:
+            except SyncDenied as exc:
+                # A server that does not host this thread answers forbidden.
+                # That is not a removal, and it does not confirm membership.
+                if getattr(exc, "code", "") != "revoked":
+                    continue
                 self.store.set_role_epoch(row["remote_thread_id"], role="revoked")
                 row["role"] = "revoked"
-                raise SyncError("a removed member cannot become the relay")
+                raise SyncError("a removed member cannot become the relay") from exc
             except SyncError as exc:
                 if getattr(exc, "code", "") == "revoked" or "removed" in str(exc):
                     self.store.set_role_epoch(row["remote_thread_id"], role="revoked")
@@ -2147,14 +2152,6 @@ class ThreadSync:
                 return False
             pending.discard(member_id)
         return not pending
-
-    def _earlier_member_unable(self, earlier: list[str], state: dict[str, Any]) -> bool:
-        unable = {
-            str(item.get("member_id") or "")
-            for item in (state.get("host_caps") or [])
-            if not item.get("capable")
-        }
-        return bool(earlier) and all(member_id in unable for member_id in earlier)
 
     async def _copy_earlier_relay_log(
         self,
