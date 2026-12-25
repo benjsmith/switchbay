@@ -115,30 +115,23 @@ def _isolate_provider_discovery(monkeypatch):
     monkeypatch.setattr("switchbay.agents.fast_lookup.lookup_retire_tasks", False)
 
 
-@pytest.fixture(autouse=True)
-def _reap_core_skill_processes(monkeypatch):
-    """Track CE viewer / okstratr children started by this test.
+def pytest_configure(config):  # noqa: ARG001
+    """Track skill spawns for the whole session.
 
-    Those ``uv run`` children hold the uv cache lock. Production daemon
-    shutdown leaves them up on purpose, so the suite records the PIDs
-    and stops them when the session ends. Killing them after every test
-    makes the next daemon health check hit a closed port; on Windows
-    that connect can stall the event loop past a test timeout.
+    A per-test monkeypatch is undone before the next test, and a
+    supervisor thread can still spawn after that. Session tracking
+    stays installed until session-end cleanup. Killing the servers
+    after every test made the next Windows health check hit a closed
+    port and stall the event loop.
     """
-    monkeypatch.setattr(
-        "switchbay.cebridge.install_skill",
-        lambda **_k: (False, "unit tests do not install curiosity-engine"),
-    )
-    _track_supervisor_starts(monkeypatch)
-    _track_skill_popens(monkeypatch)
-    yield
+    _install_session_tracking()
 
 
 def pytest_sessionfinish(session, exitstatus):  # noqa: ARG001
     skill_process_cleanup.reap_tracked_skill_processes()
 
 
-def _track_supervisor_starts(monkeypatch) -> None:
+def _install_session_tracking() -> None:
     from switchbay import ce_viewer_supervisor, okstratr_supervisor
 
     real_ce_start = ce_viewer_supervisor.start
@@ -147,47 +140,26 @@ def _track_supervisor_starts(monkeypatch) -> None:
     def tracking_ce_start(workspace):
         skill_process_cleanup.begin_start()
         try:
-            out = real_ce_start(workspace)
-            _track_start_result(out)
-            return out
+            return real_ce_start(workspace)
         finally:
             skill_process_cleanup.end_start()
 
     def tracking_oks_start(workspace=None):
         skill_process_cleanup.begin_start()
         try:
-            out = real_oks_start(workspace)
-            _track_start_result(out)
-            return out
+            return real_oks_start(workspace)
         finally:
             skill_process_cleanup.end_start()
 
-    monkeypatch.setattr(ce_viewer_supervisor, "start", tracking_ce_start)
-    monkeypatch.setattr(okstratr_supervisor, "start", tracking_oks_start)
+    class TrackingPopen(skill_process_cleanup.REAL_POPEN):
+        def __init__(self, args, *a, **kw):
+            super().__init__(args, *a, **kw)
+            if _is_skill_argv(args):
+                skill_process_cleanup.track_pid(self.pid)
 
-
-def _track_start_result(out) -> None:
-    if not isinstance(out, dict):
-        return
-    if out.get("already_running"):
-        return
-    pid = out.get("pid")
-    if isinstance(pid, int):
-        skill_process_cleanup.track_pid(pid)
-
-
-def _track_skill_popens(monkeypatch) -> None:
-    """Record supervisor spawns even when ``start()`` is still in flight."""
-    real_popen = subprocess.Popen
-
-    def tracking_popen(*args, **kwargs):
-        proc = real_popen(*args, **kwargs)
-        argv = args[0] if args else kwargs.get("args")
-        if _is_skill_argv(argv):
-            skill_process_cleanup.track_pid(proc.pid)
-        return proc
-
-    monkeypatch.setattr(subprocess, "Popen", tracking_popen)
+    ce_viewer_supervisor.start = tracking_ce_start
+    okstratr_supervisor.start = tracking_oks_start
+    subprocess.Popen = TrackingPopen
 
 
 def _is_skill_argv(argv) -> bool:
