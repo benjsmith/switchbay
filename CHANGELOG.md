@@ -3,7 +3,14 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
-## Unreleased
+## 2026-12-26 — v0.44.1
+
+**Migration:** none. Companion wiki pages that still have dated errata
+blocks from v0.43.0 or v0.43.1 are updated on the next health pass.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
 
 ### Changed
 
@@ -16,7 +23,7 @@ Human-curated release notes. Earlier 0.9.x notes also live on the
   v0.43.1 have the latest wording folded into the page on the next
   pass; the earlier blocks move into the journal. The Current State
   banner still refreshes after **Check now**, and unsaved edits are
-  left alone.
+  left alone. (#97)
 
 ## 2026-12-26 — v0.44.0
 
