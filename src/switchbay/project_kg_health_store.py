@@ -139,6 +139,11 @@ def health_path(workspace: Path) -> Path:
     return store_dir(workspace) / "health.json"
 
 
+def entries_path(workspace: Path) -> Path:
+    """Append-only companion journal shared with project_kg writes."""
+    return store_dir(workspace) / "entries.jsonl"
+
+
 def current_state_json_path(workspace: Path) -> Path:
     return store_dir(workspace) / "current-state.json"
 

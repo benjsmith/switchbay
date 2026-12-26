@@ -3,6 +3,7 @@ import {
   currentStateBannerCollapsed,
   currentStateBannerStartsCollapsed,
   fetchPageCurrentState,
+  pageChangeCount,
   refreshAfterCheckNow,
   type PageCurrentState,
 } from "../../lib/projectKgHealth";
@@ -123,9 +124,10 @@ export default function CurrentStateBanner({
   }, [page]);
 
   if (!page || !state || !state.companion) return null;
+  const historyCount = pageChangeCount(state);
   const collapsed = userExpanded === undefined
-    ? currentStateBannerStartsCollapsed(state.errata_count)
-    : currentStateBannerCollapsed(state.errata_count, userExpanded);
+    ? currentStateBannerStartsCollapsed(historyCount)
+    : currentStateBannerCollapsed(historyCount, userExpanded);
 
   return (
     <section className="sy-current-state" aria-label="Current State">
@@ -137,7 +139,7 @@ export default function CurrentStateBanner({
           onClick={() => setUserExpanded(collapsed)}
         >
           Current State
-          {state.errata_count > 0 ? ` · ${state.errata_count} errata` : ""}
+          {historyCount > 0 ? ` · ${historyCount} ${historyCount === 1 ? "change" : "changes"}` : ""}
         </button>
         <CheckNowButton
           page={page}
