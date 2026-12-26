@@ -18,6 +18,10 @@ import { SHARED_KILL_CONFIRM, needsSharedKillConfirm } from "../lib/threadHistor
 import { SessionBadge } from "../layout/LeakageControls";
 import { submitWikiHealthDecision } from "./wikiHealthDecide";
 import RunProgressStrip from "./RunProgressStrip";
+import {
+  promptsAutocomplete,
+  type PromptsCatalogue,
+} from "../lib/savedPrompts";
 import type { RunProgressSnap, SteerMsg } from "./runProgress";
 import { steerBadge } from "./runProgress";
 import {
@@ -28,7 +32,7 @@ import {
   usePendingImages,
 } from "./pendingImages";
 
-type VerbInfo = { name: string; aliases: string[]; description: string };
+type VerbInfo = { name: string; aliases: string[]; description: string; insert?: string };
 
 // Stable empty set so a missing activeRunIds prop doesn't churn memos.
 const EMPTY_RUNS: Set<string> = new Set();
@@ -696,13 +700,29 @@ export default function Rail({
   // changes (which covers workspace switches too) so user-defined
   // commands from `.workbench/commands/` show up without a reload.
   const [verbs, setVerbs] = useState<VerbInfo[] | null>(null);
+  const [promptsCat, setPromptsCat] = useState<PromptsCatalogue | null>(null);
   const [acIndex, setAcIndex] = useState(0);
   useEffect(() => {
     fetch("/api/verbs")
       .then((r) => r.json())
       .then((b: { verbs: VerbInfo[] }) => setVerbs(Array.isArray(b.verbs) ? b.verbs : []))
       .catch(() => setVerbs([]));
+    fetch("/api/prompts")
+      .then((r) => r.json())
+      .then((b: PromptsCatalogue) => setPromptsCat({
+        sections: Array.isArray(b.sections) ? b.sections : [],
+      }))
+      .catch(() => setPromptsCat({ sections: [] }));
   }, [focusedThread]);
+  useEffect(() => {
+    if (!input.startsWith("/prompts")) return;
+    fetch("/api/prompts")
+      .then((r) => r.json())
+      .then((b: PromptsCatalogue) => setPromptsCat({
+        sections: Array.isArray(b.sections) ? b.sections : [],
+      }))
+      .catch(() => { /* keep the catalogue already shown */ });
+  }, [input.startsWith("/prompts")]);
 
   // Input router (control surface): high-confidence shell detection
   // with an interpretation chip. When the daemon says the input looks
@@ -769,7 +789,12 @@ export default function Rail({
   // Match against the current input: open the menu when the user is
   // typing a slash command (cursor on the first line, line starts with
   // `/`, no space yet — we're still naming the verb).
+  const promptsAc = useMemo(
+    () => promptsAutocomplete(input, promptsCat),
+    [input, promptsCat],
+  );
   const acMatches = useMemo<VerbInfo[]>(() => {
+    if (promptsAc) return promptsAc.items;
     if (!verbs || verbs.length === 0) return [];
     if (!input.startsWith("/")) return [];
     const head = input.split("\n", 1)[0]!;
@@ -794,15 +819,16 @@ export default function Rail({
       return score(a) - score(b) || a.name.localeCompare(b.name);
     });
     return filtered.slice(0, 8);
-  }, [input, verbs]);
+  }, [input, verbs, promptsAc]);
   const acOpen = acMatches.length > 0;
+  const acStealEnter = promptsAc ? promptsAc.stealEnter : true;
   // Reset the highlighted row whenever the suggestion set changes.
   useEffect(() => {
     setAcIndex(0);
   }, [acMatches.length, input]);
 
   const acceptSuggestion = (v: VerbInfo) => {
-    setInput(`/${v.name} `);
+    setInput(v.insert ?? `/${v.name} `);
     // Keep focus in the textarea so the user can keep typing the args.
     requestAnimationFrame(() => inputRef.current?.focus());
   };
@@ -1549,9 +1575,13 @@ export default function Rail({
                 return;
               }
               if (ev.key === "Tab" || (ev.key === "Enter" && !ev.shiftKey && acMatches[acIndex])) {
-                ev.preventDefault();
-                acceptSuggestion(acMatches[acIndex]!);
-                return;
+                if (ev.key === "Enter" && !acStealEnter) {
+                  // Variable hint is showing; Enter runs the prompt.
+                } else {
+                  ev.preventDefault();
+                  acceptSuggestion(acMatches[acIndex]!);
+                  return;
+                }
               }
               if (ev.key === "Escape") {
                 ev.preventDefault();

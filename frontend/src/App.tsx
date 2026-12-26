@@ -2722,6 +2722,17 @@ export default function App() {
   // there); always points at the latest callback.
   const hydrateThreadRef = useRef(hydrateThread);
   useEffect(() => { hydrateThreadRef.current = hydrateThread; });
+  const onSwitchThreadRef = useRef<(tid: string, kind: string) => void>(() => {});
+  useEffect(() => {
+    const onJoined = (event: Event) => {
+      const detail = (event as CustomEvent<{ threadId?: string; kind?: string }>).detail;
+      const tid = String(detail?.threadId || "").trim();
+      if (!tid) return;
+      onSwitchThreadRef.current(tid, detail?.kind || "structured-agent");
+    };
+    window.addEventListener("sy:thread-joined", onJoined);
+    return () => window.removeEventListener("sy:thread-joined", onJoined);
+  }, []);
 
   /** Switcher click: move the rail (and the daemon's focus) to `tid`.
    *  Sessions are per-thread server-side, so the thread we leave stays
@@ -2755,6 +2766,7 @@ export default function App() {
       body: JSON.stringify({ thread_id: tid }),
     }).catch(() => { /* daemon down — reconnect hello resyncs */ });
   }, [hydrateThread]);
+  useEffect(() => { onSwitchThreadRef.current = onSwitchThread; }, [onSwitchThread]);
 
   /** "+ New thread" / "+ shell": fresh thread, focused on both sides.
    *  For `interactive-pty` the daemon just creates the row; the pty
@@ -2779,6 +2791,59 @@ export default function App() {
       setHasMoreHistory(false);
     } catch { /* daemon down */ }
   }, []);
+
+  useEffect(() => {
+    const onMore = (event: Event) => {
+      const section = String(
+        (event as CustomEvent<{ section?: string }>).detail?.section || "",
+      ).trim();
+      if (!section) return;
+      void (async () => {
+        await onNewThread();
+        try {
+          const r = await fetch(
+            `/api/prompts/expand?section=help&name=${encodeURIComponent(section)}`,
+          );
+          const body = await r.json().catch(() => ({})) as {
+            ok?: boolean; prompt?: string; error?: string;
+          };
+          if (body.ok && body.prompt) {
+            onSubmit(body.prompt, { n: 1 });
+            return;
+          }
+          window.dispatchEvent(new CustomEvent("sy:rail-system-tip", {
+            detail: {
+              text: body.error || "Could not load that help prompt.",
+              focus: true,
+            },
+          }));
+        } catch {
+          window.dispatchEvent(new CustomEvent("sy:rail-system-tip", {
+            detail: { text: "Could not load that help prompt.", focus: true },
+          }));
+        }
+      })();
+    };
+    const onOpenPrompts = () => {
+      void (async () => {
+        try {
+          await fetch("/api/prompts/ensure", { method: "POST" });
+        } catch { /* Editor still tries to read the seed text */ }
+        setSelection({
+          kind: "page",
+          id: "switchbay-config/prompts.jsonl",
+          path: "switchbay-config/prompts.jsonl",
+        });
+        switchToKindRef.current?.("markdown");
+      })();
+    };
+    window.addEventListener("sy:settings-more-info", onMore);
+    window.addEventListener("sy:open-prompts-file", onOpenPrompts);
+    return () => {
+      window.removeEventListener("sy:settings-more-info", onMore);
+      window.removeEventListener("sy:open-prompts-file", onOpenPrompts);
+    };
+  }, [onNewThread, onSubmit, setSelection]);
 
   /** Jump to a thread that may live in another workspace (dashboard
    *  panel rows, background-run toasts). Same-workspace jumps go

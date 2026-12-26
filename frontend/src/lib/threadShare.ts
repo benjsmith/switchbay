@@ -43,6 +43,14 @@ export function showShareButton(status: {
   return true;
 }
 
+/** Local thread id created by a successful join, if the payload has one. */
+export function joinedLocalThreadId(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const thread = (payload as { thread?: { local_thread_id?: unknown } }).thread;
+  const id = thread?.local_thread_id;
+  return typeof id === "string" && id.trim() ? id.trim() : null;
+}
+
 /** Pull a share token out of a pasted link or a line of text. */
 export function parseInvite(text: string): string | null {
   const trimmed = text.trim();

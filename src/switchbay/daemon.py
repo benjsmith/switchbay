@@ -441,6 +441,13 @@ from .httpapi.llm_http import (
     handle_llm_refresh_models,
 )
 
+from .httpapi.saved_prompts import (
+    handle_prompts,
+    handle_prompts_expand,
+    handle_prompts_file_get,
+    handle_prompts_file_save,
+    handle_prompts_ensure,
+)
 from .httpapi.verbs_tabs import (
     handle_verbs,
     _detect_shellish,
@@ -821,7 +828,9 @@ from .httpapi.thread_sync import (
     _sharing_ready,
     _slot,
     handle_add,
+    handle_accept_host,
     handle_agents,
+    handle_ask_hosts,
     handle_audit,
     handle_auto_post,
     handle_directory,
@@ -832,6 +841,7 @@ from .httpapi.thread_sync import (
     handle_invite,
     handle_join,
     handle_merge,
+    handle_move_relay,
     handle_presence,
     handle_pull,
     handle_remove,
@@ -1300,9 +1310,8 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     from .tailscale_serve import TailscaleServeConfig
     act_browser.claim_owner()
     # _origin_guard rejects any request whose Origin/Host isn't loopback
-    # (drive-by websites + DNS-rebinding). An active tailnet Serve config
-    # additionally allows the UI origin when the peer is the local
-    # Tailscale Serve proxy. The preview origin stays refused.
+    # (drive-by websites + DNS-rebinding). The UI is never published on
+    # the tailnet. An active Serve config publishes Live Preview only.
     preview_port = configured_preview_port()
     ts = tailscale if (
         isinstance(tailscale, TailscaleServeConfig) and tailscale.active
@@ -1319,6 +1328,8 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     app.on_response_prepare.append(_harden_response)
     app["workspace"] = workspace
     app["tailscale_serve"] = ts
+    app["tailscale_runtime"] = tailscale if isinstance(tailscale, TailscaleServeConfig) else None
+    app["tailscale_notices"] = list(getattr(tailscale, "notices", ()) or ())
     attach_preview_runtime(app, preview_port=preview_port, tailscale=ts)
     app["ws_clients"] = set()
     app["terminals"] = {}
@@ -1687,6 +1698,11 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     app.router.add_post("/api/desks/{desk_id}/dismiss", handle_desks_dismiss)
     app.router.add_post("/api/fs/hydrate", handle_fs_hydrate)
     app.router.add_get("/api/verbs", handle_verbs)
+    app.router.add_get("/api/prompts", handle_prompts)
+    app.router.add_get("/api/prompts/expand", handle_prompts_expand)
+    app.router.add_get("/api/prompts/file", handle_prompts_file_get)
+    app.router.add_post("/api/prompts/file", handle_prompts_file_save)
+    app.router.add_post("/api/prompts/ensure", handle_prompts_ensure)
     app.router.add_get("/api/shell/detect", handle_shell_detect)
     app.router.add_post("/api/tabs/scope", handle_tab_scope)
     app.router.add_post("/api/tabs/terminal", handle_tab_terminal_add)
@@ -2360,6 +2376,9 @@ def run(
             daemon_port=port,
             local_preview_port=configured_preview_port(),
         )
+        if tailscale is not None:
+            for notice in tailscale.notices:
+                log.warning(notice)
     except TailscaleServeError as exc:
         print(str(exc))
         return 2
@@ -2380,8 +2399,11 @@ def run(
     except KeyboardInterrupt:
         pass
     finally:
-        if tailscale is not None and tailscale.active:
+        current = app.get("tailscale_runtime") if "app" in locals() else tailscale
+        if current is None:
+            current = tailscale
+        if current is not None and getattr(current, "published", False):
             from .tailscale_serve import deactivate_tailscale_serve
-            deactivate_tailscale_serve(tailscale)
+            deactivate_tailscale_serve(current)
         service.clear_daemon_pid()
     return 0

@@ -25,8 +25,7 @@ from switchbay.tailscale_serve import TailscaleServeConfig
 
 HOST = "switchbay.example.ts.net"
 LABEL = "demo-abcd1234"
-UI = f"https://{HOST}:8443"
-PREVIEW = f"https://{HOST}:8444"
+PREVIEW = f"https://{HOST}:8769"
 
 
 def _trust(request: object) -> bool:
@@ -38,7 +37,7 @@ def _remote_headers(
     *,
     login: str | None = "ada@example.com",
     trust: bool = True,
-    host: str = f"{HOST}:8444",
+    host: str = f"{HOST}:8769",
     cookie: str | None = None,
 ) -> dict[str, str]:
     headers = {"Host": host}
@@ -161,9 +160,9 @@ async def remote_preview(tmp_path):
         PreviewProxyConfig(
             port=0,
             remote_path_hosts=(HOST,),
-            remote_path_port=8444,
+            remote_path_port=8769,
             remote_preview_origins=(PREVIEW,),
-            remote_switchbay_origins=(UI,),
+            remote_switchbay_origins=(),
             workspace_lookup=lookup,
         ),
     )
@@ -193,20 +192,29 @@ def _url(stack, path: str) -> str:
     return f"http://127.0.0.1:{stack['port']}{path}"
 
 
-async def test_remote_preview_requires_the_origin_session(remote_preview):
-    session: ClientSession = remote_preview["session"]
-    missing = await session.get(
-        _url(remote_preview, f"/{remote_preview['label']}/index.html"),
-        headers=_remote_headers(),
-        allow_redirects=False,
-    )
-    assert missing.status == 403
-    allowed = await session.get(
-        _url(remote_preview, f"/{remote_preview['label']}/index.html"),
-        headers=_remote_headers(cookie=remote_preview["cookie"]),
-        allow_redirects=False,
-    )
-    assert allowed.status == 200
+async def test_remote_preview_requires_tailnet_identity_and_issues_a_session(remote_preview):
+    async with ClientSession() as session:
+        missing_login = await session.get(
+            _url(remote_preview, f"/{remote_preview['label']}/index.html"),
+            headers=_remote_headers(login=None),
+            allow_redirects=False,
+        )
+        assert missing_login.status == 403
+        first = await session.get(
+            _url(remote_preview, f"/{remote_preview['label']}/index.html"),
+            headers=_remote_headers(),
+            allow_redirects=False,
+        )
+        assert first.status == 200
+        assert await first.text() == "default:/index.html"
+        cookie = first.headers["Set-Cookie"].split(";", 1)[0]
+        assert cookie.startswith("sb_preview_session=")
+        allowed = await session.get(
+            _url(remote_preview, f"/{remote_preview['label']}/index.html"),
+            headers=_remote_headers(cookie=cookie),
+            allow_redirects=False,
+        )
+        assert allowed.status == 200
 
 
 async def test_remote_path_routes_default_and_companion(remote_preview):
@@ -220,7 +228,7 @@ async def test_remote_path_routes_default_and_companion(remote_preview):
     assert await default.text() == "default:/index.html"
     assert remote_preview["seen"]["default_path"] == "/index.html"
     assert remote_preview["seen"]["default_proto"] == "https"
-    assert remote_preview["seen"]["default_xfh"] == f"{HOST}:8444"
+    assert remote_preview["seen"]["default_xfh"] == f"{HOST}:8769"
     assert remote_preview["seen"]["default_login"] is None
     assert "tailscale-user-login" not in remote_preview["seen"]["default_names"]
     assert str(remote_preview["seen"]["default_host"]).endswith(
@@ -228,7 +236,7 @@ async def test_remote_path_routes_default_and_companion(remote_preview):
     )
     assert not str(remote_preview["seen"]["default_host"]).endswith(":8765")
     csp = default.headers["Content-Security-Policy"]
-    assert UI in csp
+    assert f"https://{HOST}:8443" not in csp
     assert "http://127.0.0.1:8765" in csp
 
     companion = await session.get(
@@ -329,7 +337,7 @@ async def test_spoofed_identity_headers_are_rejected_on_direct_requests(remote_p
     extra_header_is_ignored = await session.get(
         _url(remote_preview, f"/{remote_preview['label']}/"),
         headers={
-            "Host": f"{HOST}:8444",
+            "Host": f"{HOST}:8769",
             "Tailscale-User-Login": "ada@example.com",
             "X-Tailscale-Trusted": "1",
             "Cookie": remote_preview["cookie"],
@@ -393,7 +401,7 @@ async def test_remote_websocket_routes_default_and_companion(remote_preview):
     with pytest.raises(WSServerHandshakeError) as raised:
         await session.ws_connect(
             _url(remote_preview, f"/{remote_preview['label']}/_sb/live/socket"),
-            headers={"Host": f"{HOST}:8444"},
+            headers={"Host": f"{HOST}:8769"},
         )
     assert raised.value.status == 403
 
@@ -561,10 +569,10 @@ def test_runtime_surfaces_remote_preview_urls(tmp_path, monkeypatch):
     docs_snap = runtime.snapshot_server(workspace, docs)
     assert web_snap["url"].startswith("http://")
     assert ".localhost:" in web_snap["url"]
-    assert web_snap["remote_url"] == f"https://{HOST}:8444/{label}/"
-    assert docs_snap["remote_url"] == f"https://{HOST}:8444/{label}/_sb/docs/"
+    assert web_snap["remote_url"] == f"https://{HOST}:8769/{label}/"
+    assert docs_snap["remote_url"] == f"https://{HOST}:8769/{label}/_sb/docs/"
     assert runtime.remote_catalog() == {
-        "remote_ui_origin": UI,
+        "remote_ui_origin": None,
         "remote_preview_origin": PREVIEW,
     }
     plain = PreviewRuntime()
@@ -624,7 +632,7 @@ def test_daemon_shutdown_turns_serve_ports_off(tmp_path, monkeypatch):
     assert seen == [config]
 
 
-async def test_origin_guard_trusts_only_the_tailnet_ui_proxy(tmp_path, monkeypatch):
+async def test_origin_guard_keeps_the_ui_on_loopback(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     workspace = tmp_path / "ws"
     workspace.mkdir()
@@ -636,15 +644,20 @@ async def test_origin_guard_trusts_only_the_tailnet_ui_proxy(tmp_path, monkeypat
     app = daemon.build_app(workspace, tailscale=config)
     app.on_startup.clear()
     async with TestClient(TestServer(app)) as client:
-        allowed = await client.get(
+        local = await client.get(
+            "/api/health",
+            headers={"Origin": "http://127.0.0.1:8765", "Host": "127.0.0.1"},
+        )
+        assert local.status == 200
+        tailnet_ui = await client.get(
             "/api/health",
             headers={
                 "Host": f"{HOST}:8443",
-                "Origin": UI,
+                "Origin": f"https://{HOST}:8443",
                 "Tailscale-User-Login": "ada@example.com",
             },
         )
-        assert allowed.status == 200
+        assert tailnet_ui.status == 403
         spoofed = await client.get(
             "/api/health",
             headers={
@@ -657,29 +670,14 @@ async def test_origin_guard_trusts_only_the_tailnet_ui_proxy(tmp_path, monkeypat
         preview_origin = await client.get(
             "/api/health",
             headers={
-                "Host": f"{HOST}:8443",
+                "Host": "127.0.0.1",
                 "Origin": PREVIEW,
-                "Tailscale-User-Login": "ada@example.com",
             },
         )
         assert preview_origin.status == 403
-        missing = await client.get(
-            "/api/health",
-            headers={"Host": f"{HOST}:8443", "Origin": UI},
-        )
-        assert missing.status == 403
-        other_user = await client.get(
-            "/api/health",
-            headers={
-                "Host": f"{HOST}:8443",
-                "Origin": UI,
-                "Tailscale-User-Login": "grace@example.com",
-            },
-        )
-        assert other_user.status == 403
 
 
-async def test_tailnet_ui_mints_a_shared_preview_origin_token(tmp_path, monkeypatch):
+async def test_local_ui_mints_a_preview_origin_token_and_tailnet_ui_is_refused(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     workspace = tmp_path / "ws"
     workspace.mkdir()
@@ -703,7 +701,7 @@ async def test_tailnet_ui_mints_a_shared_preview_origin_token(tmp_path, monkeypa
         PreviewProxyConfig(
             port=0,
             remote_path_hosts=(HOST,),
-            remote_path_port=8444,
+            remote_path_port=8769,
             remote_preview_origins=(PREVIEW,),
             workspace_lookup=lookup,
         ),
@@ -711,7 +709,7 @@ async def test_tailnet_ui_mints_a_shared_preview_origin_token(tmp_path, monkeypa
     port = await proxy.start()
     try:
         async with TestClient(TestServer(app)) as client:
-            minted = await client.post(
+            blocked = await client.post(
                 "/api/preview/origin-token",
                 json={
                     "workspace": str(workspace),
@@ -720,14 +718,27 @@ async def test_tailnet_ui_mints_a_shared_preview_origin_token(tmp_path, monkeypa
                 },
                 headers={
                     "Host": f"{HOST}:8443",
-                    "Origin": UI,
+                    "Origin": f"https://{HOST}:8443",
                     "Tailscale-User-Login": "ada@example.com",
+                },
+            )
+            assert blocked.status == 403
+            minted = await client.post(
+                "/api/preview/origin-token",
+                json={
+                    "workspace": str(workspace),
+                    "origin": PREVIEW,
+                    "path": f"/{label}/app",
+                },
+                headers={
+                    "Host": "127.0.0.1",
+                    "Origin": "http://127.0.0.1:8765",
                 },
             )
             assert minted.status == 200, await minted.text()
             body = await minted.json()
             assert body["origin"] == PREVIEW
-            assert body["actor"] == "ada@example.com"
+            assert body["actor"] == "local"
             token = body["token"]
 
         async with ClientSession() as session:
@@ -740,12 +751,12 @@ async def test_tailnet_ui_mints_a_shared_preview_origin_token(tmp_path, monkeypa
             assert exchanged.status == 303
             assert exchanged.headers["Location"] == f"/{label}/app"
             cookie = exchanged.headers["Set-Cookie"].split(";", 1)[0]
-            denied = await session.get(
+            opened_without_cookie = await session.get(
                 f"http://127.0.0.1:{port}/{label}/",
                 headers=_remote_headers(),
                 allow_redirects=False,
             )
-            assert denied.status == 403
+            assert opened_without_cookie.status == 503
             opened = await session.get(
                 f"http://127.0.0.1:{port}/{label}/",
                 headers=_remote_headers(cookie=cookie),

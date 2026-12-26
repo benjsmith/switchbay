@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 
 import aiohttp
 from aiohttp import hdrs, web
@@ -233,6 +234,9 @@ async def stamp_response_headers(
         remote_switchbay_origins=cfg.remote_switchbay_origins,
         permissions_policy=policy,
     )
+    cookie_header = request.get("preview_set_cookie")
+    if isinstance(cookie_header, str) and cookie_header:
+        response.headers.add("Set-Cookie", cookie_header)
 
 
 def classify_preview_host(
@@ -303,6 +307,35 @@ def resolve_preview_target(
     if target is None:
         return plain_response(404, "Not Found")
     return route, target
+
+
+def _with_preview_cookie(
+    response: web.StreamResponse,
+    cookie_header: str | None,
+) -> web.StreamResponse:
+    if cookie_header:
+        response.headers.add("Set-Cookie", cookie_header)
+    return response
+
+
+def _trusted_preview_login(
+    request: web.Request,
+    config: PreviewProxyConfig,
+    classified: ClassifiedHost,
+) -> str:
+    """Return the trusted tailnet login for a remote preview request."""
+    if not classified.path_routed:
+        return ""
+    via_proxy = request_via_trusted_proxy(request, config.trusted_proxy)
+    decision = decide_identity(
+        request.headers,
+        remote_request=True,
+        via_trusted_proxy=via_proxy,
+        allowed_users=config.allowed_tailscale_users,
+    )
+    if decision.kind == "trusted":
+        return decision.login
+    return ""
 
 
 def _identity_rejection(
@@ -384,9 +417,16 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
         route_path = inner
         path_prefix = f"/{label}"
 
-    from .preview_origin_auth import remote_session_required, request_session_ok
+    from .preview_origin_auth import (
+        issue_session_cookie,
+        remote_session_required,
+        request_origin,
+        request_session_ok,
+        session_set_cookie_header,
+    )
     lookup = cfg.workspace_lookup
     known = lookup(label) if lookup is not None else None
+    pending_cookie = None
     if known is not None and remote_session_required(classified.preview_host, request):
         if not request_session_ok(
             request,
@@ -394,14 +434,29 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
             preview_host=classified.preview_host,
             parsed_port=parsed.port,
         ):
-            return plain_response(403, "Forbidden")
+            login = _trusted_preview_login(request, cfg, classified)
+            if not login:
+                return plain_response(403, "Forbidden")
+            origin = request_origin(request, classified.preview_host, parsed.port)
+            pending_cookie = session_set_cookie_header(
+                issue_session_cookie(
+                    origin=origin,
+                    workspace=Path(known),
+                    actor=login,
+                ),
+                origin=origin,
+            )
+            request["preview_set_cookie"] = pending_cookie
 
     if is_preview_error_ingest_path(route_path):
-        return await _handle_error_ingest(request, label)
+        return _with_preview_cookie(
+            await _handle_error_ingest(request, label),
+            pending_cookie,
+        )
 
     resolved = resolve_preview_target(request, label, path=route_path)
     if isinstance(resolved, web.Response):
-        return resolved
+        return _with_preview_cookie(resolved, pending_cookie)
     route, target = resolved
     ingest_path = f"{path_prefix}{INGEST_PATH}" if path_prefix else INGEST_PATH
     target = _with_error_bridge(
@@ -410,14 +465,17 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
 
     if route.redirect_to and not is_websocket_upgrade(request):
         location = f"{path_prefix}{route.redirect_to}"
-        return _redirect(location, request)
+        return _with_preview_cookie(_redirect(location, request), pending_cookie)
 
     if target.state != "running" or not target.upstream_url:
         state = target.state if target.state != "running" else "failed"
-        return placeholder_response(
-            state,
-            route.server_id,
-            permissions_policy=target.permissions_policy,
+        return _with_preview_cookie(
+            placeholder_response(
+                state,
+                route.server_id,
+                permissions_policy=target.permissions_policy,
+            ),
+            pending_cookie,
         )
 
     try:
@@ -428,24 +486,30 @@ async def handle_preview(request: web.Request) -> web.StreamResponse:
 
     authority = preview_authority(classified.preview_host, parsed, request)
     if is_websocket_upgrade(request):
-        return await proxy_websocket(
+        return _with_preview_cookie(
+            await proxy_websocket(
+                request,
+                upstream_base=upstream_base,
+                route=route,
+                preview_host=classified.preview_host,
+                preview_authority=authority,
+            ),
+            pending_cookie,
+        )
+    location_prefix = ""
+    if path_prefix:
+        location_prefix = remote_location_prefix(label, route.server_id)
+    return _with_preview_cookie(
+        await proxy_http(
             request,
             upstream_base=upstream_base,
             route=route,
             preview_host=classified.preview_host,
             preview_authority=authority,
-        )
-    location_prefix = ""
-    if path_prefix:
-        location_prefix = remote_location_prefix(label, route.server_id)
-    return await proxy_http(
-        request,
-        upstream_base=upstream_base,
-        route=route,
-        preview_host=classified.preview_host,
-        preview_authority=authority,
-        target=target,
-        location_prefix=location_prefix,
+            target=target,
+            location_prefix=location_prefix,
+        ),
+        pending_cookie,
     )
 
 

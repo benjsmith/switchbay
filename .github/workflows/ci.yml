@@ -315,7 +315,7 @@ jobs:
             exit 1
           fi
           echo "actPolicy.race: 1/1 (no skips)"
-      - name: Thread share Node tests (11)
+      - name: Thread share Node tests (12)
         working-directory: frontend
         run: |
           set -euo pipefail
@@ -332,9 +332,9 @@ jobs:
                   if ln.startswith(f"# {key} "):
                       meta[key] = int(ln.split()[-1])
           bad = any(meta.get(k, 0) for k in ("fail", "skipped", "todo", "cancelled"))
-          if bad or meta.get("pass") != 11 or "1..11" not in lines:
-              raise SystemExit(f"expected 11 passing thread share tests, no skips: {meta}")
-          print("thread share: 11/11 (no skips)")
+          if bad or meta.get("pass") != 12 or "1..12" not in lines:
+              raise SystemExit(f"expected 12 passing thread share tests, no skips: {meta}")
+          print("thread share: 12/12 (no skips)")
           PY
       - name: Run progress strip Node tests (16)
         working-directory: frontend
@@ -356,6 +356,27 @@ jobs:
           if bad or meta.get("pass") != 16 or "1..16" not in lines:
               raise SystemExit(f"expected 16 passing run progress strip tests, no skips: {meta}")
           print("run progress strip: 16/16 (no skips)")
+          PY
+      - name: Saved prompts Node tests (6)
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          node --experimental-strip-types --test --test-reporter tap \
+            src/lib/savedPrompts.test.ts > "${RUNNER_TEMP}/saved-prompts.tap"
+          cat "${RUNNER_TEMP}/saved-prompts.tap"
+          python3 - "${RUNNER_TEMP}/saved-prompts.tap" <<'PY'
+          from pathlib import Path
+          import sys
+          lines = [ln.strip() for ln in Path(sys.argv[1]).read_text(errors="replace").splitlines()]
+          meta = {}
+          for ln in lines:
+              for key in ("pass", "fail", "skipped", "todo", "cancelled"):
+                  if ln.startswith(f"# {key} "):
+                      meta[key] = int(ln.split()[-1])
+          bad = any(meta.get(k, 0) for k in ("fail", "skipped", "todo", "cancelled"))
+          if bad or meta.get("pass") != 6 or "1..6" not in lines:
+              raise SystemExit(f"expected 6 passing saved prompts tests, no skips: {meta}")
+          print("saved prompts: 6/6 (no skips)")
           PY
       - name: Thread history Node tests (3)
         working-directory: frontend

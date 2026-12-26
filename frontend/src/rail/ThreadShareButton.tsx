@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { INVOKE_COST_HINT, canOpenLocalThread, canPost, parseInvite, showShareButton, statusReason } from "../lib/threadShare";
+import { INVOKE_COST_HINT, canOpenLocalThread, canPost, joinedLocalThreadId, parseInvite, showShareButton, statusReason } from "../lib/threadShare";
 import { useEscToClose } from "../lib/useEscToClose";
 
 type Member = {
@@ -52,6 +52,14 @@ type ShareView = {
   shared: boolean;
   member_id?: string;
   thread?: { role: string; key_epoch: number; server_url: string } | null;
+  relay?: {
+    active_url?: string;
+    role?: string;
+    ask_hosts?: boolean;
+    published?: boolean;
+    replica_seq?: number;
+    standbys?: { member_id: string; url: string }[];
+  } | null;
   members?: Member[];
   profiles?: Profile[];
   linked?: Linked | null;
@@ -77,6 +85,7 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [visible, setVisible] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => {
     const response = await fetch(`/api/threads/${encodeURIComponent(threadId)}/share`);
@@ -158,10 +167,15 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
         <div className="sy-share-panel" role="dialog" aria-label="Share thread">
           <p className="sy-share-title">Share thread</p>
           {reason && <p className="sy-share-note">{reason}</p>}
+          {!view?.shared && view?.enabled && (
+            <p className="sy-share-note">
+              Sharing uses the sync server. The Switch Bay UI stays on this
+              machine.
+            </p>
+          )}
           {view?.shared && (
             <p className="sy-share-note">
-              {role || "member"}
-              {view.thread ? ` · key epoch ${view.thread.key_epoch}` : ""}
+              You are {role || "a member"}
               {!canPost(role) ? " · read only" : ""}
             </p>
           )}
@@ -181,10 +195,47 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
               Share this thread
             </button>
           )}
+          <label className="sy-share-label">
+            Paste an invite link
+            <input
+              value={joinText}
+              onChange={(event) => setJoinText(event.target.value)}
+              placeholder="switchbay-share:v1…"
+            />
+          </label>
+          <button
+            type="button"
+            className="sy-share-action"
+            disabled={busy || !parseInvite(joinText)}
+            onClick={() => {
+              const token = parseInvite(joinText);
+              if (!token) return;
+              void run("/api/thread-sync/join", { invite: token }).then((payload) => {
+                const joined = joinedLocalThreadId(payload);
+                if (!joined) return;
+                setJoinText("");
+                setOpen(false);
+                window.dispatchEvent(new CustomEvent("sy:threads-changed"));
+                window.dispatchEvent(new CustomEvent("sy:thread-joined", {
+                  detail: { threadId: joined, kind: "structured-agent" },
+                }));
+              });
+            }}
+          >
+            Join
+          </button>
           {view?.shared && role === "owner" && (
             <>
               <label className="sy-share-label">
-                Add a colleague
+                Role for the next person
+                <select value={inviteRole} onChange={(event) => setInviteRole(event.target.value)}>
+                  <option value="editor">Editor — can post</option>
+                  <option value="viewer">Viewer — read only</option>
+                  <option value="owner">Owner — can invite and remove</option>
+                </select>
+              </label>
+              <label className="sy-share-label">
+                Add someone already on the sync server
                 <input
                   value={query}
                   onChange={(event) => void search(event.target.value)}
@@ -208,14 +259,6 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
                   </li>
                 ))}
               </ul>
-              <label className="sy-share-label">
-                Invite as
-                <select value={inviteRole} onChange={(event) => setInviteRole(event.target.value)}>
-                  <option value="editor">Editor</option>
-                  <option value="viewer">Viewer</option>
-                  <option value="owner">Owner</option>
-                </select>
-              </label>
               <button
                 type="button"
                 className="sy-share-action"
@@ -224,13 +267,95 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
                   `/api/threads/${encodeURIComponent(threadId)}/share/invite`,
                   { role: inviteRole },
                 ).then((payload) => {
-                  if (payload && typeof payload.invite === "string") setInvite(payload.invite);
+                  if (payload && typeof payload.invite === "string") {
+                    setInvite(payload.invite);
+                    setCopied(false);
+                  }
                 })}
               >
                 Create invite link
               </button>
-              {invite && <textarea className="sy-share-invite" readOnly value={invite} />}
+              {invite && (
+                <>
+                  <textarea className="sy-share-invite" readOnly value={invite} />
+                  <button
+                    type="button"
+                    className="sy-share-action"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(invite).then(() => setCopied(true)).catch(() => {
+                        setError("Could not copy the invite link.");
+                      });
+                    }}
+                  >
+                    {copied ? "Copied" : "Copy invite link"}
+                  </button>
+                  <p className="sy-share-note">
+                    Send this link to the other person. It works once and
+                    expires in 24 hours. They paste it into Join on their
+                    own Switch Bay.
+                  </p>
+                </>
+              )}
             </>
+          )}
+          {view?.shared && view.relay && (
+            <div className="sy-share-note">
+              <p>
+                This thread syncs through {view.relay.active_url || view.thread?.server_url}.
+                {view.relay.role === "replica" ? " This machine keeps an unpublished copy of the log." : ""}
+                {view.relay.role === "relay" ? " This machine is the current relay." : ""}
+              </p>
+              {role === "owner" && (view.relay.standbys ?? []).length > 0 && (
+                <label className="sy-share-label">
+                  Move relay
+                  <select
+                    defaultValue=""
+                    disabled={busy}
+                    onChange={(event) => {
+                      const url = event.target.value;
+                      if (!url) return;
+                      void run(
+                        `/api/threads/${encodeURIComponent(threadId)}/share/move-relay`,
+                        { relay_url: url },
+                      );
+                    }}
+                  >
+                    <option value="">Choose a standby</option>
+                    {(view.relay.standbys ?? []).map((standby) => (
+                      <option key={standby.url} value={standby.url}>{standby.url}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {view.relay.ask_hosts && (
+                <>
+                  <p>
+                    The current relay is unreachable and no standby is
+                    reachable. You can ask members of this thread whether
+                    someone already running Tailscale for Switch Bay can
+                    host the path.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void run(
+                      `/api/threads/${encodeURIComponent(threadId)}/share/ask-hosts`,
+                    )}
+                  >
+                    Ask members to host
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void run(
+                      `/api/threads/${encodeURIComponent(threadId)}/share/accept-host`,
+                    )}
+                  >
+                    Host this thread on my tailnet
+                  </button>
+                </>
+              )}
+            </div>
           )}
           {view?.shared && (
             <ul className="sy-share-members">
@@ -441,26 +566,6 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
               </button>
             </>
           )}
-          <label className="sy-share-label">
-            Join with an invite
-            <input
-              value={joinText}
-              onChange={(event) => setJoinText(event.target.value)}
-              placeholder="switchbay-share:v1…"
-            />
-          </label>
-          <button
-            type="button"
-            className="sy-share-action"
-            disabled={busy || !parseInvite(joinText)}
-            onClick={() => {
-              const token = parseInvite(joinText);
-              if (!token) return;
-              void run("/api/thread-sync/join", { invite: token });
-            }}
-          >
-            Join
-          </button>
         </div>
       )}
     </div>

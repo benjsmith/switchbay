@@ -119,7 +119,7 @@ class PreviewRuntime:
             remote_path_hosts=(ts.magic_dns_host,) if ts is not None else (),
             remote_path_port=ts.preview_serve_port if ts is not None else 0,
             remote_preview_origins=(ts.preview_origin,) if ts is not None else (),
-            remote_switchbay_origins=(ts.ui_origin,) if ts is not None else (),
+            remote_switchbay_origins=(),
             trusted_proxy=ts.trusted_proxy if ts is not None else None,
             allowed_tailscale_users=ts.allowed_users if ts is not None else (),
         )
@@ -195,7 +195,7 @@ class PreviewRuntime:
         if ts is None:
             return {"remote_ui_origin": None, "remote_preview_origin": None}
         return {
-            "remote_ui_origin": ts.ui_origin,
+            "remote_ui_origin": None,
             "remote_preview_origin": ts.preview_origin,
         }
 

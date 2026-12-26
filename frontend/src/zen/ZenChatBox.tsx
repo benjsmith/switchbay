@@ -28,6 +28,10 @@ import { SHARED_KILL_CONFIRM, needsSharedKillConfirm } from "../lib/threadHistor
 import RunProgressStrip from "../rail/RunProgressStrip";
 import type { RunProgressSnap, SteerMsg } from "../rail/runProgress";
 import { steerBadge } from "../rail/runProgress";
+import {
+  promptsAutocomplete,
+  type PromptsCatalogue,
+} from "../lib/savedPrompts";
 
 // One persisted, drag-resizable height for BOTH the chat and the pty
 // view — so the box no longer jumps between a content-sized chat and a
@@ -99,7 +103,7 @@ type Turn = {
   items: RailEntry[];
 };
 
-type VerbInfo = { name: string; aliases: string[]; description: string };
+type VerbInfo = { name: string; aliases: string[]; description: string; insert?: string };
 
 type ThreadRow = {
   thread_id: string;
@@ -337,15 +341,36 @@ export default function ZenChatBox({
 
   // ── Composer: slash autocomplete + shell-detect chip ──────────
   const [verbs, setVerbs] = useState<VerbInfo[] | null>(null);
+  const [promptsCat, setPromptsCat] = useState<PromptsCatalogue | null>(null);
   const [acIndex, setAcIndex] = useState(0);
   useEffect(() => {
     fetch("/api/verbs")
       .then((r) => r.json())
       .then((b: { verbs: VerbInfo[] }) => setVerbs(Array.isArray(b.verbs) ? b.verbs : []))
       .catch(() => setVerbs([]));
+    fetch("/api/prompts")
+      .then((r) => r.json())
+      .then((b: PromptsCatalogue) => setPromptsCat({
+        sections: Array.isArray(b.sections) ? b.sections : [],
+      }))
+      .catch(() => setPromptsCat({ sections: [] }));
   }, [focusedThread]);
+  useEffect(() => {
+    if (!input.startsWith("/prompts")) return;
+    fetch("/api/prompts")
+      .then((r) => r.json())
+      .then((b: PromptsCatalogue) => setPromptsCat({
+        sections: Array.isArray(b.sections) ? b.sections : [],
+      }))
+      .catch(() => { /* keep the catalogue already shown */ });
+  }, [input.startsWith("/prompts")]);
 
+  const promptsAc = useMemo(
+    () => promptsAutocomplete(input, promptsCat),
+    [input, promptsCat],
+  );
   const acMatches = useMemo<VerbInfo[]>(() => {
+    if (promptsAc) return promptsAc.items;
     if (!verbs || verbs.length === 0) return [];
     if (!input.startsWith("/")) return [];
     const head = input.split("\n", 1)[0]!;
@@ -367,11 +392,12 @@ export default function ZenChatBox({
       return score(a) - score(b) || a.name.localeCompare(b.name);
     });
     return filtered.slice(0, 8);
-  }, [input, verbs]);
+  }, [input, verbs, promptsAc]);
   const acOpen = acMatches.length > 0;
+  const acStealEnter = promptsAc ? promptsAc.stealEnter : true;
   useEffect(() => { setAcIndex(0); }, [acMatches.length, input]);
   const acceptSuggestion = (v: VerbInfo) => {
-    setInput(`/${v.name} `);
+    setInput(v.insert ?? `/${v.name} `);
     requestAnimationFrame(() => inputRef.current?.focus());
   };
 
@@ -699,9 +725,13 @@ export default function ZenChatBox({
                       return;
                     }
                     if (ev.key === "Tab" || (ev.key === "Enter" && !ev.shiftKey && acMatches[acIndex])) {
-                      ev.preventDefault();
-                      acceptSuggestion(acMatches[acIndex]!);
-                      return;
+                      if (ev.key === "Enter" && !acStealEnter) {
+                        // Variable hint is showing; Enter runs the prompt.
+                      } else {
+                        ev.preventDefault();
+                        acceptSuggestion(acMatches[acIndex]!);
+                        return;
+                      }
                     }
                     if (ev.key === "Escape") {
                       ev.preventDefault();
