@@ -3,7 +3,17 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
-## Unreleased
+## 2026-12-26 — v0.44.1
+
+**Migration:** none. On the next health pass, a living page whose
+leftover dated errata from v0.43.0 or v0.43.1 can be folded gets the
+latest wording in the page body. A living page whose block cannot be
+folded keeps its existing errata. A decision record keeps leftover
+errata until a newer decision record states the replacement claim.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
 
 ### Changed
 
@@ -11,12 +21,20 @@ Human-curated release notes. Earlier 0.9.x notes also live on the
   pass finds a stale claim on a living page, it rewrites that claim in
   place and records the old text, new text, date, commits, pull request,
   branch, and worktree in the companion store journal. Decision records
-  keep their original wording and get a short `Superseded by [[...]]`
-  pointer. Pages that already have dated errata blocks from v0.43.0 or
-  v0.43.1 have the latest wording folded into the page on the next
-  pass; the earlier blocks move into the journal. The Current State
-  banner still refreshes after **Check now**, and unsaved edits are
-  left alone.
+  keep their original wording. When a newer decision record already
+  states the replacement claim, the older record gets a short
+  `Superseded by [[...]]` pointer. If that newer page is missing, a
+  later pass adds the pointer once it finds one. Living pages that
+  already have dated errata blocks from v0.43.0 or v0.43.1 have the
+  latest wording folded into the page on the next pass when the block
+  can be folded; the earlier blocks move into the journal. A living
+  page whose block cannot be folded keeps its existing errata. A
+  decision record with leftover errata keeps its original claims. When
+  a newer decision record states the replacement claim, the leftover
+  blocks come off and the pointer is added. Until that page exists,
+  the decision record keeps its errata. The Current State banner still
+  refreshes after **Check now**, and unsaved edits are left alone.
+  (#97)
 
 ## 2026-12-26 — v0.44.0
 
