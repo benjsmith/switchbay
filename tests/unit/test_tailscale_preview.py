@@ -25,7 +25,7 @@ from switchbay.tailscale_serve import TailscaleServeConfig
 
 HOST = "switchbay.example.ts.net"
 LABEL = "demo-abcd1234"
-PREVIEW = f"https://{HOST}:8444"
+PREVIEW = f"https://{HOST}:8769"
 
 
 def _trust(request: object) -> bool:
@@ -37,7 +37,7 @@ def _remote_headers(
     *,
     login: str | None = "ada@example.com",
     trust: bool = True,
-    host: str = f"{HOST}:8444",
+    host: str = f"{HOST}:8769",
     cookie: str | None = None,
 ) -> dict[str, str]:
     headers = {"Host": host}
@@ -160,7 +160,7 @@ async def remote_preview(tmp_path):
         PreviewProxyConfig(
             port=0,
             remote_path_hosts=(HOST,),
-            remote_path_port=8444,
+            remote_path_port=8769,
             remote_preview_origins=(PREVIEW,),
             remote_switchbay_origins=(),
             workspace_lookup=lookup,
@@ -228,7 +228,7 @@ async def test_remote_path_routes_default_and_companion(remote_preview):
     assert await default.text() == "default:/index.html"
     assert remote_preview["seen"]["default_path"] == "/index.html"
     assert remote_preview["seen"]["default_proto"] == "https"
-    assert remote_preview["seen"]["default_xfh"] == f"{HOST}:8444"
+    assert remote_preview["seen"]["default_xfh"] == f"{HOST}:8769"
     assert remote_preview["seen"]["default_login"] is None
     assert "tailscale-user-login" not in remote_preview["seen"]["default_names"]
     assert str(remote_preview["seen"]["default_host"]).endswith(
@@ -337,7 +337,7 @@ async def test_spoofed_identity_headers_are_rejected_on_direct_requests(remote_p
     extra_header_is_ignored = await session.get(
         _url(remote_preview, f"/{remote_preview['label']}/"),
         headers={
-            "Host": f"{HOST}:8444",
+            "Host": f"{HOST}:8769",
             "Tailscale-User-Login": "ada@example.com",
             "X-Tailscale-Trusted": "1",
             "Cookie": remote_preview["cookie"],
@@ -401,7 +401,7 @@ async def test_remote_websocket_routes_default_and_companion(remote_preview):
     with pytest.raises(WSServerHandshakeError) as raised:
         await session.ws_connect(
             _url(remote_preview, f"/{remote_preview['label']}/_sb/live/socket"),
-            headers={"Host": f"{HOST}:8444"},
+            headers={"Host": f"{HOST}:8769"},
         )
     assert raised.value.status == 403
 
@@ -569,8 +569,8 @@ def test_runtime_surfaces_remote_preview_urls(tmp_path, monkeypatch):
     docs_snap = runtime.snapshot_server(workspace, docs)
     assert web_snap["url"].startswith("http://")
     assert ".localhost:" in web_snap["url"]
-    assert web_snap["remote_url"] == f"https://{HOST}:8444/{label}/"
-    assert docs_snap["remote_url"] == f"https://{HOST}:8444/{label}/_sb/docs/"
+    assert web_snap["remote_url"] == f"https://{HOST}:8769/{label}/"
+    assert docs_snap["remote_url"] == f"https://{HOST}:8769/{label}/_sb/docs/"
     assert runtime.remote_catalog() == {
         "remote_ui_origin": None,
         "remote_preview_origin": PREVIEW,
@@ -701,7 +701,7 @@ async def test_local_ui_mints_a_preview_origin_token_and_tailnet_ui_is_refused(t
         PreviewProxyConfig(
             port=0,
             remote_path_hosts=(HOST,),
-            remote_path_port=8444,
+            remote_path_port=8769,
             remote_preview_origins=(PREVIEW,),
             workspace_lookup=lookup,
         ),
