@@ -50,7 +50,7 @@ Works with curiosity-engine v1.11.2
 
 ### Changed
 
-- **Thread sharing help is shorter.** Settings → Sharing → Thread
+- **Thread sharing help is rewritten.** Settings → Sharing → Thread
   sharing now says what sharing is for, that messages and files are
   encrypted on this machine before they leave, and how to enable it:
   paste a sync server URL on a shared network, or start your own sync
