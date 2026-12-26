@@ -24,7 +24,20 @@ unpatched default points.
 
 from __future__ import annotations
 
+import atexit
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
+
+_UNIT_DIR = str(Path(__file__).resolve().parent)
+if _UNIT_DIR not in sys.path:
+    sys.path.insert(0, _UNIT_DIR)
+
+import skill_process_cleanup  # noqa: E402
+
+atexit.register(skill_process_cleanup.reap_tracked_skill_processes)
 
 
 _KEY_ENV = (
@@ -67,8 +80,14 @@ def _isolate_user_state(tmp_path_factory, monkeypatch):
         "SWITCHBAY_TAILSCALE_SYNC_PORT",
         "SWITCHBAY_TAILSCALE_PREVIEW_PORT",
         "SWITCHBAY_TAILSCALE_USERS",
+        "SWITCHBAY_SYNC_PORT",
     ):
         monkeypatch.delenv(key, raising=False)
+    # Keep the unit suite from reading or changing a live Tailscale Serve
+    # configuration. Tests that exercise Serve inject their own runner.
+    monkeypatch.setattr("switchbay.tailscale_serve._read_serve_status", lambda: None)
+    monkeypatch.setattr("switchbay.tailscale_serve._read_self_magic_dns_host", lambda: None)
+    monkeypatch.setattr("switchbay.tailscale_serve._run_argv", lambda _argv: 127)
     for key in _KEY_ENV:
         monkeypatch.delenv(key, raising=False)
     from switchbay import admin_policy
@@ -100,3 +119,64 @@ def _isolate_provider_discovery(monkeypatch):
     monkeypatch.setattr(orch, "cleanup_retire_tasks", True)
     monkeypatch.setattr(seats, "ACQUIRE_WAIT_TIMEOUT", 0.05)
     monkeypatch.setattr("switchbay.agents.fast_lookup.lookup_retire_tasks", False)
+
+
+def pytest_configure(config):  # noqa: ARG001
+    """Track skill spawns for the whole session.
+
+    A per-test monkeypatch is undone before the next test, and a
+    supervisor thread can still spawn after that. Session tracking
+    stays installed until session-end cleanup. Killing the servers
+    after every test made the next Windows health check hit a closed
+    port and stall the event loop.
+    """
+    _install_session_tracking()
+
+
+def pytest_sessionfinish(session, exitstatus):  # noqa: ARG001
+    skill_process_cleanup.reap_tracked_skill_processes()
+
+
+def _install_session_tracking() -> None:
+    from switchbay import ce_viewer_supervisor, okstratr_supervisor
+
+    real_ce_start = ce_viewer_supervisor.start
+    real_oks_start = okstratr_supervisor.start
+
+    def tracking_ce_start(workspace):
+        skill_process_cleanup.begin_start()
+        try:
+            return real_ce_start(workspace)
+        finally:
+            skill_process_cleanup.end_start()
+
+    def tracking_oks_start(workspace=None):
+        skill_process_cleanup.begin_start()
+        try:
+            return real_oks_start(workspace)
+        finally:
+            skill_process_cleanup.end_start()
+
+    class TrackingPopen(skill_process_cleanup.REAL_POPEN):
+        def __init__(self, args, *a, **kw):
+            super().__init__(args, *a, **kw)
+            if _is_skill_argv(args):
+                skill_process_cleanup.track_pid(self.pid)
+
+    ce_viewer_supervisor.start = tracking_ce_start
+    okstratr_supervisor.start = tracking_oks_start
+    subprocess.Popen = TrackingPopen
+
+
+def _is_skill_argv(argv) -> bool:
+    if not argv or isinstance(argv, (str, bytes)):
+        return False
+    try:
+        text = " ".join(str(part) for part in argv)
+    except TypeError:
+        return False
+    return (
+        "viewer_server.py" in text
+        or "viewer.sh" in text
+        or "okstratr" in text
+    )

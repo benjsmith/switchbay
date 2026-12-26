@@ -7,28 +7,37 @@ owner's machine and is never published.
 Remote preview is off until `SWITCHBAY_TAILSCALE_SERVE=1` and a
 MagicDNS host are set. Switch Bay then publishes one tailnet-only
 Tailscale Serve port for Live Preview. If Tailscale Funnel is enabled
-on any port, Switch Bay refuses to publish.
+on any port, Switch Bay refuses to publish. A leftover mapping that
+points at the local UI is still turned off.
 
 ## Ports
 
-Three local ports stay distinct. Only the sync server and Live Preview
-are shared, and only when sharing is configured.
+Three local ports stay distinct. The sync server and Live Preview
+are shared only when each is configured. A local listener and a
+tailnet Serve port may use the same number; they are separate.
 
 | Surface | Local port | Tailnet Serve | Shared with collaborators |
 |---|---|---|---|
 | Switch Bay UI | `8765` | none | no |
-| Sync server | `8788` (`SWITCHBAY_SYNC_PORT`) | `8443` | yes, for thread sharing |
-| Live Preview | `8769` | `8444` (`SWITCHBAY_TAILSCALE_PREVIEW_PORT`) | yes, when remote preview is on |
+| Sync server | `8443` (`SWITCHBAY_SYNC_PORT`) | `8443` | yes, when sharing is configured |
+| Live Preview | `8769` | `8769` (`SWITCHBAY_TAILSCALE_PREVIEW_PORT`) | yes, when remote preview is on |
 
-The owner publishes the sync server separately, for example:
+When sharing is configured with this machine's tailnet sync URL, or
+with a loopback URL saved on this install, Switch Bay publishes the
+sync server on tailnet `8443` and forwards to local `8443`. A loopback
+URL copied from an invite does not publish it. When remote preview is
+on, Switch Bay publishes Live Preview on tailnet `8769` and forwards
+to local `8769`. The UI is never published.
 
-```bash
-tailscale serve --bg --https=8443 http://127.0.0.1:8788
-```
+If an older install still has Live Preview on tailnet `8444`, Switch
+Bay moves that preview mapping to `8769` when it publishes preview,
+and turns off `8444` only when that mapping is the preview mapping.
+A mapping on `8444` that belongs to something else is left in place.
+The owner is notified in the Switch Bay rail, and the daemon log
+records the same notice. Use the tailnet preview URL on port `8769`.
 
-Switch Bay never creates, replaces, or turns off that `8443` mapping.
-Enabling remote preview adds only `8444` → `127.0.0.1:8769`. Stopping
-the daemon turns off `8444` and leaves `8443` in place.
+Stopping the daemon turns off a mapping Switch Bay published, and
+leaves a mapping that belongs to something else.
 
 The preview port never forwards to the daemon.
 
@@ -38,8 +47,8 @@ Local previews stay on `http://<workspace>.localhost:8769/`.
 
 A collaborator opens the tailnet preview origin:
 
-- `https://<host>.<tailnet>.ts.net:8444/<workspace>/` — default server
-- `https://<host>.<tailnet>.ts.net:8444/<workspace>/_sb/<id>/` — companion
+- `https://<host>.<tailnet>.ts.net:8769/<workspace>/` — default server
+- `https://<host>.<tailnet>.ts.net:8769/<workspace>/_sb/<id>/` — companion
 
 `<workspace>` is the same DNS label as the local `<workspace>.localhost`
 name. When remote preview is on, the owner's Live Preview tab can copy
@@ -92,7 +101,7 @@ cookie. A request with no usable tailnet login is refused. Local
 `<workspace>.localhost` previews do not use that cookie.
 
 The Tailscale policy still decides who can reach the machine. Shared
-users need the preview port (`8444` by default) in addition to the
+users need the preview port (`8769` by default) in addition to the
 sync port (`8443`) if they should open Live Preview.
 
 The preview listener port must be fixed. Port `0` cannot be published.

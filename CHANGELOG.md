@@ -3,29 +3,15 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
-## 2026-12-25 — v0.43.2
+## 2026-12-26 — v0.43.2
 
-**Migration:** `switchbay sync-server` now listens on local port
-`8788` by default, not `8443`. If you already run the server, keep
-passing `--port 8443` or `SWITCHBAY_SYNC_PORT=8443`, or move the
-listener to `8788`. A saved URL that names the local port, such as
-`https://127.0.0.1:8443`, then needs updating. A client using the
-tailnet URL `https://<host>.<tailnet>.ts.net:8443` keeps that URL;
-change the Serve forward to `http://127.0.0.1:8788`. The Docker image
-now listens on `8788`. The old `docker run ... -p 8443:8443` mapping
-no longer reaches the server unless the mapping becomes `-p 8443:8788`
-or `-p 8788:8788`, or the container command is replaced with one that
-keeps `--host 0.0.0.0` and sets `--port 8443`, for example
-`docker run ... -p 8443:8443 ... switchbay-sync --host 0.0.0.0 --port 8443 --data /var/lib/switchbay-sync`.
-Setting `SWITCHBAY_SYNC_PORT=8443` alone does not work with the image,
-because its command passes `--port 8788`. If remote preview previously
-published the Switch Bay UI, that leftover mapping is left in place,
-including when
-`SWITCHBAY_TAILSCALE_UI_PORT` named a port other than `8443`: Switch
-Bay no longer creates, replaces, or turns off a UI mapping. If that
-leftover mapping occupies the tailnet sync port, retarget it to the
-sync server if collaborators should reach it.
-`SWITCHBAY_TAILSCALE_UI_PORT` is ignored.
+**Migration:** the sync server listens on local port `8443` again.
+The documented Docker mapping is `-p 8443:8443`. Tailnet Live Preview
+moves from `8444` to `8769`. If a tailnet preview URL still uses
+`8444`, open the same path on port `8769`. A leftover UI mapping on
+tailnet `8443`, or on a custom `SWITCHBAY_TAILSCALE_UI_PORT`, is
+turned off. When sharing is configured, Switch Bay then publishes the
+sync server on tailnet `8443`.
 
 Works with curiosity-engine v1.11.2
 (33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
@@ -33,27 +19,48 @@ Works with curiosity-engine v1.11.2
 
 ### Changed
 
-- **The local Switch Bay UI stays on its local port and is never
-  shared.** Remote Live Preview no longer publishes the daemon on
-  tailnet port `8443`. A request whose Host or Origin is this
-  machine's tailnet name is refused. The owner's Live Preview tab
-  keeps using the local `<workspace>.localhost` URL. (#99)
-- **The sync server and Live Preview are shared on separate tailnet
-  ports.** The owner publishes the sync server on `8443`. When remote
-  preview is on, Switch Bay publishes only `8444` →
-  `127.0.0.1:8769`. It does not create, replace, or turn off an
-  existing `8443` mapping. Funnel stays refused. Stopping the daemon
-  turns off `8444` and leaves `8443` in place. (#99)
-- **`switchbay sync-server` defaults to local port `8788`.** The
-  documented command, Docker image, and `SWITCHBAY_SYNC_PORT` default
-  now use `8788`, keeping the local sync port distinct from the
-  tailnet sync port `8443`. (#99)
-- **Remote preview publishing no longer needs the UI.** A
-  collaborator on the tailnet opens
-  `https://<host>.<tailnet>.ts.net:8444/<workspace>/`. A trusted
+- **The local Switch Bay UI stays on `8765` and is never published.**
+  A request whose Host or Origin is this machine's tailnet name is
+  refused. The owner's Live Preview tab keeps using the local
+  `<workspace>.localhost` URL. (#99, #102)
+- **Switch Bay publishes the sync server on tailnet `8443`.**
+  `switchbay sync-server`, `SWITCHBAY_SYNC_PORT`, and the Docker image
+  listen on `8443` unless `--port` says otherwise. When sharing is
+  configured with this machine's tailnet sync URL, Switch Bay publishes
+  tailnet `8443` to local `8443`. It learns this machine's tailnet name
+  from Tailscale when the host variable is not set. A sharing URL for
+  another machine does not publish this machine's sync server. A
+  loopback URL saved in Settings means the sync server is on this
+  computer, and Switch Bay publishes it when this machine's tailnet
+  name can be learned. A loopback URL copied from an invite does not
+  publish. Invites for a thread hosted here carry this machine's
+  tailnet sync URL. A leftover UI mapping on tailnet `8443`, or on a
+  custom `SWITCHBAY_TAILSCALE_UI_PORT`, is turned off. A mapping that
+  points at something else is left in place and reported. Funnel stays
+  refused, and leftover UI mappings are still turned off while Funnel
+  is on. (#99, #102)
+- **Live Preview uses tailnet port `8769`.** Remote preview forwards
+  tailnet `8769` to local `8769`. A collaborator opens
+  `https://<host>.<tailnet>.ts.net:8769/<workspace>/`. A trusted
   `Tailscale-User-Login` is enough; the first accepted request sets
   the preview session cookie. The owner copies that link from Live
-  Preview with **Copy tailnet preview link**. (#99)
+  Preview with **Copy tailnet preview link**. If an older preview
+  mapping is still on `8444` and points at the local preview listener,
+  Switch Bay moves it to `8769` when it publishes preview, turns off
+  `8444` only for that preview mapping, and notifies the owner in the
+  rail and the daemon log. A foreign `8444` mapping is left in place.
+  (#99, #102)
+- **Shared threads keep a spare copy of the encrypted log.** While the
+  current relay is online, participants copy the log. One relay assigns
+  message order. If that relay goes offline, Switch Bay fails over only
+  to a standby that is already reachable and already has the log. If
+  no reachable standby exists, a member can ask the others whether
+  someone already running Tailscale for Switch Bay can host the path.
+  A machine that is not running Tailscale ignores the request, and the
+  asker is not told who was skipped. Accepting asks that person to
+  share tailnet access. Switch Bay does not change tailnet policy.
+  Ownership transfer stays a role change and does not move the relay.
+  (#102)
 - **Sharing flow wording and join behaviour.** Settings → Sharing
   explains that the UI is not shared and shows the tailnet sync URL
   example. The share panel puts Join near the top, uses clearer
@@ -61,7 +68,8 @@ Works with curiosity-engine v1.11.2
   successful join, the daemon focuses the new shared thread and the
   joining user's view updates without a reload. Joining with an
   invite saves the server URL from the invite when none is set yet.
-  (#99)
+  That saved invite URL does not make the joining machine publish a
+  sync server. (#99, #102)
 
 ## 2026-12-22 — v0.43.1
 

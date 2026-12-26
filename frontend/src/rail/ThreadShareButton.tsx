@@ -52,6 +52,14 @@ type ShareView = {
   shared: boolean;
   member_id?: string;
   thread?: { role: string; key_epoch: number; server_url: string } | null;
+  relay?: {
+    active_url?: string;
+    role?: string;
+    ask_hosts?: boolean;
+    published?: boolean;
+    replica_seq?: number;
+    standbys?: { member_id: string; url: string }[];
+  } | null;
   members?: Member[];
   profiles?: Profile[];
   linked?: Linked | null;
@@ -289,6 +297,65 @@ export default function ThreadShareButton({ threadId }: { threadId: string }) {
                 </>
               )}
             </>
+          )}
+          {view?.shared && view.relay && (
+            <div className="sy-share-note">
+              <p>
+                This thread syncs through {view.relay.active_url || view.thread?.server_url}.
+                {view.relay.role === "replica" ? " This machine keeps an unpublished copy of the log." : ""}
+                {view.relay.role === "relay" ? " This machine is the current relay." : ""}
+              </p>
+              {role === "owner" && (view.relay.standbys ?? []).length > 0 && (
+                <label className="sy-share-label">
+                  Move relay
+                  <select
+                    defaultValue=""
+                    disabled={busy}
+                    onChange={(event) => {
+                      const url = event.target.value;
+                      if (!url) return;
+                      void run(
+                        `/api/threads/${encodeURIComponent(threadId)}/share/move-relay`,
+                        { relay_url: url },
+                      );
+                    }}
+                  >
+                    <option value="">Choose a standby</option>
+                    {(view.relay.standbys ?? []).map((standby) => (
+                      <option key={standby.url} value={standby.url}>{standby.url}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {view.relay.ask_hosts && (
+                <>
+                  <p>
+                    The current relay is unreachable and no standby is
+                    reachable. You can ask members of this thread whether
+                    someone already running Tailscale for Switch Bay can
+                    host the path.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void run(
+                      `/api/threads/${encodeURIComponent(threadId)}/share/ask-hosts`,
+                    )}
+                  >
+                    Ask members to host
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void run(
+                      `/api/threads/${encodeURIComponent(threadId)}/share/accept-host`,
+                    )}
+                  >
+                    Host this thread on my tailnet
+                  </button>
+                </>
+              )}
+            </div>
           )}
           {view?.shared && (
             <ul className="sy-share-members">

@@ -61,7 +61,7 @@ test("Live Preview iframe uses the isolated preview origin and sandbox", () => {
 
 test("remote Tailscale UI uses the isolated preview origin", () => {
   const ui = "https://switchbay.example.ts.net:8443";
-  const preview = "https://switchbay.example.ts.net:8444/demo-abcd1234/";
+  const preview = "https://switchbay.example.ts.net:8769/demo-abcd1234/";
   const server = {
     id: "web",
     state: "running",
@@ -71,12 +71,12 @@ test("remote Tailscale UI uses the isolated preview origin", () => {
   const remotePage = {
     pageUrl: `${ui}/`,
     remoteUiOrigin: ui,
-    remoteFallback: "https://switchbay.example.ts.net:8444/demo-abcd1234/",
+    remoteFallback: "https://switchbay.example.ts.net:8769/demo-abcd1234/",
   };
   assert.equal(pageUsesRemotePreview(`${ui}/workspace`, ui), true);
   assert.equal(pageUsesRemotePreview("http://127.0.0.1:8765/", ui), false);
   assert.equal(
-    pageUsesRemotePreview("https://switchbay.example.ts.net:8444/demo-abcd1234/", ui),
+    pageUsesRemotePreview("https://switchbay.example.ts.net:8769/demo-abcd1234/", ui),
     false,
   );
   assert.equal(previewFrameUrl(server, null, remotePage), preview);
@@ -95,20 +95,20 @@ test("remote Tailscale UI uses the isolated preview origin", () => {
   assert.equal(showPreviewIframe(server, remotePage), true);
   assert.equal(
     previewFrameUrl(
-      { id: "docs", url: "http://demo.localhost:8769/_sb/docs/", remote_url: "https://switchbay.example.ts.net:8444/demo/_sb/docs/" },
+      { id: "docs", url: "http://demo.localhost:8769/_sb/docs/", remote_url: "https://switchbay.example.ts.net:8769/demo/_sb/docs/" },
       null,
       remotePage,
     ),
-    "https://switchbay.example.ts.net:8444/demo/_sb/docs/",
+    "https://switchbay.example.ts.net:8769/demo/_sb/docs/",
   );
 });
 
 test("remote preview opens through the origin-token exchange", () => {
-  const preview = "https://switchbay.example.ts.net:8444/demo-abcd1234/_sb/docs/?x=1";
+  const preview = "https://switchbay.example.ts.net:8769/demo-abcd1234/_sb/docs/?x=1";
   assert.equal(previewPathOf(preview), "/demo-abcd1234/_sb/docs/?x=1");
   assert.equal(
-    previewExchangeUrl("https://switchbay.example.ts.net:8444/", "tok en"),
-    "https://switchbay.example.ts.net:8444/_sb/_auth?token=tok%20en",
+    previewExchangeUrl("https://switchbay.example.ts.net:8769/", "tok en"),
+    "https://switchbay.example.ts.net:8769/_sb/_auth?token=tok%20en",
   );
 });
 
