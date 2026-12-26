@@ -272,6 +272,7 @@ don’t need to quit and reopen the PWA after each restart.
 - **[`docs/enterprise/index.md`](docs/enterprise/index.md)** — enterprise controls, access, network, storage, audit, and configuration.
 - **[`docs/enterprise.md`](docs/enterprise.md)** — enterprise packaging and where the admin file is installed.
 - **[`docs/thread-sharing.md`](docs/thread-sharing.md)** — share a thread through a self-hosted sync server.
+- **[`docs/saved-prompts.md`](docs/saved-prompts.md)** — `/prompts` and the saved-prompts JSONL file.
 - **[`docs/remote-preview.md`](docs/remote-preview.md)** — share Live Preview on the tailnet without sharing the UI.
 - **[`docs/architecture.md`](docs/architecture.md)** — how Switchbay hosts CE and okstratr (embed proxy, core-skills, pack/ingest queues).
 - **[`docs/concepts-and-data-flow.md`](docs/concepts-and-data-flow.md)** — the map: concepts + data flows.

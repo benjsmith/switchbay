@@ -2792,6 +2792,59 @@ export default function App() {
     } catch { /* daemon down */ }
   }, []);
 
+  useEffect(() => {
+    const onMore = (event: Event) => {
+      const section = String(
+        (event as CustomEvent<{ section?: string }>).detail?.section || "",
+      ).trim();
+      if (!section) return;
+      void (async () => {
+        await onNewThread();
+        try {
+          const r = await fetch(
+            `/api/prompts/expand?section=help&name=${encodeURIComponent(section)}`,
+          );
+          const body = await r.json().catch(() => ({})) as {
+            ok?: boolean; prompt?: string; error?: string;
+          };
+          if (body.ok && body.prompt) {
+            onSubmit(body.prompt, { n: 1 });
+            return;
+          }
+          window.dispatchEvent(new CustomEvent("sy:rail-system-tip", {
+            detail: {
+              text: body.error || "Could not load that help prompt.",
+              focus: true,
+            },
+          }));
+        } catch {
+          window.dispatchEvent(new CustomEvent("sy:rail-system-tip", {
+            detail: { text: "Could not load that help prompt.", focus: true },
+          }));
+        }
+      })();
+    };
+    const onOpenPrompts = () => {
+      void (async () => {
+        try {
+          await fetch("/api/prompts/ensure", { method: "POST" });
+        } catch { /* Editor still tries to read the seed text */ }
+        setSelection({
+          kind: "page",
+          id: "switchbay-config/prompts.jsonl",
+          path: "switchbay-config/prompts.jsonl",
+        });
+        switchToKindRef.current?.("markdown");
+      })();
+    };
+    window.addEventListener("sy:settings-more-info", onMore);
+    window.addEventListener("sy:open-prompts-file", onOpenPrompts);
+    return () => {
+      window.removeEventListener("sy:settings-more-info", onMore);
+      window.removeEventListener("sy:open-prompts-file", onOpenPrompts);
+    };
+  }, [onNewThread, onSubmit, setSelection]);
+
   /** Jump to a thread that may live in another workspace (dashboard
    *  panel rows, background-run toasts). Same-workspace jumps go
    *  through the normal switcher; cross-workspace jumps activate the

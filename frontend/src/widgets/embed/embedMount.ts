@@ -320,6 +320,7 @@ export const SWITCHBAY_API_RESERVED_PREFIXES = [
   "/api/provider-retry",
   "/api/chat",
   "/api/verbs",
+  "/api/prompts",
   "/api/shell",
   "/api/action-buttons",
   "/api/ce-action",

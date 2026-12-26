@@ -115,6 +115,7 @@ READ = {
     "/api/thread-sync/status",
     "/api/tabs/custom",
     "/api/tools", "/api/tree", "/api/ui/focus", "/api/user-tabs",
+    "/api/prompts", "/api/prompts/expand", "/api/prompts/file",
     "/api/verbs", "/api/voice/models", "/api/walkthrough/status", "/api/watch-folders",
     "/api/web-policy", "/api/worksheets", "/api/worksheets/snapshot",
     "/api/workspaces", "/api/workspaces/overview", "/api/workspaces/project-kg",
@@ -154,6 +155,7 @@ FILL = {
 }
 QUERY = {
     "/api/file": "path=notes.md",
+    "/api/prompts/expand": "section=help&name=sharing",
     "/api/page": "path=notes/a.md",
     "/api/fs/raw": "path=notes.md",
     "/api/fs/stat": "path=notes.md",

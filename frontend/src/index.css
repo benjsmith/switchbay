@@ -1360,6 +1360,22 @@ a.sy-source-cite { color: var(--accent-text); }
   border-radius: 3px;
   font-size: var(--fs-xs);
 }
+.sy-settings-more {
+  margin: 4px 0 0;
+}
+.sy-settings-more-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.sy-settings-more-btn:hover {
+  color: var(--text);
+}
 /* ── Product walkthrough (/walkthrough) ───────────────────────── */
 .sy-walk {
   position: fixed;
@@ -7865,7 +7881,7 @@ a.sy-source-cite { color: var(--accent-text); }
 }
 .sy-rail-ac-item {
   display: grid;
-  grid-template-columns: max-content max-content 1fr;
+  grid-template-columns: max-content max-content minmax(0, 1fr);
   gap: 8px;
   align-items: baseline;
   width: 100%;
@@ -7892,9 +7908,8 @@ a.sy-source-cite { color: var(--accent-text); }
 .sy-rail-ac-desc {
   color: var(--text-muted);
   font-size: var(--fs-xs);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .sy-rail-input {
   width: 100%;

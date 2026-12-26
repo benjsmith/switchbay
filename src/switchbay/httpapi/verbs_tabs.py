@@ -68,6 +68,14 @@ async def handle_verbs(request: web.Request) -> web.Response:
             "/thread-history list · /thread-history revive <n|id|name>"
         ),
     })
+    items.append({
+        "name": "prompts",
+        "aliases": [],
+        "description": (
+            "Run a saved prompt · /prompts <section> <name> "
+            "[value,value,…] · edit ~/.config/switchbay/prompts.jsonl"
+        ),
+    })
     builtin_names = {i["name"] for i in items}
     user_cmds = await asyncio.to_thread(
         commands.list_commands, request.app["workspace"],

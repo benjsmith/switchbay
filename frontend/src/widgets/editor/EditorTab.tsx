@@ -23,6 +23,7 @@ import { revealWorkspaceFile } from "../../lib/localPath";
 import { canGoBack, noteEditorVisit, popEditorHistory } from "./editorHistory";
 import type { TabSpec } from "../../ws";
 import CurrentStateBanner from "./CurrentStateBanner";
+import { isPromptsEditorPath } from "../../lib/savedPrompts";
 
 // Markdown view mode, driven by the chevron handle on the pane divider.
 // Ordered raw → split → rendered. The chevrons move the split the way
@@ -297,9 +298,11 @@ export default function EditorTab({ tab }: { tab?: TabSpec } = {}) {
     let cancelled = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     setState({ kind: "loading" });
-    const url = isMarkdownPage
-      ? `/api/page?path=${encodeURIComponent(path)}`
-      : `/api/file?path=${encodeURIComponent(path)}`;
+    const url = isPromptsEditorPath(path)
+      ? "/api/prompts/file"
+      : isMarkdownPage
+        ? `/api/page?path=${encodeURIComponent(path)}`
+        : `/api/file?path=${encodeURIComponent(path)}`;
     const load = () => {
       fetch(url)
         .then(async (r) => {
@@ -322,7 +325,9 @@ export default function EditorTab({ tab }: { tab?: TabSpec } = {}) {
           const content = body.content ?? body.text ?? "";
           if (!cancelled) {
             setState({ kind: "ready", original: content, draft: content });
-            void reportFileOpened(path, isMarkdownPage ? "page" : "file");
+            if (!isPromptsEditorPath(path)) {
+              void reportFileOpened(path, isMarkdownPage ? "page" : "file");
+            }
           }
         })
         .catch((e: Error) => {
@@ -340,7 +345,9 @@ export default function EditorTab({ tab }: { tab?: TabSpec } = {}) {
     if (state.kind !== "ready" || !path) return;
     setState({ kind: "saving", original: state.original, draft: state.draft });
     try {
-      const url = isMarkdownPage ? "/api/page" : "/api/file";
+      const url = isPromptsEditorPath(path)
+        ? "/api/prompts/file"
+        : isMarkdownPage ? "/api/page" : "/api/file";
       const r = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -351,9 +358,11 @@ export default function EditorTab({ tab }: { tab?: TabSpec } = {}) {
         throw new Error(body.error ?? `HTTP ${r.status}`);
       }
       // Re-load to confirm what was written and reset the dirty flag.
-      const rereadUrl = isMarkdownPage
-        ? `/api/page?path=${encodeURIComponent(path)}`
-        : `/api/file?path=${encodeURIComponent(path)}`;
+      const rereadUrl = isPromptsEditorPath(path)
+        ? "/api/prompts/file"
+        : isMarkdownPage
+          ? `/api/page?path=${encodeURIComponent(path)}`
+          : `/api/file?path=${encodeURIComponent(path)}`;
       const reread = await fetch(rereadUrl);
       const body = await reread.json() as { content?: string; text?: string };
       const content = body.content ?? body.text ?? "";
