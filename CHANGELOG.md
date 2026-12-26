@@ -3,6 +3,61 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-26 — v0.44.0
+
+**Migration:** none. Saved prompts live in a new JSONL file in the
+Switch Bay config directory. The first time that file is needed,
+Switch Bay writes a starter copy.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Settings more info links.** Models, Voice, Agents and tools,
+  Workspace, and Thread sharing each have a **more info** link. The
+  link closes Settings, opens a new rail thread, and sends the
+  matching `help` prompt with the model currently chosen in the rail.
+  Those prompts ask for the documentation that matches the installed
+  version. If the help prompt cannot be loaded, the rail shows the
+  error. (#98)
+- **Saved prompts in one JSONL file.** Prompts live in
+  `~/.config/switchbay/prompts.jsonl` on Linux and macOS, and in
+  `%LOCALAPPDATA%\switchbay\config\prompts.jsonl` on Windows.
+  Settings → Sharing → Thread sharing → **Open saved prompts** opens
+  the file in the Editor. Each record is one JSON object with
+  `section`, `name`, and `prompt`. `description` is optional and
+  appears in autocomplete. A line whose first non-space character is
+  `#` is ignored, and so is a blank line. A malformed line is skipped
+  and reported; the other records still load. The starter file
+  includes the Settings help prompts and a commented example of a
+  custom section. (#98)
+- **`/prompts` runs a saved prompt.** Use `/prompts <section> <name>`.
+  After `/prompts `, autocomplete lists sections. After a section, it
+  lists that section's prompts and, when a prompt has variables, the
+  names it needs. Pass values as a comma-separated list in square
+  brackets, in the order the names first appear, for example
+  `/prompts deck latest [alpha,2026-Q3,2026-Q4]`. `{VERSION}`,
+  `{DOCS_TAG}`, `{DOCS_BASE}`, and `{DOCS_BLOB}` are filled from the
+  installed version. (#98)
+- **The rail asks for omitted variables.** If a required variable is
+  left out, the rail asks for the values by name and waits on that
+  thread. The next reply in the same thread fills them and runs the
+  prompt. `/prompts cancel` stops the wait. A reply in another thread
+  does not fill the prompt. A wrong value count is reported, and the
+  prompt is not run with blanks. (#98)
+
+### Changed
+
+- **Thread sharing help is shorter.** Settings → Sharing → Thread
+  sharing now says what sharing is for, that messages and files are
+  encrypted on this machine before they leave, and how to enable it:
+  paste a sync server URL on a shared network, or start your own sync
+  server and share an invite link. Then choose Share on the thread
+  bar. The Switch Bay UI stays on this machine and is not shared.
+  (#98)
+
 ## 2026-12-26 — v0.43.2
 
 **Migration:** the sync server listens on local port `8443` again.
