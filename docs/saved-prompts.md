@@ -10,7 +10,7 @@ The file is `prompts.jsonl` in the Switch Bay config directory:
 - Linux and macOS: `~/.config/switchbay/prompts.jsonl`
 - Windows: `%LOCALAPPDATA%\switchbay\config\prompts.jsonl`
 
-Open it from Settings → Thread sharing → **Open saved prompts**, or
+Open it from Settings → Sharing → Thread sharing → **Open saved prompts**, or
 open `switchbay-config/prompts.jsonl` in the Editor. Saving in the
 Editor writes the config file.
 
