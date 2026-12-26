@@ -3,6 +3,74 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-26 — v0.43.2
+
+**Migration:** the sync server listens on local port `8443` again.
+The documented Docker mapping is `-p 8443:8443`. Tailnet Live Preview
+moves from `8444` to `8769`. If a tailnet preview URL still uses
+`8444`, open the same path on port `8769`. A leftover UI mapping on
+tailnet `8443`, or on a custom `SWITCHBAY_TAILSCALE_UI_PORT`, is
+turned off. When sharing is configured, Switch Bay then publishes the
+sync server on tailnet `8443`.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Changed
+
+- **The local Switch Bay UI stays on `8765` and is never published.**
+  A request whose Host or Origin is this machine's tailnet name is
+  refused. The owner's Live Preview tab keeps using the local
+  `<workspace>.localhost` URL. (#99, #102)
+- **Switch Bay publishes the sync server on tailnet `8443`.**
+  `switchbay sync-server`, `SWITCHBAY_SYNC_PORT`, and the Docker image
+  listen on `8443` unless `--port` says otherwise. When sharing is
+  configured with this machine's tailnet sync URL, Switch Bay publishes
+  tailnet `8443` to local `8443`. It learns this machine's tailnet name
+  from Tailscale when the host variable is not set. A sharing URL for
+  another machine does not publish this machine's sync server. A
+  loopback URL saved in Settings means the sync server is on this
+  computer, and Switch Bay publishes it when this machine's tailnet
+  name can be learned. A loopback URL copied from an invite does not
+  publish. Invites for a thread hosted here carry this machine's
+  tailnet sync URL. A leftover UI mapping on tailnet `8443`, or on a
+  custom `SWITCHBAY_TAILSCALE_UI_PORT`, is turned off. A mapping that
+  points at something else is left in place and reported. Funnel stays
+  refused, and leftover UI mappings are still turned off while Funnel
+  is on. (#99, #102)
+- **Live Preview uses tailnet port `8769`.** Remote preview forwards
+  tailnet `8769` to local `8769`. A collaborator opens
+  `https://<host>.<tailnet>.ts.net:8769/<workspace>/`. A trusted
+  `Tailscale-User-Login` is enough; the first accepted request sets
+  the preview session cookie. The owner copies that link from Live
+  Preview with **Copy tailnet preview link**. If an older preview
+  mapping is still on `8444` and points at the local preview listener,
+  Switch Bay moves it to `8769` when it publishes preview, turns off
+  `8444` only for that preview mapping, and notifies the owner in the
+  rail and the daemon log. A foreign `8444` mapping is left in place.
+  (#99, #102)
+- **Shared threads keep a spare copy of the encrypted log.** While the
+  current relay is online, participants copy the log. One relay assigns
+  message order. If that relay goes offline, Switch Bay fails over only
+  to a standby that is already reachable and already has the log. If
+  no reachable standby exists, a member can ask the others whether
+  someone already running Tailscale for Switch Bay can host the path.
+  A machine that is not running Tailscale ignores the request, and the
+  asker is not told who was skipped. Accepting asks that person to
+  share tailnet access. Switch Bay does not change tailnet policy.
+  Ownership transfer stays a role change and does not move the relay.
+  (#102)
+- **Sharing flow wording and join behaviour.** Settings → Sharing
+  explains that the UI is not shared and shows the tailnet sync URL
+  example. The share panel puts Join near the top, uses clearer
+  invite and role wording, and can copy an invite link. After a
+  successful join, the daemon focuses the new shared thread and the
+  joining user's view updates without a reload. Joining with an
+  invite saves the server URL from the invite when none is set yet.
+  That saved invite URL does not make the joining machine publish a
+  sync server. (#99, #102)
+
 ## 2026-12-22 — v0.43.1
 
 **Migration:** none. A plain repo that already has an untracked

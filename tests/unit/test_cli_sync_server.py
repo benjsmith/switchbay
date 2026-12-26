@@ -42,19 +42,19 @@ def test_sync_server_flags_reach_nested_parser(monkeypatch, tmp_path):
         "sync-server",
         "--http",
         "--host", "127.0.0.1",
-        "--port", "8788",
+        "--port", "8443",
         "--data", str(data),
     ])
     assert rc == 0
     assert seen == {
         "host": "127.0.0.1",
-        "port": 8788,
+        "port": 8443,
         "ssl_context": None,
     }
     assert data.is_dir()
 
 
-def test_sync_server_default_port_is_8788(monkeypatch, tmp_path):
+def test_sync_server_default_port_is_8443(monkeypatch, tmp_path):
     seen: dict[str, object] = {}
 
     def fake_run_app(app, *, host, port, ssl_context, print):  # noqa: A002
@@ -69,10 +69,38 @@ def test_sync_server_default_port_is_8788(monkeypatch, tmp_path):
         "--data", str(tmp_path / "sync-data"),
     ])
     assert rc == 0
-    assert seen["port"] == 8788
-    assert seen["port"] != 8443
+    assert seen["port"] == 8443
+    assert seen["port"] != 8788
     assert seen["port"] != 8765
     assert seen["port"] != 8769
+
+
+def test_sync_server_env_port_and_explicit_port(monkeypatch, tmp_path):
+    seen: dict[str, object] = {}
+
+    def fake_run_app(app, *, host, port, ssl_context, print):  # noqa: A002
+        seen["port"] = port
+
+    monkeypatch.setenv("SWITCHBAY_SYNC_PORT", "9001")
+    monkeypatch.setattr("switchbay.syncserver.cli.web.run_app", fake_run_app)
+    rc = main([
+        "sync-server",
+        "--http",
+        "--host", "127.0.0.1",
+        "--data", str(tmp_path / "sync-data-env"),
+    ])
+    assert rc == 0
+    assert seen["port"] == 9001
+
+    rc = main([
+        "sync-server",
+        "--http",
+        "--host", "127.0.0.1",
+        "--port", "8443",
+        "--data", str(tmp_path / "sync-data-flag"),
+    ])
+    assert rc == 0
+    assert seen["port"] == 8443
 
 
 def test_sync_server_help_through_top_level(capsys):
@@ -117,7 +145,7 @@ def test_module_entry_forwards_sync_server_flags(tmp_path):
     proc = subprocess.run(
         [
             sys.executable, "-m", "switchbay", "sync-server",
-            "--http", "--host", "127.0.0.1", "--port", "8788",
+            "--http", "--host", "127.0.0.1", "--port", "8443",
             "--data", str(tmp_path / "sync-data"),
             "--help",
         ],

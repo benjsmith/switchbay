@@ -60,6 +60,33 @@ class ThreadSync:
         self._transport_url = ""
         self._live: dict[str, PlainHandler] = {}
         self._agent_running: dict[str, str] = {}
+        self.sync_port: int | None = None
+        self.can_host: bool | None = None
+
+    def _can_host(self) -> bool:
+        if self.can_host is not None:
+            return bool(self.can_host)
+        from .relay import running_tailscale_for_switchbay
+        return running_tailscale_for_switchbay()
+
+    def sync_listen_port(self) -> int:
+        if self.sync_port:
+            return int(self.sync_port)
+        from switchbay.tailscale_serve import configured_local_sync_port
+        return configured_local_sync_port()
+
+    def local_replica_url(self) -> str:
+        from .relay import replica_listen_url
+        return replica_listen_url(self.sync_listen_port())
+
+    def public_sync_url(self) -> str:
+        from .hosting import learned_self_host
+        from .relay import tailnet_sync_url
+        return tailnet_sync_url(learned_self_host(), self.sync_listen_port())
+
+    async def _ensure_replica(self) -> str:
+        from .local_replica import ensure_local_replica_server
+        return await ensure_local_replica_server(port=self.sync_listen_port())
 
     @property
     def identity(self) -> Identity:
@@ -82,8 +109,14 @@ class ThreadSync:
         view["shared_threads"] = self.store.shared_count()
         return view
 
-    def configure(self, *, server_url: str | None = None, backend: str | None = None) -> dict[str, Any]:
-        configure(server_url=server_url, backend=backend)
+    def configure(
+        self,
+        *,
+        server_url: str | None = None,
+        backend: str | None = None,
+        origin: str = "settings",
+    ) -> dict[str, Any]:
+        configure(server_url=server_url, backend=backend, origin=origin)
         self._transport = None
         return self.status()
 
@@ -125,6 +158,7 @@ class ThreadSync:
             "linked": self._linked_view(local_thread_id),
             "locals": self._locals_view(local_thread_id),
             "invoke_hint": INVOKE_COST_HINT,
+            "relay": self._relay_view(row["remote_thread_id"], row["server_url"]),
         }
 
     def _link_payload(self, link: dict[str, Any]) -> dict[str, Any]:
@@ -208,6 +242,7 @@ class ThreadSync:
             server_url=view["server_url"],
             role="owner",
             key_epoch=epoch,
+            hosted=True,
         )
         self.store.put_key(remote_id, epoch, key)
         self.store.upsert_member(remote_id, {
@@ -258,10 +293,30 @@ class ThreadSync:
         recipient_id: str = "",
     ) -> dict[str, Any]:
         row = self._require_role(local_thread_id, "owner")
+        from .hosting import invite_server_url, learned_self_host, sharing_origin
+        saved = effective()
+        hosted = bool(row.get("hosted")) or await self._thread_hosted_here(row)
+        if hosted and not row.get("hosted"):
+            self.store.upsert_thread(
+                local_thread_id=row["local_thread_id"],
+                remote_thread_id=row["remote_thread_id"],
+                backend=row["backend"],
+                server_url=row["server_url"],
+                role=row["role"],
+                key_epoch=int(row["key_epoch"]),
+                hosted=True,
+            )
+        advertised = invite_server_url(
+            row["server_url"],
+            saved_url=str(saved.get("server_url") or ""),
+            origin=sharing_origin(saved),
+            self_host=learned_self_host(),
+            hosted=hosted,
+        )
         token = issue_invite(
             self.identity,
             thread_id=row["remote_thread_id"],
-            server_url=row["server_url"],
+            server_url=advertised,
             role=role,
             recipient_id=recipient_id,
         )
@@ -293,7 +348,7 @@ class ThreadSync:
                 raise PolicyLocked("enterprise policy locks the sync server URL")
         saved = effective()
         if server and not saved.get("lock") and not str(saved.get("server_url") or "").strip():
-            configure(server_url=server, backend="e2ee")
+            configure(server_url=server, backend="e2ee", origin="invite")
         transport = await self.transport_for(server or view["server_url"], "e2ee")
         joined = await transport.join(
             token,
@@ -314,6 +369,7 @@ class ThreadSync:
             server_url=server.rstrip("/"),
             role=str(joined.get("role") or parsed.get("role") or "viewer"),
             key_epoch=int(joined.get("epoch") or 1),
+            hosted=False,
         )
         self.store.audit(remote_id, "join", self.identity.member_id, {"role": joined.get("role")})
         await self.pull(local_id)
@@ -489,15 +545,21 @@ class ThreadSync:
         for row in rows:
             transport = await self.transport_for(row["server_url"], row["backend"])
             for item in self.store.outbox(row["remote_thread_id"]):
+                result = None
                 try:
                     result = await transport.push_event(row["remote_thread_id"], item["body"])
                 except SyncOffline as exc:
                     self.store.outbox_fail(item["client_id"], str(exc))
                     raise
-                except SyncDenied as exc:
-                    self.store.outbox_fail(item["client_id"], str(exc))
-                    raise
-                else:
+                except SyncError as exc:
+                    if getattr(exc, "code", "") == "not_relay" and await self._follow_relay(row):
+                        self._transport = None
+                        transport = await self.transport_for(row["server_url"], row["backend"])
+                        result = await transport.push_event(row["remote_thread_id"], item["body"])
+                    else:
+                        self.store.outbox_fail(item["client_id"], str(exc))
+                        raise
+                if result is not None:
                     seq = int(result.get("seq") or 0)
                     self.store.mark_sent(item["client_id"], seq)
                     self.store.outbox_done(item["client_id"])
@@ -511,8 +573,32 @@ class ThreadSync:
         row = self.store.thread_by_local(local_thread_id)
         if row is None:
             return []
-        transport = await self.transport_for(row["server_url"], row["backend"])
-        await self._refresh_members(row, transport)
+        try:
+            transport = await self.transport_for(row["server_url"], row["backend"])
+            await self._refresh_members(row, transport)
+            if hasattr(transport, "relay_view"):
+                view = await transport.relay_view(row["remote_thread_id"])
+                if str(view.get("mode") or "active") != "active" and not str(view.get("relay_url") or "").strip():
+                    raise SyncOffline("the relay is down")
+            if await self._discover_newer_relay(row):
+                row = self.store.thread_by_local(local_thread_id) or row
+                transport = await self.transport_for(row["server_url"], row["backend"])
+            await self._demote_returned_relay(row)
+            state = self.store.relay_state(row["remote_thread_id"]) or {}
+            if state.get("role") == "relay":
+                await self._yield_if_another_relay_won(
+                    row,
+                    str(state.get("host_request_id") or ""),
+                    str(state.get("active_url") or ""),
+                )
+        except SyncOffline:
+            await self._offer_membership_replica(row)
+            if await self._failover_thread(row):
+                row = self.store.thread_by_local(local_thread_id) or row
+                transport = await self.transport_for(row["server_url"], row["backend"])
+                await self._refresh_members(row, transport)
+            else:
+                raise
         if row["role"] == "owner":
             await self._grant_missing(row, transport)
         await self._pull_keys(row, transport)
@@ -549,6 +635,10 @@ class ThreadSync:
                 handler = self._live.get(local_thread_id)
                 if handler is not None:
                     await handler(plain)
+        try:
+            await self.replicate_thread(local_thread_id)
+        except (SyncError, SyncOffline):
+            log.info("replica catch-up skipped for %s", local_thread_id)
         return applied
 
     async def flush_all(self) -> list[dict[str, Any]]:
@@ -562,7 +652,10 @@ class ThreadSync:
                 await self.flush(local_id)
                 applied.extend(await self.pull(local_id))
             except SyncOffline:
-                break
+                row = self.store.thread_by_local(local_id)
+                if row is not None:
+                    await self._failover_thread(row)
+                continue
             except SyncError:
                 log.exception("sync flush failed for %s", row["local_thread_id"])
         return applied
@@ -1116,8 +1209,9 @@ class ThreadSync:
     async def _refresh_members(self, row: dict[str, Any], transport: SyncTransport) -> None:
         try:
             remote = await transport.list_members(row["remote_thread_id"])
-        except SyncDenied:
-            self.store.set_role_epoch(row["remote_thread_id"], role="revoked")
+        except SyncDenied as exc:
+            if getattr(exc, "code", "") == "revoked":
+                self.store.set_role_epoch(row["remote_thread_id"], role="revoked")
             raise
         for member in remote:
             self.store.upsert_member(row["remote_thread_id"], {
@@ -1396,6 +1490,1094 @@ class ThreadSync:
         if sender is None or not sender["sign_pub"]:
             raise SyncError("sender is not a member")
         verify_signature(bytes(sender["sign_pub"]), signed, signature)
+
+    def _relay_view(self, remote_thread_id: str, server_url: str) -> dict[str, Any]:
+        state = self.store.relay_state(remote_thread_id) or {}
+        return {
+            "active_url": state.get("active_url") or server_url,
+            "generation": int(state.get("generation") or 1),
+            "replica_seq": int(state.get("replica_seq") or self.store.replica_seq(remote_thread_id)),
+            "role": state.get("role") or "participant",
+            "standbys": state.get("standbys") or [],
+            "ask_hosts": bool(state.get("ask_hosts")),
+            "host_request_id": state.get("host_request_id") or "",
+            "published": (state.get("role") or "") == "relay",
+        }
+
+    async def replicate_thread(self, local_thread_id: str) -> dict[str, Any]:
+        """Copy the encrypted log while the active relay is reachable."""
+        row = self.store.thread_by_local(local_thread_id)
+        if row is None:
+            return {}
+        transport = await self.transport_for(row["server_url"], row["backend"])
+        events = await transport.fetch_since(row["remote_thread_id"], 0)
+        highest = self.store.put_replica_events(row["remote_thread_id"], events)
+        view = {}
+        if hasattr(transport, "relay_view"):
+            view = await transport.relay_view(row["remote_thread_id"])
+        from .hosting import learned_self_host, sharing_origin, this_machine_hosts_thread
+        from .relay import tailnet_sync_url
+        saved = effective()
+        self_host = learned_self_host()
+        hosts = this_machine_hosts_thread(
+            row["server_url"],
+            saved_url=str(saved.get("server_url") or ""),
+            origin=sharing_origin(saved),
+            self_host=self_host,
+        )
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        role = "relay" if hosts or state.get("role") == "relay" else "replica"
+        # Joining never publishes. A replica stays unpublished until this
+        # machine is the active relay.
+        if role == "replica":
+            role = "replica"
+        standbys = list(view.get("standbys") or [])
+        already_published = hosts or state.get("role") == "relay" or self.store.any_active_relay()
+        if hasattr(transport, "put_host_cap"):
+            from .relay import running_tailscale_for_switchbay
+            await transport.put_host_cap(
+                row["remote_thread_id"],
+                self._can_host(),
+            )
+            if hasattr(transport, "relay_view"):
+                view = await transport.relay_view(row["remote_thread_id"])
+        if self_host and hasattr(transport, "put_member_addr"):
+            # Record this member's own address for later discovery. This
+            # does not publish a replica and is not a failover standby.
+            await transport.put_member_addr(row["remote_thread_id"], self.public_sync_url() or tailnet_sync_url(self_host))
+        if already_published and self_host and row.get("role") == "owner" and hasattr(transport, "put_standby"):
+            # Advertise only when this machine already publishes sync.
+            # Joining alone does not publish and does not advertise.
+            url = tailnet_sync_url(self_host)
+            await transport.put_standby(row["remote_thread_id"], url)
+            if not any(item.get("url") == url for item in standbys):
+                standbys.append({"member_id": self.identity.member_id, "url": url})
+        member_addrs = list(view.get("member_addrs") or [])
+        redirect = str(view.get("relay_url") or "").strip().rstrip("/")
+        generation = int(view.get("generation") or state.get("generation") or 1)
+        if redirect and redirect != str(row["server_url"]).rstrip("/") and generation >= int(state.get("generation") or 1):
+            self.store.set_thread_server_url(row["remote_thread_id"], redirect)
+            row["server_url"] = redirect
+        await self._read_host_requests(row, view)
+        state = self.store.relay_state(row["remote_thread_id"]) or state
+        active_url = row["server_url"]
+        if role == "relay":
+            active_url = self.public_sync_url() or str(state.get("active_url") or "") or active_url
+        self.store.put_relay_state(
+            row["remote_thread_id"],
+            active_url=active_url,
+            generation=int(view.get("generation") or state.get("generation") or 1),
+            replica_seq=highest,
+            role=role,
+            standbys=standbys,
+            host_request_id=state.get("host_request_id"),
+            ask_hosts=bool(state.get("ask_hosts")),
+            member_addrs=member_addrs,
+            host_caps=list(view.get("host_caps") or []) or None,
+            members=list(view.get("members") or []) or None,
+            key_epoch=int(view.get("key_epoch") or row.get("key_epoch") or 1),
+        )
+        self._remember_members(row["remote_thread_id"])
+        return self._relay_view(row["remote_thread_id"], row["server_url"])
+
+    async def _failover_thread(self, row: dict[str, Any]) -> bool:
+        from .relay import failover_plan, probe_relay
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        standbys = list(state.get("standbys") or [])
+        min_seq = max(int(row.get("last_seq") or 0), int(state.get("replica_seq") or 0))
+
+        def factory(url: str):
+            return build(row["backend"], server_url=url, identity=self.identity)
+
+        probes: dict[str, dict[str, Any] | None] = {}
+        for item in standbys:
+            url = str(item.get("url") or "").rstrip("/")
+            if url:
+                probes[url] = await probe_relay(url, row["remote_thread_id"], factory)
+
+        for item in state.get("member_addrs") or []:
+            url = str(item.get("url") or "").rstrip("/")
+            if not url or url in probes:
+                continue
+            info = await probe_relay(url, row["remote_thread_id"], factory)
+            if not info or str(info.get("mode") or "") != "active":
+                continue
+            if int(info.get("generation") or 0) <= int(state.get("generation") or 1):
+                continue
+            if int(info.get("last_seq") or 0) < min_seq:
+                continue
+            self.store.set_thread_server_url(row["remote_thread_id"], url)
+            self.store.put_relay_state(
+                row["remote_thread_id"],
+                active_url=url,
+                generation=int(info.get("generation") or 1),
+                replica_seq=int(state.get("replica_seq") or 0),
+                role="participant",
+                standbys=standbys,
+                ask_hosts=False,
+            )
+            self._transport = None
+            return True
+        plan = failover_plan(
+            active_url=row["server_url"],
+            active_reachable=False,
+            standbys=standbys,
+            min_seq=min_seq,
+            probe=lambda url: probes.get(url.rstrip("/")),
+        )
+        if plan["action"] == "failover":
+            new_url = str(plan["url"])
+            promoted = await self._promote_standby(row, new_url, int(state.get("generation") or 1), min_seq)
+            if promoted is None:
+                return False
+            self.store.set_thread_server_url(row["remote_thread_id"], new_url)
+            role = "relay" if self._url_is_this_machine(new_url) else "participant"
+            self.store.put_relay_state(
+                row["remote_thread_id"],
+                active_url=new_url,
+                generation=int(promoted.get("generation") or state.get("generation") or 1),
+                replica_seq=int(state.get("replica_seq") or 0),
+                role=role,
+                standbys=standbys,
+                ask_hosts=False,
+            )
+            self._transport = None
+            return True
+        await self._collect_host_requests(row, standbys)
+        from .relay import consider_host_request, fallback_request_id, running_tailscale_for_switchbay
+        state = self.store.relay_state(row["remote_thread_id"]) or state
+        if not state.get("host_request_id"):
+            request_id = fallback_request_id(row["remote_thread_id"], int(state.get("generation") or 1))
+            await self._store_local_host_request(row, request_id)
+            state = dict(state)
+            state["host_request_id"] = request_id
+        offer = consider_host_request(running_tailscale=running_tailscale_for_switchbay()) == "offer"
+        self.store.put_relay_state(
+            row["remote_thread_id"],
+            active_url=row["server_url"],
+            generation=int(state.get("generation") or 1),
+            replica_seq=int(state.get("replica_seq") or 0),
+            role=state.get("role") or "participant",
+            standbys=standbys,
+            host_request_id=state.get("host_request_id"),
+            ask_hosts=offer,
+        )
+        return False
+
+    async def ask_members_to_host(self, local_thread_id: str) -> dict[str, Any]:
+        """Ask members of this thread. Skipped machines are not reported."""
+        from .relay import consider_host_request, new_request_id, running_tailscale_for_switchbay, visible_accepts
+        row = self.store.thread_by_local(local_thread_id)
+        if row is None:
+            raise SyncError("thread is not shared")
+        from .relay import fallback_request_id
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        request_id = str(state.get("host_request_id") or "") or fallback_request_id(
+            row["remote_thread_id"], int(state.get("generation") or 1),
+        )
+        targets = [str(row["server_url"])]
+        for item in state.get("standbys") or []:
+            url = str(item.get("url") or "")
+            if url and url not in targets:
+                targets.append(url)
+        try:
+            from .local_replica import ensure_local_replica_server, replica_server_running
+            if replica_server_running():
+                targets.append(await ensure_local_replica_server())
+        except RuntimeError:
+            pass
+        for url in targets:
+            try:
+                transport = build(row["backend"], server_url=url, identity=self.identity)
+                await transport.connect()
+                try:
+                    if hasattr(transport, "put_host_request"):
+                        await transport.put_host_request(row["remote_thread_id"], request_id)
+                finally:
+                    await transport.close()
+            except (SyncError, SyncOffline):
+                continue
+        # Local recipient check happens on each machine. This install
+        # records the ask; it does not learn who ignored it.
+        self.store.put_relay_state(
+            row["remote_thread_id"],
+            active_url=row["server_url"],
+            generation=int(state.get("generation") or 1),
+            replica_seq=int(state.get("replica_seq") or 0),
+            role=state.get("role") or "participant",
+            standbys=state.get("standbys") or [],
+            host_request_id=request_id,
+            ask_hosts=True,
+        )
+        local = consider_host_request(running_tailscale=running_tailscale_for_switchbay())
+        return {
+            "request_id": request_id,
+            "asked": True,
+            "local": local,
+            "accepts": visible_accepts([]),
+        }
+
+    def consider_local_host_request(self) -> str:
+        from .relay import consider_host_request, running_tailscale_for_switchbay
+        return consider_host_request(running_tailscale=running_tailscale_for_switchbay())
+
+    async def accept_hosting(self, local_thread_id: str) -> dict[str, Any]:
+        """Become the relay. The owner is prompted to share tailnet access."""
+        from .hosting import learned_self_host
+        from .local_replica import ensure_local_replica_server
+        from .relay import consider_host_request, running_tailscale_for_switchbay, tailnet_sync_url
+        if consider_host_request(running_tailscale=self._can_host()) != "offer":
+            raise SyncError("this machine is not running Tailscale for Switch Bay")
+        row = self.store.thread_by_local(local_thread_id)
+        if row is None:
+            raise SyncError("thread is not shared")
+        if row.get("role") not in ("owner", "editor"):
+            raise SyncError("only an owner or editor can accept hosting")
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        request_id = str(state.get("host_request_id") or "")
+        if not request_id:
+            raise SyncError("accepting hosting needs a pending host request")
+        replica_seq = self.store.replica_seq(row["remote_thread_id"])
+        if replica_seq < int(row.get("last_seq") or 0):
+            raise SyncError("this replica does not have the full log")
+        self_host = learned_self_host()
+        public = self.public_sync_url()
+        if not public:
+            raise SyncError("this machine has no tailnet sync address")
+        winner = await self._existing_host_winner(row, request_id)
+        if winner and winner != self.identity.member_id:
+            raise SyncError("that host request was already accepted")
+        # Claim on the current relay before promoting. That relay is the
+        # one place every member can still reach while it is up.
+        relay_claimed = False
+        try:
+            current = await self.transport_for(row["server_url"], row["backend"])
+            await self._refresh_members(row, current)
+            if row.get("role") not in ("owner", "editor"):
+                raise SyncError("only an owner or editor can accept hosting")
+            if hasattr(current, "put_host_request"):
+                await current.put_host_request(row["remote_thread_id"], request_id)
+            if hasattr(current, "accept_host_request"):
+                await current.accept_host_request(row["remote_thread_id"], request_id, public)
+            relay_claimed = True
+        except SyncOffline:
+            relay_claimed = False
+        except SyncDenied:
+            self.store.set_role_epoch(row["remote_thread_id"], role="revoked")
+            raise SyncError("a removed member cannot become the relay")
+        except SyncError as exc:
+            if getattr(exc, "code", "") == "revoked":
+                self.store.set_role_epoch(row["remote_thread_id"], role="revoked")
+                raise SyncError("a removed member cannot become the relay") from exc
+            if getattr(exc, "code", "") == "already_accepted" or "already accepted" in str(exc):
+                raise SyncError("that host request was already accepted") from exc
+            raise
+        if not relay_claimed:
+            confirmed = await self._confirm_membership_while_relay_down(row)
+            row = self.store.thread_by_local(local_thread_id) or row
+            if row.get("role") not in ("owner", "editor"):
+                raise SyncError("a removed member cannot become the relay")
+            await self._claim_offline_host(row, request_id, confirmed=confirmed)
+        if not self._holds_snapshot_key(row):
+            raise SyncError("this member does not hold the current thread key")
+        local_url = await self._ensure_replica()
+        await self._seed_local_replica(row, local_url)
+        transport = build(row["backend"], server_url=local_url, identity=self.identity)
+        await transport.connect()
+        try:
+            await transport.put_host_request(row["remote_thread_id"], request_id)
+            state = self.store.relay_state(row["remote_thread_id"]) or {}
+            promoted = await transport.promote_relay(
+                row["remote_thread_id"],
+                generation=int(state.get("generation") or 1),
+                min_seq=int(row.get("last_seq") or 0),
+            )
+        finally:
+            await transport.close()
+        if relay_claimed:
+            try:
+                current = await self.transport_for(row["server_url"], row["backend"])
+                if hasattr(current, "demote_relay"):
+                    await current.demote_relay(row["remote_thread_id"], public)
+            except (SyncError, SyncOffline):
+                pass
+        if request_id and public:
+            local = build(row["backend"], server_url=local_url, identity=self.identity)
+            await local.connect()
+            try:
+                await local.accept_host_request(row["remote_thread_id"], request_id, public)
+            finally:
+                await local.close()
+            for item in state.get("standbys") or []:
+                url = str(item.get("url") or "")
+                if not url:
+                    continue
+                try:
+                    peer = build(row["backend"], server_url=url, identity=self.identity)
+                    await peer.connect()
+                    try:
+                        await peer.accept_host_request(row["remote_thread_id"], request_id, public)
+                    finally:
+                        await peer.close()
+                except (SyncError, SyncOffline):
+                    continue
+        previous = str(row["server_url"] or "").rstrip("/")
+        standbys = list(state.get("standbys") or [])
+        # This install keeps talking to the local listener. Other members
+        # use the tailnet URL.
+        self.store.set_thread_server_url(row["remote_thread_id"], local_url)
+        self.store.put_relay_state(
+            row["remote_thread_id"],
+            active_url=public or local_url,
+            generation=int(promoted.get("generation") or 1),
+            replica_seq=replica_seq,
+            role="relay",
+            standbys=standbys,
+            host_request_id=request_id or None,
+            ask_hosts=False,
+            previous_relay_url=previous if previous != local_url else "",
+        )
+        yielded = await self._yield_if_another_relay_won(row, request_id, public)
+        if yielded:
+            raise SyncError("that host request was already accepted")
+        return {
+            **self.share_view(local_thread_id),
+            "share_tailnet_access": True,
+            "relay_url": public or local_url,
+            "notice": (
+                "Share access to this machine on your tailnet so the other "
+                "members can reach the sync server. Switch Bay does not change "
+                "tailnet policy."
+            ),
+        }
+
+    async def move_relay(self, local_thread_id: str, member_id: str, relay_url: str) -> dict[str, Any]:
+        """Move the relay after confirming the new relay has the log.
+
+        Ownership transfer stays a role change. This only moves message order.
+        """
+        row = self._require_role(local_thread_id, "owner")
+        url = relay_url.strip().rstrip("/")
+        if not url:
+            raise SyncError("choose the new relay URL")
+        transport = build(row["backend"], server_url=url, identity=self.identity)
+        await transport.connect()
+        try:
+            view = await transport.relay_view(row["remote_thread_id"])
+            if int(view.get("last_seq") or 0) < int(row.get("last_seq") or 0):
+                raise SyncError("the new relay does not have the full log")
+            promoted = await transport.promote_relay(
+                row["remote_thread_id"],
+                generation=int(view.get("generation") or 1),
+                min_seq=int(row.get("last_seq") or 0),
+            )
+        finally:
+            await transport.close()
+        try:
+            current = await self.transport_for(row["server_url"], row["backend"])
+            if hasattr(current, "demote_relay"):
+                await current.demote_relay(row["remote_thread_id"], url)
+        except (SyncError, SyncOffline):
+            pass
+        self.store.set_thread_server_url(row["remote_thread_id"], url)
+        self.store.audit(row["remote_thread_id"], "relay", self.identity.member_id, {
+            "member_id": member_id,
+            "url": url,
+        })
+        self.store.put_relay_state(
+            row["remote_thread_id"],
+            active_url=url,
+            generation=int(promoted.get("generation") or 1),
+            replica_seq=int(row.get("last_seq") or 0),
+            role="participant",
+            standbys=(self.store.relay_state(row["remote_thread_id"]) or {}).get("standbys") or [],
+        )
+        self._transport = None
+        return self.share_view(local_thread_id)
+
+    async def _seed_local_replica(self, row: dict[str, Any], local_url: str) -> None:
+        events = self.store.replica_events(row["remote_thread_id"])
+        members = []
+        for member in self.store.members(row["remote_thread_id"]):
+            members.append({
+                "member_id": member["member_id"],
+                "role": member["role"],
+                "sign_pub": b64encode(bytes(member["sign_pub"])) if member.get("sign_pub") else "",
+                "kx_pub": b64encode(bytes(member["kx_pub"])) if member.get("kx_pub") else "",
+                "kind": member.get("kind") or "person",
+                "editor_id": member.get("editor_id") or "",
+                "display_name": member.get("display_name") or "",
+                "status": member.get("status") or "active",
+            })
+        transport = build(row["backend"], server_url=local_url, identity=self.identity)
+        await transport.connect()
+        try:
+            await transport.import_replica(row["remote_thread_id"], {
+                "epoch": int(row["key_epoch"]),
+                "members": members,
+                "events": events,
+                "wraps": await self._replica_wraps(row),
+            })
+        finally:
+            await transport.close()
+
+    def _holds_snapshot_key(self, row: dict[str, Any]) -> bool:
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        epoch = int(state.get("key_epoch") or row.get("key_epoch") or 1)
+        if int(row.get("key_epoch") or 0) < epoch:
+            return False
+        return self.store.get_key(row["remote_thread_id"], epoch) is not None
+
+    async def _offer_membership_replica(self, row: dict[str, Any]) -> None:
+        """Keep membership readable after the relay stops.
+
+        The listener stays a replica. It does not accept posts and it is
+        not published merely because the relay stopped.
+        """
+        if row.get("role") != "owner":
+            return
+        from .local_replica import ensure_local_replica_server
+        try:
+            local_url = await ensure_local_replica_server(port=self.sync_listen_port())
+            await self._seed_local_replica(row, local_url)
+        except (RuntimeError, SyncError, SyncOffline, OSError):
+            return
+
+    def _membership_source_is_current(self, view: dict[str, Any], row: dict[str, Any]) -> bool:
+        """True only for an active relay that is not behind this member's log."""
+        if str(view.get("mode") or "") != "active":
+            return False
+        if int(view.get("last_seq") or 0) < int(row.get("last_seq") or 0):
+            return False
+        if int(view.get("key_epoch") or 0) < int(row.get("key_epoch") or 0):
+            return False
+        return True
+
+    async def _confirm_membership_while_relay_down(self, row: dict[str, Any]) -> bool:
+        """Confirm membership only from the owner or a current active relay.
+
+        A replica or a standby that answers is not proof that membership
+        is current. A stale standby can still list a member who was
+        removed after that standby last copied the log. Any reachable
+        server may still refuse a member it knows was removed.
+        """
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        urls = [str(row.get("server_url") or ""), self.public_sync_url()]
+        urls.extend(str(item.get("url") or "") for item in (state.get("member_addrs") or []))
+        urls.extend(str(item.get("url") or "") for item in (state.get("standbys") or []))
+        seen: set[str] = set()
+        newest_epoch = int(row.get("key_epoch") or 1)
+        newest_members: list[dict[str, Any]] = []
+        confirmed = False
+        for raw in urls:
+            url = str(raw or "").rstrip("/")
+            if not url or url in seen or self._url_is_this_machine(url):
+                continue
+            seen.add(url)
+            try:
+                import asyncio
+                transport = build(row["backend"], server_url=url, identity=self.identity)
+                await asyncio.wait_for(transport.connect(), timeout=1)
+                try:
+                    view = {}
+                    if hasattr(transport, "relay_view"):
+                        view = await transport.relay_view(row["remote_thread_id"])
+                    current = self._membership_source_is_current(view, row)
+                    if current:
+                        await self._refresh_members(row, transport)
+                        await self._pull_keys(row, transport)
+                        epoch = int(view.get("key_epoch") or 0)
+                        if epoch > newest_epoch:
+                            newest_epoch = epoch
+                        if view.get("members"):
+                            newest_members = list(view.get("members") or [])
+                        confirmed = True
+                    else:
+                        # A behind replica cannot confirm membership, but it
+                        # can still deny a member it already knows was removed.
+                        await transport.list_members(row["remote_thread_id"])
+                finally:
+                    await transport.close()
+            except SyncDenied as exc:
+                # A server that does not host this thread answers forbidden.
+                # That is not a removal, and it does not confirm membership.
+                if getattr(exc, "code", "") != "revoked":
+                    continue
+                self.store.set_role_epoch(row["remote_thread_id"], role="revoked")
+                row["role"] = "revoked"
+                raise SyncError("a removed member cannot become the relay") from exc
+            except SyncError as exc:
+                if getattr(exc, "code", "") == "revoked" or "removed" in str(exc):
+                    self.store.set_role_epoch(row["remote_thread_id"], role="revoked")
+                    row["role"] = "revoked"
+                    raise SyncError("a removed member cannot become the relay") from exc
+            except (SyncOffline, TimeoutError, OSError):
+                continue
+        if row.get("role") == "owner":
+            await self._offer_membership_replica(row)
+            confirmed = True
+        if row.get("role") == "revoked":
+            raise SyncError("a removed member cannot become the relay")
+        if newest_members:
+            self.store.put_relay_state(
+                row["remote_thread_id"],
+                active_url=str(state.get("active_url") or row.get("server_url") or ""),
+                generation=int(state.get("generation") or 1),
+                replica_seq=int(state.get("replica_seq") or 0),
+                role=str(state.get("role") or "participant"),
+                members=newest_members,
+                key_epoch=newest_epoch,
+                ask_hosts=bool(state.get("ask_hosts")),
+                host_request_id=str(state.get("host_request_id") or "") or None,
+            )
+        if newest_epoch > int(row.get("key_epoch") or 1) and self.store.get_key(row["remote_thread_id"], newest_epoch) is None:
+            raise SyncError("a removed member cannot become the relay")
+        return confirmed
+
+    async def _claim_offline_host(self, row: dict[str, Any], request_id: str, *, confirmed: bool = True) -> None:
+        """Accept while the relay is down, without needing the new relay yet."""
+        from .relay import host_succession, host_takeover_seconds
+        if row.get("role") not in ("owner", "editor"):
+            raise SyncError("only an owner or editor can accept hosting")
+        if not self._holds_snapshot_key(row):
+            raise SyncError("a removed member cannot become the relay")
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        members = list(state.get("members") or []) or self.store.members(row["remote_thread_id"])
+        epoch = int(state.get("key_epoch") or row.get("key_epoch") or 1)
+        # A snapshot from before a removal still lists the removed member.
+        # Only a member who holds the snapshot epoch may use that snapshot.
+        if int(row.get("key_epoch") or 0) != epoch:
+            raise SyncError("that host request was already accepted")
+        order = host_succession(members, state.get("host_caps") or [])
+        me = self.identity.member_id
+        if me not in order:
+            raise SyncError("a removed member cannot become the relay")
+        earlier = order[:order.index(me)]
+        if not confirmed:
+            # Membership was not confirmed from a source other machines
+            # can reach, or from the owner who holds the current list.
+            raise SyncError("a removed member cannot become the relay")
+        if not earlier:
+            return
+        asked_at = float(state.get("host_asked_at") or 0)
+        delay = host_takeover_seconds()
+        import time
+        if asked_at and (time.time() - asked_at) < delay:
+            raise SyncError("that host request was already accepted")
+        if delay and not asked_at:
+            raise SyncError("that host request was already accepted")
+        copied = await self._copy_earlier_relay_log(row, earlier, state)
+        if copied == "active":
+            raise SyncError("that host request was already accepted")
+        if await self._earlier_relay_accepted(row, request_id, earlier, state):
+            raise SyncError("that host request was already accepted")
+        if not await self._earlier_members_did_not_accept(row, earlier, state):
+            # An unreachable earlier member may already be the relay.
+            # Do not assume they never accepted.
+            raise SyncError("that host request was already accepted")
+
+    async def _earlier_relay_accepted(
+        self,
+        row: dict[str, Any],
+        request_id: str,
+        earlier: list[str],
+        state: dict[str, Any],
+    ) -> bool:
+        """True when a reachable server shows an earlier member already accepted."""
+        urls = [str(row.get("server_url") or "")]
+        urls.extend(str(item.get("url") or "") for item in (state.get("member_addrs") or []))
+        urls.extend(str(item.get("url") or "") for item in (state.get("standbys") or []))
+        seen: set[str] = set()
+        for raw in urls:
+            url = str(raw or "").rstrip("/")
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            try:
+                import asyncio
+                transport = build(row["backend"], server_url=url, identity=self.identity)
+                await asyncio.wait_for(transport.connect(), timeout=1)
+                try:
+                    view = await transport.relay_view(row["remote_thread_id"])
+                finally:
+                    await transport.close()
+            except (SyncError, SyncOffline, TimeoutError, OSError):
+                continue
+            if str(view.get("mode") or "") == "active" and int(view.get("generation") or 1) > int(state.get("generation") or 1):
+                return True
+            for item in view.get("host_accepts") or []:
+                if str(item.get("request_id") or "") == request_id and str(item.get("member_id") or "") in earlier:
+                    return True
+        return False
+
+    async def _earlier_members_did_not_accept(
+        self, row: dict[str, Any], earlier: list[str], state: dict[str, Any],
+    ) -> bool:
+        """True only when every earlier member is known not to be hosting."""
+        unable = {
+            str(item.get("member_id") or "")
+            for item in (state.get("host_caps") or [])
+            if not item.get("capable")
+        }
+        pending = {member_id for member_id in earlier if member_id not in unable}
+        if not pending:
+            return True
+        for item in state.get("member_addrs") or []:
+            member_id = str(item.get("member_id") or "")
+            if member_id not in pending:
+                continue
+            url = str(item.get("url") or "").rstrip("/")
+            if not url:
+                continue
+            try:
+                import asyncio
+                transport = build(row["backend"], server_url=url, identity=self.identity)
+                await asyncio.wait_for(transport.connect(), timeout=1)
+                try:
+                    view = await transport.relay_view(row["remote_thread_id"])
+                finally:
+                    await transport.close()
+            except (SyncError, SyncOffline, TimeoutError, OSError):
+                continue
+            if int(view.get("last_seq") or 0) < int(row.get("last_seq") or 0):
+                continue
+            if int(view.get("key_epoch") or 0) < int(row.get("key_epoch") or 0):
+                continue
+            if str(view.get("mode") or "") == "active":
+                return False
+            accepts = view.get("host_accepts")
+            if not isinstance(accepts, list):
+                continue
+            if any(str(item.get("member_id") or "") == member_id for item in accepts):
+                return False
+            pending.discard(member_id)
+        return not pending
+
+    async def _copy_earlier_relay_log(
+        self,
+        row: dict[str, Any],
+        earlier: list[str],
+        state: dict[str, Any],
+    ) -> str:
+        """Copy a reachable earlier relay. Return active, copied, or unreachable."""
+        saw_reachable = False
+        for item in state.get("member_addrs") or []:
+            if str(item.get("member_id") or "") not in earlier:
+                continue
+            url = str(item.get("url") or "").rstrip("/")
+            if not url:
+                continue
+            try:
+                import asyncio
+                transport = build(row["backend"], server_url=url, identity=self.identity)
+                await asyncio.wait_for(transport.connect(), timeout=1)
+                try:
+                    view = await transport.relay_view(row["remote_thread_id"])
+                    events = await transport.fetch_since(row["remote_thread_id"], 0)
+                finally:
+                    await transport.close()
+            except (SyncError, SyncOffline, TimeoutError, OSError):
+                continue
+            saw_reachable = True
+            self.store.put_replica_events(row["remote_thread_id"], events)
+            if str(view.get("mode") or "") == "active":
+                self.store.set_thread_server_url(row["remote_thread_id"], url)
+                return "active"
+        return "copied" if saw_reachable else "unreachable"
+
+    async def _yield_if_another_relay_won(
+        self, row: dict[str, Any], request_id: str, public: str,
+    ) -> bool:
+        """If another published relay won this request, step down."""
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        my_gen = int(state.get("generation") or 1)
+        my_id = self.identity.member_id
+        winner_id = my_id
+        winner_gen = my_gen
+        winner_url = ""
+        for item in state.get("member_addrs") or []:
+            url = str(item.get("url") or "").rstrip("/")
+            if not url or url == str(public or "").rstrip("/") or self._url_is_this_machine(url):
+                continue
+            try:
+                transport = build(row["backend"], server_url=url, identity=self.identity)
+                await transport.connect()
+                try:
+                    view = await transport.relay_view(row["remote_thread_id"])
+                finally:
+                    await transport.close()
+            except (SyncError, SyncOffline):
+                continue
+            if str(view.get("mode") or "") != "active":
+                continue
+            gen = int(view.get("generation") or 1)
+            acceptor = ""
+            for accept in view.get("host_accepts") or []:
+                if not request_id or str(accept.get("request_id") or "") == request_id:
+                    acceptor = str(accept.get("member_id") or "")
+                    break
+            if not acceptor:
+                acceptor = str(item.get("member_id") or "")
+            better = gen > winner_gen or (gen == winner_gen and acceptor and acceptor < winner_id)
+            if better:
+                winner_id = acceptor or winner_id
+                winner_gen = gen
+                winner_url = url
+        if not winner_url or winner_id == my_id:
+            return False
+        local_url = self.local_replica_url()
+        try:
+            local = build(row["backend"], server_url=local_url, identity=self.identity)
+            await local.connect()
+            try:
+                # Step this relay down to the acceptance URL recorded here.
+                # Other members follow the winner from the winner's address.
+                await local.demote_relay(row["remote_thread_id"], public or winner_url)
+            finally:
+                await local.close()
+        except (SyncError, SyncOffline):
+            pass
+        self.store.set_thread_server_url(row["remote_thread_id"], winner_url)
+        self.store.put_relay_state(
+            row["remote_thread_id"],
+            active_url=winner_url,
+            generation=winner_gen,
+            replica_seq=int(state.get("replica_seq") or 0),
+            role="participant",
+            standbys=state.get("standbys") or [],
+            host_request_id=request_id or None,
+            ask_hosts=False,
+            previous_relay_url=str(state.get("previous_relay_url") or ""),
+        )
+        self._transport = None
+        return True
+
+    async def _demote_returned_relay(self, row: dict[str, Any]) -> None:
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        if state.get("role") != "relay":
+            return
+        public = str(state.get("active_url") or "")
+        request_id = str(state.get("host_request_id") or "")
+        if not public or not request_id:
+            return
+        targets = [str(state.get("previous_relay_url") or "")]
+        targets.extend(str(item.get("url") or "") for item in (state.get("standbys") or []))
+        seen: set[str] = set()
+        for raw in targets:
+            url = str(raw or "").rstrip("/")
+            if not url or url in seen or self._url_is_this_machine(url):
+                continue
+            seen.add(url)
+            try:
+                peer = build(row["backend"], server_url=url, identity=self.identity)
+                await peer.connect()
+                try:
+                    view = await peer.relay_view(row["remote_thread_id"])
+                    if str(view.get("mode") or "") != "active":
+                        continue
+                    if int(view.get("generation") or 1) >= int(state.get("generation") or 1):
+                        continue
+                    await peer.put_host_request(row["remote_thread_id"], request_id)
+                    await peer.accept_host_request(row["remote_thread_id"], request_id, public)
+                    await peer.demote_relay(row["remote_thread_id"], public)
+                finally:
+                    await peer.close()
+            except (SyncError, SyncOffline):
+                continue
+
+    async def _discover_newer_relay(self, row: dict[str, Any]) -> bool:
+        """Follow a newer active relay, and demote a returned old relay."""
+        from .relay import probe_relay
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        try:
+            transport = await self.transport_for(row["server_url"], row["backend"])
+            view = await transport.relay_view(row["remote_thread_id"])
+        except (SyncError, SyncOffline):
+            return False
+        current_gen = int(view.get("generation") or state.get("generation") or 1)
+
+        def factory(url: str):
+            return build(row["backend"], server_url=url, identity=self.identity)
+
+        for item in state.get("member_addrs") or []:
+            url = str(item.get("url") or "").rstrip("/")
+            if not url or url == str(row["server_url"]).rstrip("/"):
+                continue
+            info = await probe_relay(url, row["remote_thread_id"], factory)
+            if not info or str(info.get("mode") or "") != "active":
+                continue
+            if int(info.get("generation") or 0) <= current_gen:
+                continue
+            try:
+                if hasattr(transport, "demote_relay"):
+                    await transport.demote_relay(row["remote_thread_id"], url)
+            except (SyncError, SyncOffline):
+                pass
+            self.store.set_thread_server_url(row["remote_thread_id"], url)
+            row["server_url"] = url
+            self._transport = None
+            return True
+        return False
+
+    async def _follow_relay(self, row: dict[str, Any]) -> bool:
+        try:
+            transport = await self.transport_for(row["server_url"], row["backend"])
+            view = await transport.relay_view(row["remote_thread_id"])
+        except (SyncError, SyncOffline):
+            return await self._failover_thread(row)
+        redirect = str(view.get("relay_url") or "").strip().rstrip("/")
+        if not redirect:
+            return False
+        if self._url_is_this_machine(redirect):
+            from .relay import replica_listen_url
+            redirect = replica_listen_url(self.sync_listen_port())
+        self.store.set_thread_server_url(row["remote_thread_id"], redirect)
+        row["server_url"] = redirect
+        self._transport = None
+        return True
+
+    async def _thread_hosted_here(self, row: dict[str, Any]) -> bool:
+        """Recover hosting for threads shared before the hosted flag existed."""
+        from .hosting import is_loopback_url, learned_self_host, tailnet_host
+        from .local_replica import local_sync_healthy
+        from switchbay.tailscale_serve import configured_local_sync_port
+        self_host = learned_self_host()
+        if self_host and tailnet_host(row["server_url"]) == self_host:
+            return True
+        if not is_loopback_url(row["server_url"]):
+            return False
+        port = configured_local_sync_port()
+        if not await local_sync_healthy(port):
+            return False
+        try:
+            transport = build(
+                row["backend"],
+                server_url=f"http://127.0.0.1:{port}",
+                identity=self.identity,
+            )
+            await transport.connect()
+            try:
+                view = await transport.relay_view(row["remote_thread_id"])
+            finally:
+                await transport.close()
+        except (SyncError, SyncOffline):
+            return False
+        return str(view.get("mode") or "") == "active"
+
+    def _url_is_this_machine(self, url: str) -> bool:
+        from .hosting import is_loopback_url, learned_self_host, tailnet_host
+        if is_loopback_url(url):
+            from .hosting import url_port
+            return url_port(url) == self.sync_listen_port()
+        self_host = learned_self_host()
+        return bool(self_host and tailnet_host(url) == self_host)
+
+    async def _promote_standby(
+        self,
+        row: dict[str, Any],
+        url: str,
+        generation: int,
+        min_seq: int,
+    ) -> dict[str, Any] | None:
+        target = url
+        if self._url_is_this_machine(url):
+            from .local_replica import ensure_local_replica_server
+            try:
+                target = await ensure_local_replica_server()
+                await self._seed_local_replica(row, target)
+            except RuntimeError:
+                target = url
+        transport = build(row["backend"], server_url=target, identity=self.identity)
+        await transport.connect()
+        try:
+            view = await transport.relay_view(row["remote_thread_id"])
+            if not self._standby_membership_matches(row["remote_thread_id"], await transport.list_members(row["remote_thread_id"])):
+                return None
+            if str(view.get("mode") or "") == "active":
+                # An already-active candidate is trusted only when it is
+                # newer than the relay we lost and its members still match.
+                if int(view.get("generation") or 0) <= int(generation):
+                    return None
+                if int(view.get("last_seq") or 0) < min_seq:
+                    return None
+                return view
+            if int(view.get("last_seq") or 0) < min_seq:
+                return None
+            return await transport.promote_relay(
+                row["remote_thread_id"], generation=generation, min_seq=min_seq,
+            )
+        except (SyncError, SyncOffline):
+            return None
+        finally:
+            await transport.close()
+
+    async def _read_host_requests(self, row: dict[str, Any], view: dict[str, Any]) -> None:
+        from .relay import consider_host_request, running_tailscale_for_switchbay
+        requests = list(view.get("host_requests") or [])
+        accepts = list(view.get("host_accepts") or [])
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        if accepts:
+            latest = accepts[-1]
+            new_url = str(latest.get("url") or "")
+            if new_url and new_url != str(row["server_url"]).rstrip("/"):
+                local = new_url
+                if self._url_is_this_machine(new_url):
+                    from .relay import replica_listen_url
+                    local = replica_listen_url(self.sync_listen_port())
+                self.store.set_thread_server_url(row["remote_thread_id"], local)
+        if not requests:
+            return
+        request_id = str(requests[-1].get("request_id") or "")
+        decision = consider_host_request(running_tailscale=running_tailscale_for_switchbay())
+        self.store.put_relay_state(
+            row["remote_thread_id"],
+            active_url=state.get("active_url") or row["server_url"],
+            generation=int(state.get("generation") or 1),
+            replica_seq=int(state.get("replica_seq") or 0),
+            role=state.get("role") or "participant",
+            standbys=state.get("standbys") or [],
+            host_request_id=request_id,
+            ask_hosts=decision == "offer",
+        )
+
+    async def _replica_wraps(self, row: dict[str, Any]) -> list[dict[str, Any]]:
+        try:
+            transport = await self.transport_for(row["server_url"], row["backend"])
+            if row.get("role") == "owner" and hasattr(transport, "all_wraps"):
+                try:
+                    return await transport.all_wraps(row["remote_thread_id"])
+                except (SyncError, SyncOffline):
+                    pass
+            if hasattr(transport, "get_wraps"):
+                rows = await transport.get_wraps(row["remote_thread_id"])
+                return [
+                    {
+                        "epoch": item.get("epoch"),
+                        "member_id": self.identity.member_id,
+                        "wrap": item.get("wrap"),
+                    }
+                    for item in rows
+                ]
+        except (SyncError, SyncOffline):
+            pass
+        return self._local_wraps(row)
+
+    def _local_wraps(self, row: dict[str, Any]) -> list[dict[str, Any]]:
+        epoch = int(row["key_epoch"])
+        key = self.store.get_key(row["remote_thread_id"], epoch)
+        if key is None:
+            return []
+        wraps = []
+        for member in self.store.members(row["remote_thread_id"]):
+            if not member.get("kx_pub") or member.get("status") != "active":
+                continue
+            wraps.append({
+                "epoch": epoch,
+                "member_id": member["member_id"],
+                "wrap": self._wrap(
+                    key, row["remote_thread_id"], epoch, member["member_id"], bytes(member["kx_pub"]),
+                ),
+            })
+        return wraps
+
+    def _remember_members(self, remote_thread_id: str) -> None:
+        return
+
+    def _standby_membership_matches(self, remote_thread_id: str, remote_members: list[dict[str, Any]]) -> bool:
+        local = {
+            str(member["member_id"]): (str(member["role"]), str(member["status"]))
+            for member in self.store.members(remote_thread_id)
+        }
+        remote = {
+            str(member.get("member_id") or ""): (
+                str(member.get("role") or ""),
+                str(member.get("status") or ""),
+            )
+            for member in remote_members
+        }
+        return bool(local) and local == remote
+
+    async def _collect_host_requests(self, row: dict[str, Any], standbys: list[dict[str, Any]]) -> None:
+        urls = [str(item.get("url") or "") for item in standbys]
+        try:
+            from .local_replica import replica_server_running
+            from .relay import replica_listen_url
+            if replica_server_running():
+                urls.append(replica_listen_url())
+        except Exception:  # noqa: BLE001
+            pass
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        for item in state.get("member_addrs") or []:
+            urls.append(str(item.get("url") or ""))
+        for url in urls:
+            if not url:
+                continue
+            try:
+                transport = build(row["backend"], server_url=url, identity=self.identity)
+                await transport.connect()
+                try:
+                    view = await transport.relay_view(row["remote_thread_id"])
+                finally:
+                    await transport.close()
+            except (SyncError, SyncOffline):
+                continue
+            if view.get("host_requests") or view.get("host_accepts"):
+                await self._read_host_requests(row, view)
+                return
+
+    async def _store_local_host_request(self, row: dict[str, Any], request_id: str) -> None:
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        self.store.put_relay_state(
+            row["remote_thread_id"],
+            active_url=state.get("active_url") or row["server_url"],
+            generation=int(state.get("generation") or 1),
+            replica_seq=int(state.get("replica_seq") or 0),
+            role=state.get("role") or "participant",
+            standbys=state.get("standbys") or [],
+            host_request_id=request_id,
+            ask_hosts=bool(state.get("ask_hosts")),
+        )
+        try:
+            from .local_replica import ensure_local_replica_server
+            local_url = await ensure_local_replica_server()
+            await self._seed_local_replica(row, local_url)
+            transport = build(row["backend"], server_url=local_url, identity=self.identity)
+            await transport.connect()
+            try:
+                await transport.put_host_request(row["remote_thread_id"], request_id)
+            finally:
+                await transport.close()
+        except (RuntimeError, SyncError, SyncOffline):
+            pass
+
+    async def _existing_host_winner(self, row: dict[str, Any], request_id: str) -> str:
+        state = self.store.relay_state(row["remote_thread_id"]) or {}
+        urls = [str(row.get("server_url") or "")]
+        urls.extend(str(item.get("url") or "") for item in (state.get("member_addrs") or []))
+        urls.extend(str(item.get("url") or "") for item in (state.get("standbys") or []))
+        try:
+            from .local_replica import replica_server_running
+            if replica_server_running() and self.local_replica_url() not in urls:
+                urls.append(self.local_replica_url())
+        except Exception:  # noqa: BLE001
+            pass
+        for url in urls:
+            if not url:
+                continue
+            try:
+                import asyncio
+                transport = build(row["backend"], server_url=url, identity=self.identity)
+                await asyncio.wait_for(transport.connect(), timeout=1)
+                try:
+                    view = await transport.relay_view(row["remote_thread_id"])
+                finally:
+                    await transport.close()
+            except (SyncError, SyncOffline, TimeoutError, OSError):
+                continue
+            for item in view.get("host_accepts") or []:
+                if str(item.get("request_id") or "") == request_id and item.get("member_id"):
+                    return str(item["member_id"])
+        return ""
 
     def _wrap(self, key: bytes, thread_id: str, epoch: int, recipient_id: str, recipient_pub: bytes) -> str:
         return b64encode(wrap_thread_key(

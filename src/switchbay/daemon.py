@@ -828,7 +828,9 @@ from .httpapi.thread_sync import (
     _sharing_ready,
     _slot,
     handle_add,
+    handle_accept_host,
     handle_agents,
+    handle_ask_hosts,
     handle_audit,
     handle_auto_post,
     handle_directory,
@@ -839,6 +841,7 @@ from .httpapi.thread_sync import (
     handle_invite,
     handle_join,
     handle_merge,
+    handle_move_relay,
     handle_presence,
     handle_pull,
     handle_remove,
@@ -1325,6 +1328,8 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     app.on_response_prepare.append(_harden_response)
     app["workspace"] = workspace
     app["tailscale_serve"] = ts
+    app["tailscale_runtime"] = tailscale if isinstance(tailscale, TailscaleServeConfig) else None
+    app["tailscale_notices"] = list(getattr(tailscale, "notices", ()) or ())
     attach_preview_runtime(app, preview_port=preview_port, tailscale=ts)
     app["ws_clients"] = set()
     app["terminals"] = {}
@@ -2371,6 +2376,9 @@ def run(
             daemon_port=port,
             local_preview_port=configured_preview_port(),
         )
+        if tailscale is not None:
+            for notice in tailscale.notices:
+                log.warning(notice)
     except TailscaleServeError as exc:
         print(str(exc))
         return 2
@@ -2391,8 +2399,11 @@ def run(
     except KeyboardInterrupt:
         pass
     finally:
-        if tailscale is not None and tailscale.active:
+        current = app.get("tailscale_runtime") if "app" in locals() else tailscale
+        if current is None:
+            current = tailscale
+        if current is not None and getattr(current, "published", False):
             from .tailscale_serve import deactivate_tailscale_serve
-            deactivate_tailscale_serve(tailscale)
+            deactivate_tailscale_serve(current)
         service.clear_daemon_pid()
     return 0
