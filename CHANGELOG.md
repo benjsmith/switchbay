@@ -3,6 +3,31 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-29 — v0.46.0
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **RCA desk.** Engineer includes an RCA desk. `/rca` starts an
+  investigation that gathers observations, proposes causes, checks a
+  cause against the evidence, and writes the findings. `/rca` has its
+  own tool palette. When the brief needs a paper, a vendor note, or a
+  public incident write-up, the desk can use Research to search and
+  fetch those sources. (#109)
+- **Science hides.** Scientist hides the Table tab, Live Preview, and
+  the Code desk. Overview does not offer Start Preview. A literature
+  review on `/research` searches papers. (#109)
+- **Assistant stays on Zen.** Assistant locks the Zen layout. The
+  Power/Zen toggle stays off, the right pane shows Agents and Chat,
+  and the walkthrough stays on Zen. Settings keep Sharing and hide
+  packs, MCP servers, the Pi harness, wiki health detail, and comms
+  streams. (#109)
+
 ## 2026-12-29 — v0.45.1
 
 **Migration:** none.
