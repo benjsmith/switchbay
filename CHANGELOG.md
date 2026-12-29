@@ -35,7 +35,7 @@ Works with curiosity-engine v1.11.2
 - **Settings modal actions stay visible.** Cancel, Save, and the
   Global Yes/No row stay on screen at 1440×900. (#107)
 - **Atlas fits on first render.** Atlas fits its nodes when the canvas
-  first has a size, and the grey edge vignette is softer. (#107)
+  first has a size, and the grey edge vignette is removed. (#107)
 
 ## 2026-12-29 — v0.45.0
 
