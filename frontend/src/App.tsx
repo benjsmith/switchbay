@@ -51,7 +51,7 @@ import { SelectionProvider } from "./selection/SelectionContext";
 import "./palette.css";    // theme vars + wiki-type palette + shared markdown view
 import { refreshEmbedSettings, useCeGraph } from "./widgets/embed/useProxiedSkillEmbeds";
 import { dropWikiHealthEntries, shouldFetchWikiHealthPending, wikiIsOff } from "./lib/wikiMode";
-import { defaultLandingTabId } from "./lib/overview";
+import { defaultLandingTabId, landingTabOnProfileSwitch } from "./lib/overview";
 import { FULL_PRODUCT, graphAllowed } from "./product/productTheme";
 import { applyTypePalette } from "./product/applyTypePalette";
 import { applyMetaOntologyChrome } from "./widgets/embed/metaOntologyChrome";
@@ -566,7 +566,7 @@ export default function App() {
   // A profile switch keeps the current tab when it is still visible, so
   // Coder stayed on Editor until reload. Apply that profile's landing tab.
   const landedProductRef = useRef<string | null>(null);
-  const pendingLandingRef = useRef<string | null>(null);
+  const pendingLandingRef = useRef<{ previousId: string; nextId: string } | null>(null);
   useEffect(() => {
     if (!product.id) return;
     if (landedProductRef.current === null) {
@@ -574,13 +574,22 @@ export default function App() {
       return;
     }
     if (landedProductRef.current !== product.id) {
+      pendingLandingRef.current = {
+        previousId: landedProductRef.current,
+        nextId: product.id,
+      };
       landedProductRef.current = product.id;
-      pendingLandingRef.current = product.id;
     }
-    if (pendingLandingRef.current !== product.id) return;
+    const pending = pendingLandingRef.current;
+    if (!pending || pending.nextId !== product.id) return;
     if (popoutBind) return;
-    const landing = defaultLandingTabId({ ...mode, product });
-    if (landing && visibleTabs.some((tab) => tab.id === landing)) {
+    const landing = landingTabOnProfileSwitch(
+      pending.previousId,
+      pending.nextId,
+      { ...mode, product },
+      visibleTabs.map((tab) => tab.id),
+    );
+    if (landing) {
       setActiveTab(landing);
       pendingLandingRef.current = null;
     }

@@ -32,6 +32,19 @@ export function editorEmptyHint(tabs: Array<{ id?: string; kind?: string }> | nu
   return "Pick a page in the Browser to edit it here.";
 }
 
+/** Tab to open after a profile switch, once that tab is visible. */
+export function landingTabOnProfileSwitch(
+  previousId: string | null,
+  nextId: string,
+  mode: OverviewMode | null | undefined,
+  visibleTabIds: string[],
+): string | null {
+  if (!previousId || !nextId || previousId === nextId) return null;
+  const landing = defaultLandingTabId(mode);
+  if (landing && visibleTabIds.includes(landing)) return landing;
+  return null;
+}
+
 export function defaultLandingTabId(mode: OverviewMode | null | undefined): string | null {
   const tabs = Array.isArray(mode?.tabs) ? mode.tabs : [];
   const landing = mode?.product?.landing_tab ?? mode?.product?.defaults?.landing_tab;

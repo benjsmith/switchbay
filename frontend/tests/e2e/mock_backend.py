@@ -176,7 +176,7 @@ _PRODUCTS = {
         "id": "coding", "display_name": "Coder",
         "color": {"light": "#2b6f9e", "dark": "#7eb6dc"},
         "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M8.4 7.2 4.2 12l4.2 4.8" stroke="currentColor" stroke-width="1.6"/></svg>',
-        "defaults": {"ui_mode": "power", "ui_mode_lock": False, "graph": False, "landing_tab": "overview"},
+        "defaults": {"ui_mode": "power", "ui_mode_lock": False, "graph": False, "landing_tab": "agents"},
         "tabs": {"show": ["overview", "live-preview", "projects", "agents"], "hide": ["graph"]},
         "desks": {"emphasize": ["code", "auto"], "hide": []},
         "settings": {"hide": []},
@@ -866,7 +866,21 @@ _CE_EMBED_STUB = """
             var list = el.querySelector('#sidebar-list');
             if (list) list.innerHTML = '<div class="sidebar-row" data-id="p1">Page one</div>';
           },
-          mountCanvas: function () { live = true; },
+          mountCanvas: function (el) {
+            live = true;
+            var graph = (el && el.querySelector && el.querySelector('#graph')) || el;
+            if (!graph) return;
+            graph.innerHTML = '<svg viewBox="0,0,0,0" width="100%" height="100%"></svg>';
+            function measure() {
+              var svg = graph.querySelector('svg');
+              if (!svg) return;
+              var box = svg.getBoundingClientRect();
+              if (box.width < 2 || box.height < 2) return;
+              svg.setAttribute('viewBox', (-box.width / 2) + ',' + (-box.height / 2) + ',' + box.width + ',' + box.height);
+            }
+            window.addEventListener('resize', measure);
+            measure();
+          },
           unmountCanvas: function (o) { if (o && o.destroy) live = false; },
           isCanvasLive: function () { return live; },
           revalidate: function () {},

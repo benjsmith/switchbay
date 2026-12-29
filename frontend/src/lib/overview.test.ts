@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   defaultLandingTabId,
   editorEmptyHint,
+  landingTabOnProfileSwitch,
   editorExternalConfigured,
   overviewWikiLabel,
   previewStartHint,
@@ -61,6 +62,27 @@ test("Coder lands on Live Preview when that tab is configured", () => {
     ],
   };
   assert.equal(defaultLandingTabId(mode), "live-preview");
+});
+
+test("a profile switch lands on the configured tab once it is visible", () => {
+  const mode = {
+    workspace_kind: "wiki" as const,
+    wiki: { enabled: true },
+    product: { landing_tab: "live-preview" },
+    tabs: [
+      { id: "editor", kind: "markdown" },
+      { id: "live-preview", kind: "live-preview" },
+    ],
+  };
+  assert.equal(landingTabOnProfileSwitch("full", "coding", mode, ["editor"]), null);
+  assert.equal(
+    landingTabOnProfileSwitch("full", "coding", mode, ["editor", "live-preview"]),
+    "live-preview",
+  );
+  assert.equal(
+    landingTabOnProfileSwitch("coding", "coding", mode, ["editor", "live-preview"]),
+    null,
+  );
 });
 
 test("editor empty hint mentions Graph only when that tab is visible", () => {
