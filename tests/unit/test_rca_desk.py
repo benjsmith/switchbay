@@ -211,6 +211,34 @@ async def test_short_rca_brief_plans_the_investigation_family(tmp_path: Path, mo
 
 
 @pytest.mark.asyncio
+async def test_rca_outside_source_brief_plans_research(tmp_path: Path, monkeypatch):
+    from switchbay import daemon
+
+    text = "why checkout latency rose after the vendor note"
+    executed = await _capture_plan(monkeypatch, text, command="rca", task_kind="rca")
+    app = {
+        "workspace": tmp_path, "runs": {}, "run_ws": {}, "ws_clients": set(),
+        "thread_id": "th", "thread_kind": "structured-agent",
+    }
+    rid = await daemon._dispatch_auto(
+        app, None, text,
+        workspace_override=tmp_path,
+        provider_override="grok_build",
+        model_override="grok-4.7",
+        command="rca",
+        task_kind="rca",
+    )
+    assert rid
+    assert executed
+    roles = [n.role for n in executed[0].nodes]
+    assert roles == [RESEARCH_ID, *RCA_FAMILY]
+    by_role = {n.role: n for n in executed[0].nodes}
+    assert "research_search" in by_role[RESEARCH_ID].tools
+    assert "research_fetch" in by_role[RESEARCH_ID].tools
+    assert by_role[RCA_GATHER_ID].dependencies == [f"pkg-{RESEARCH_ID}"]
+
+
+@pytest.mark.asyncio
 async def test_short_auto_diagnostic_plans_the_rca_family(tmp_path: Path, monkeypatch):
     from switchbay import daemon
 

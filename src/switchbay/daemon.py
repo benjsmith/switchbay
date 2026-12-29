@@ -396,6 +396,7 @@ from .httpapi.run_registry import (
 )
 
 from .httpapi.desk_runtime import (
+    science_research_prompt,
     _desk_spec,
     _desk_spec_from_id,
     _desk_slash_verb,
