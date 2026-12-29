@@ -109,6 +109,11 @@ export function applyMetaOntologyChrome(root: ParentNode, data: unknown): void {
     textEl.textContent = change.label;
     textEl.dataset.metaLabel = "1";
     if (change.description) row.setAttribute("title", change.description);
+    const dot = row.querySelector(".dot");
+    if (dot instanceof HTMLElement && change.color) {
+      dot.style.background = change.color;
+      dot.dataset.metaColor = "1";
+    }
   }
   const reset = panel.querySelector("#label-types-reset");
   for (const extra of plan.add) {
@@ -204,11 +209,17 @@ function stringList(raw: unknown): string[] | undefined {
 }
 
 function paletteColorOf(data: unknown, type: string): string | undefined {
-  if (!data || typeof data !== "object" || !("palette" in data)) return undefined;
-  const raw = (data as { palette?: unknown }).palette;
-  if (!raw || typeof raw !== "object") return undefined;
-  const color = (raw as Record<string, unknown>)[type];
-  return typeof color === "string" && color.trim() ? color.trim() : undefined;
+  if (!data || typeof data !== "object") return undefined;
+  const rec = data as { palette?: unknown; paletteLight?: unknown; paletteDark?: unknown };
+  const doc = typeof document !== "undefined" ? document : null;
+  const theme = doc?.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+  const themed = theme === "light" ? rec.paletteLight : rec.paletteDark;
+  for (const raw of [themed, rec.palette]) {
+    if (!raw || typeof raw !== "object") continue;
+    const color = (raw as Record<string, unknown>)[type];
+    if (typeof color === "string" && color.trim()) return color.trim();
+  }
+  return undefined;
 }
 
 function applyPaletteVars(root: ParentNode, data: unknown): void {

@@ -11,6 +11,8 @@ import { useSelection } from "../../selection/SelectionContext";
 import { useTabs } from "../../center/TabsContext";
 import { openUploadVaultDialog } from "../../lib/uploadVault.ts";
 import { applyMetaOntologyChrome } from "./metaOntologyChrome.ts";
+import { applyTypePalette } from "../../product/applyTypePalette.ts";
+import { fitAtlasIfReady, remeasureClassicGraph } from "./classicGraphSize.ts";
 
 /**
  * Graph = Curiosity Engine's own viewer (atlas/classic canvas, search,
@@ -108,6 +110,15 @@ export default function CeAtlasEmbed({ showAddFile, suppressDocModal }: Props = 
     const session = getCeEmbedSession();
     const wasLive = session.hasLiveCanvas();
 
+    let fitted = false;
+    const tryFitAtlas = () => {
+      if (fitted) return;
+      const viewer = (window as unknown as { CEViewer?: { fitToContent?: (opts?: { maxScale?: number }) => void } }).CEViewer;
+      try {
+        if (fitAtlasIfReady(el, viewer)) fitted = true;
+      } catch { /* atlas not ready */ }
+    };
+
     const sync = () => {
       const st = session.getState();
       if (st.status === "ready") {
@@ -117,6 +128,7 @@ export default function CeAtlasEmbed({ showAddFile, suppressDocModal }: Props = 
         const d = st.data as CeDataLite | null;
         setCounts({ nodes: d?.nodes?.length ?? 0, edges: d?.edges?.length ?? 0 });
         applyMetaOntologyChrome(el, st.data);
+        tryFitAtlas();
       } else if (st.status === "error") {
         setState({ status: "error", message: st.message });
       } else if (st.status === "loading" || st.status === "idle") {
@@ -132,6 +144,24 @@ export default function CeAtlasEmbed({ showAddFile, suppressDocModal }: Props = 
     const unsub = session.subscribe(sync);
     session.attachCanvas(el, canvasHtml);
     sync();
+
+    const remeasure = () => {
+      remeasureClassicGraph(el);
+      // Later size changes correct a fit that ran before layout settled.
+      if (fitted) {
+        const viewer = (window as unknown as { CEViewer?: { fitToContent?: (opts?: { maxScale?: number }) => void } }).CEViewer;
+        try { viewer?.fitToContent?.({ maxScale: 1.2 }); } catch { /* atlas gone */ }
+        return;
+      }
+      tryFitAtlas();
+    };
+    const mountObs = new MutationObserver(() => {
+      remeasureClassicGraph(el);
+      tryFitAtlas();
+    });
+    mountObs.observe(el, { childList: true, subtree: true });
+    const ro = new ResizeObserver(() => { remeasure(); });
+    ro.observe(el);
 
     // After instant reattach, soft-refresh data.json in the background.
     if (wasLive) {
@@ -179,8 +209,23 @@ export default function CeAtlasEmbed({ showAddFile, suppressDocModal }: Props = 
     };
     el.addEventListener("click", onViewerMode, true);
 
+    const themeObs = new MutationObserver(() => {
+      const st = session.getState();
+      if (st.status !== "ready") return;
+      const theme = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+      applyTypePalette(st.data, theme);
+      applyMetaOntologyChrome(el, st.data);
+      fitted = false;
+      session.detachCanvas(el, { destroy: true });
+      session.attachCanvas(el, canvasHtml);
+    });
+    themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
     return () => {
       if (timer) clearTimeout(timer);
+      ro.disconnect();
+      mountObs.disconnect();
+      themeObs.disconnect();
       el.removeEventListener("click", onViewerMode, true);
       window.removeEventListener("sy:files-changed", onFiles);
       unsub();
@@ -381,7 +426,7 @@ export default function CeAtlasEmbed({ showAddFile, suppressDocModal }: Props = 
         id="graph-root"
         ref={rootRef}
         className="sy-ce-atlas-embed-root"
-        hidden={state.status === "error" || showLoading}
+        hidden={state.status === "error"}
       />
     </div>
   );

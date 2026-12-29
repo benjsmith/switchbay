@@ -269,8 +269,16 @@ def test_append_entry_multiprocess_lock(tmp_path: Path) -> None:
     ]
     for proc in procs:
         proc.start()
+    # Windows spawn plus fsync under the store lock can exceed a short
+    # per-process join on a loaded runner. Wait for every worker, then
+    # still require a clean exit and the full entry set.
+    deadline = time.time() + 120
     for proc in procs:
-        proc.join(timeout=30)
+        proc.join(timeout=max(0.0, deadline - time.time()))
+    for proc in procs:
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(timeout=5)
         assert proc.exitcode == 0
 
     raw = (project_kg.store_path(repo) / "entries.jsonl").read_bytes()

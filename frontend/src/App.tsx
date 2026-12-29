@@ -51,13 +51,13 @@ import { SelectionProvider } from "./selection/SelectionContext";
 import "./palette.css";    // theme vars + wiki-type palette + shared markdown view
 import { refreshEmbedSettings, useCeGraph } from "./widgets/embed/useProxiedSkillEmbeds";
 import { dropWikiHealthEntries, shouldFetchWikiHealthPending, wikiIsOff } from "./lib/wikiMode";
-import { defaultLandingTabId } from "./lib/overview";
+import { defaultLandingTabId, landingTabOnProfileSwitch } from "./lib/overview";
 import { FULL_PRODUCT, graphAllowed } from "./product/productTheme";
 import { applyTypePalette } from "./product/applyTypePalette";
 import { applyMetaOntologyChrome } from "./widgets/embed/metaOntologyChrome";
 import type { ProductView } from "./ws";
 import { queuePreviewFocus } from "./lib/livePreview";
-import { resetCeEmbedSession } from "./widgets/embed/ceEmbedSession";
+import { getCeEmbedSession, resetCeEmbedSession } from "./widgets/embed/ceEmbedSession";
 import type { GraphData } from "./lib/graphTypes";
 import Walkthrough, { maybeAutoStartWalkthrough } from "./walkthrough/Walkthrough";
 import UploadVaultDialog from "./widgets/upload/UploadVaultDialog";
@@ -562,6 +562,38 @@ export default function App() {
       setActiveTab(next && !tabPopout.isPopped(next) ? next : (docked?.id ?? null));
     }
   }, [visibleTabs, activeTab, popoutBind, tabPopout]);
+
+  // A profile switch keeps the current tab when it is still visible, so
+  // Coder stayed on Editor until reload. Apply that profile's landing tab.
+  const landedProductRef = useRef<string | null>(null);
+  const pendingLandingRef = useRef<{ previousId: string; nextId: string } | null>(null);
+  useEffect(() => {
+    if (!product.id) return;
+    if (landedProductRef.current === null) {
+      landedProductRef.current = product.id;
+      return;
+    }
+    if (landedProductRef.current !== product.id) {
+      pendingLandingRef.current = {
+        previousId: landedProductRef.current,
+        nextId: product.id,
+      };
+      landedProductRef.current = product.id;
+    }
+    const pending = pendingLandingRef.current;
+    if (!pending || pending.nextId !== product.id) return;
+    if (popoutBind) return;
+    const landing = landingTabOnProfileSwitch(
+      pending.previousId,
+      pending.nextId,
+      { ...mode, product },
+      visibleTabs.map((tab) => tab.id),
+    );
+    if (landing) {
+      setActiveTab(landing);
+      pendingLandingRef.current = null;
+    }
+  }, [product, mode, visibleTabs, popoutBind]);
 
   const onPopOutTab = useCallback((tabId: string) => {
     const result = tabPopout.popOut(tabId);
@@ -2231,6 +2263,9 @@ export default function App() {
       const theme = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
       applyTypePalette(data, theme);
       applyMetaOntologyChrome(document, data);
+      const session = getCeEmbedSession();
+      const st = session.getState();
+      if (st.status === "ready") applyTypePalette(st.data, theme);
     };
     const obs = new MutationObserver(refresh);
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });

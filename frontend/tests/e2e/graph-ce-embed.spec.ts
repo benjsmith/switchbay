@@ -132,6 +132,10 @@ test("CE sidebar + opens Switch Bay's upload dialog; Graph mounts the CE canvas"
 
   await page.getByRole("tab", { name: "Graph" }).click();
   await expect(page.locator(".sy-ce-atlas-embed-root #graph")).toBeAttached();
+  const graphSvg = page.locator(".sy-ce-atlas-embed-root #graph svg");
+  await expect(graphSvg).toBeAttached();
+  await expect.poll(async () => graphSvg.getAttribute("viewBox"), { timeout: 10_000 })
+    .not.toBe("0,0,0,0");
   await expect(page.locator(".sy-graph-count")).toHaveText("1 nodes · 0 edges");
   // Procedure / execution are offered in the label-type filter.
   await expect(page.locator('.label-types-row[data-type="procedure"]')).toHaveCount(1);

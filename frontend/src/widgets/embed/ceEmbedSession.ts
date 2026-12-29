@@ -20,6 +20,7 @@ import {
 import { bindCeReplay } from "./ceHostBridge.ts";
 import { renderSidebarShell, workspaceLabel } from "./ceSidebarHeader.ts";
 import { lockCeEmbedHost, releaseCeEmbedHost } from "./ceEmbedHostLayout.ts";
+import { applyTypePalette } from "../../product/applyTypePalette.ts";
 
 export type CeMountPoints = {
   sidebar?: HTMLElement | null;
@@ -74,6 +75,25 @@ type CeWin = Window & {
 
 function win(): CeWin {
   return window as CeWin;
+}
+
+/**
+ * Atlas paints its rim vignette as eight even-odd fills. The renderer
+ * does not read a boundary style from the mount config, so the host
+ * skips those fills and leaves the graph itself unchanged.
+ */
+function softenAtlasBoundary(): void {
+  const proto = CanvasRenderingContext2D.prototype as CanvasRenderingContext2D & {
+    __sySoftFill?: boolean;
+    fill: (...args: unknown[]) => void;
+  };
+  if (proto.__sySoftFill) return;
+  const orig = proto.fill;
+  proto.fill = function (this: CanvasRenderingContext2D, ...args: unknown[]) {
+    if (args[0] === "evenodd") return;
+    return orig.apply(this, args as never);
+  };
+  proto.__sySoftFill = true;
 }
 
 
@@ -179,6 +199,8 @@ class CeEmbedSession {
         }
         const fresh = h.getData?.();
         if (!fresh || this.createHandle !== h || this.state.status !== "ready") return;
+        const theme = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+        applyTypePalette(fresh, theme);
         try {
           // Re-renders the grouped list (throws after that when the
           // canvas isn't mounted; the list is already updated by then).
@@ -271,10 +293,13 @@ class CeEmbedSession {
           }
         }
         this.modulesReady = true;
+        softenAtlasBoundary();
         this.createHandle = prepared.createHandle ?? null;
         this.ceNative = prepared.nativeRelease ?? {
           destroy: prepared.releaseFetch,
         };
+        const theme = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+        applyTypePalette(prepared.data, theme);
         this.setState({ status: "ready", data: prepared.data });
         this.syncMounts();
       } catch (e) {

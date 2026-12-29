@@ -135,6 +135,17 @@ test("dropdown lists profiles and Settings and +", async ({ page }) => {
   await expect(page.getByTestId("product-add")).toBeVisible();
 });
 
+async function expectInsideViewport(page: Page, testId: string) {
+  const box = await page.getByTestId(testId).boundingBox();
+  const viewport = page.viewportSize();
+  expect(box).toBeTruthy();
+  expect(viewport).toBeTruthy();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height);
+}
+
 test("settings modal opens over profile defaults", async ({ page }) => {
   await open(page, "power", "light", 1280);
   await page.getByTestId("product-brand").click();
@@ -151,6 +162,33 @@ test("settings modal opens over profile defaults", async ({ page }) => {
   await expect(page.getByTestId("product-scope-global")).toBeVisible();
 });
 
+test("settings actions stay inside a 1440x900 viewport", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByTestId("product-gemstone").click();
+  await page.getByTestId("product-settings").click();
+  await expect(page.getByTestId("product-settings-modal")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+  await expect(page.getByTestId("product-settings-save")).toBeVisible();
+  await expectInsideViewport(page, "product-settings-save");
+  const cancel = await page.getByRole("button", { name: "Cancel" }).boundingBox();
+  expect(cancel).toBeTruthy();
+  expect(cancel!.y + cancel!.height).toBeLessThanOrEqual(900);
+});
+
+test("switching to Coder opens that profile landing tab", async ({ page }) => {
+  await fetch(`${BASE}/api/product/select`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "full" }),
+  });
+  await open(page, "power", "light", 1280);
+  await page.getByTestId("product-gemstone").click();
+  await page.getByRole("option", { name: "Coder" }).click();
+  await expect(page.getByTestId("product-brand")).toContainText("Coder");
+  await expect(page.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "true");
+});
+
 test("global save warns Yes/No when a workspace is Workspace-scoped", async ({ page }) => {
   await open(page, "power", "dark", 1280);
   await page.getByTestId("product-gemstone").click();
@@ -164,6 +202,9 @@ test("global save warns Yes/No when a workspace is Workspace-scoped", async ({ p
   await expect(warn).toBeVisible();
   await expect(page.getByTestId("product-global-yes")).toBeVisible();
   await expect(page.getByTestId("product-global-no")).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expectInsideViewport(page, "product-global-yes");
+  await expectInsideViewport(page, "product-global-no");
   await page.getByTestId("product-global-no").click();
   await expect(warn).toHaveCount(0);
 });

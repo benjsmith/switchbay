@@ -100,6 +100,7 @@ async function pushCard(page: Page, reqId: string): Promise<void> {
       },
     });
     await expect(page.locator(".sy-rail-permission").first()).toBeVisible({ timeout: 1500 });
+    await expect(page.getByRole("textbox", { name: "Reason for denying (optional)" })).toBeVisible({ timeout: 1500 });
   }).toPass({ timeout: 15_000 });
 }
 
@@ -139,6 +140,7 @@ test.describe("permission card reason", () => {
     await open(page);
     await pushCard(page, "perm-enter-1");
     const field = page.getByRole("textbox", { name: "Reason for denying (optional)" });
+    await expect(field).toBeVisible();
     await field.fill("not in this workspace");
     await field.press("Enter");
     await expect.poll(async () => (await decisions(page)).some((d) => d.req_id === "perm-enter-1")).toBe(true);
