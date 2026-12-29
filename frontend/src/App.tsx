@@ -54,6 +54,7 @@ import { dropWikiHealthEntries, shouldFetchWikiHealthPending, wikiIsOff } from "
 import { defaultLandingTabId } from "./lib/overview";
 import { FULL_PRODUCT, graphAllowed } from "./product/productTheme";
 import { applyTypePalette } from "./product/applyTypePalette";
+import { applyMetaOntologyChrome } from "./widgets/embed/metaOntologyChrome";
 import type { ProductView } from "./ws";
 import { queuePreviewFocus } from "./lib/livePreview";
 import { resetCeEmbedSession } from "./widgets/embed/ceEmbedSession";
@@ -2222,6 +2223,19 @@ export default function App() {
       window.clearTimeout(timer);
     };
   }, [workspace, filesVersion, graphReloadTick]);
+
+  useEffect(() => {
+    const refresh = () => {
+      const data = graphDataRef.current;
+      if (!data) return;
+      const theme = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+      applyTypePalette(data, theme);
+      applyMetaOntologyChrome(document, data);
+    };
+    const obs = new MutationObserver(refresh);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => obs.disconnect();
+  }, []);
 
   /** Rail wikilinks ([[target]] in assistant prose) → open the page
    *  in the Graph tab's doc modal. Resolution is fuzzy: exact node

@@ -224,6 +224,27 @@ def test_palette_stable_and_theme_pair(iso):
     assert after["sample"] == first["sample"]
 
 
+def test_script_glyph_falls_back_to_shipped_mark(iso):
+    folder = iso["config"] / "products"
+    folder.mkdir(parents=True)
+    (folder / "lab.svg").write_text(
+        '<svg viewBox="0 0 24 24"><script>alert(1)</script></svg>',
+        encoding="utf-8",
+    )
+    svg = product_load.glyph_svg("lab")
+    assert svg is not None
+    assert "<script" not in svg.lower()
+    assert "viewBox=\"0 0 24 24\"" in svg
+
+
+def test_engineering_does_not_advertise_missing_rca_desk():
+    raw = product_load.shipped_definition("engineering")
+    assert raw is not None
+    assert "rca" not in (raw.get("desks") or {}).get("emphasize", [])
+    assert "rca" not in product_schema.DESK_IDS
+    assert "rca" not in product_filter.DESK_SLASH
+
+
 def test_hide_list_cannot_drop_core_never_hide_from_filter():
     tabs = [
         {"id": "overview", "kind": "overview", "source": "core"},
@@ -236,3 +257,109 @@ def test_hide_list_cannot_drop_core_never_hide_from_filter():
     })
     kept = product_filter.filter_tabs(tabs, defn)
     assert [t["id"] for t in kept] == ["overview"]
+
+
+@pytest.mark.asyncio
+async def test_add_without_init_takes_last_definition_and_seeds_ontology(iso, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    from switchbay import daemon
+
+    start = _ws(iso, "start")
+    added = iso["root"] / "fresh"
+    added.mkdir()
+    (added / "README.md").write_text("code\n", encoding="utf-8")
+    product_select.select_for_workspace(start, "coding")
+    monkeypatch.setattr(workspaces, "is_within_home", lambda _p: True)
+
+    app = daemon.build_app(start)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            resp = await client.post("/api/workspaces/add", json={"path": str(added)})
+            assert resp.status == 200
+    assert product_select.selected_id(added) == "coding"
+    ont = meta_ontology.config_path(added)
+    assert ont.is_file()
+    assert not (added / ".curator" / "meta-ontology.yaml").exists()
+
+
+@pytest.mark.asyncio
+async def test_create_rejects_bad_glyph_without_leaving_files(iso, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    from switchbay import daemon
+
+    ws = _ws(iso)
+    monkeypatch.setattr(workspaces, "is_within_home", lambda _p: True)
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            resp = await client.post("/api/product/create", json={
+                "name": "Broken",
+                "glyph_svg": '<svg viewBox="0 0 24 24"><script>alert(1)</script></svg>',
+            })
+            assert resp.status == 400
+    folder = iso["config"] / "products"
+    leftovers = list(folder.glob("broken*")) if folder.exists() else []
+    assert leftovers == []
+
+
+@pytest.mark.asyncio
+async def test_create_rolls_back_when_allow_list_rejects(iso, tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    from switchbay import daemon
+
+    ws = _ws(iso)
+    admin = tmp_path / "admin.json"
+    admin.write_text(json.dumps({"product": {"allow": ["full", "coding"]}}))
+    monkeypatch.setenv("SWITCHBAY_ADMIN_POLICY", str(admin))
+    admin_policy.reset_cache()
+    monkeypatch.setattr(workspaces, "is_within_home", lambda _p: True)
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            resp = await client.post("/api/product/create", json={"name": "Lab"})
+            assert resp.status == 403
+    folder = iso["config"] / "products"
+    leftovers = list(folder.glob("lab*")) if folder.exists() else []
+    assert leftovers == []
+
+
+@pytest.mark.asyncio
+async def test_admin_lock_select_returns_403(iso, tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    from switchbay import daemon
+
+    ws = _ws(iso)
+    admin = tmp_path / "admin.json"
+    admin.write_text(json.dumps({
+        "product": {"lock": True, "definition": "coding", "allow": ["coding"]},
+    }))
+    monkeypatch.setenv("SWITCHBAY_ADMIN_POLICY", str(admin))
+    admin_policy.reset_cache()
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            resp = await client.post("/api/product/select", json={"id": "full"})
+            assert resp.status == 403
+
+
+@pytest.mark.asyncio
+async def test_corrupt_definition_file_does_not_break_product_get(iso):
+    from aiohttp.test_utils import TestClient, TestServer
+    from switchbay import daemon
+
+    ws = _ws(iso)
+    folder = iso["config"] / "products"
+    folder.mkdir(parents=True)
+    (folder / "coding.json").write_text("{not json", encoding="utf-8")
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            resp = await client.get("/api/product")
+            assert resp.status == 200
+            body = await resp.json()
+            assert body["id"] == "full"

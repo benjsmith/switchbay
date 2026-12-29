@@ -32,6 +32,7 @@ _INTERNAL_HTTPAPI_HELPERS = {
     "switchbay.httpapi.products._editable_definition",
     "switchbay.httpapi.products._write_global_overlay",
     "switchbay.httpapi.products._apply_profile_wiki_default",
+    "switchbay.httpapi.products._rollback_created",
     "switchbay.httpapi.thread_sync._refresh_serve_after_sharing_change",
     "switchbay.httpapi.thread_sync._refresh_serve_after_sharing_change_app",
 }

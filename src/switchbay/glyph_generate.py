@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from . import glyph_svg, llm_config, llmgateway
@@ -31,9 +32,13 @@ async def generate_glyph(prompt: str) -> str:
         temperature=0.4,
     )
     chunks: list[str] = []
-    async for event in provider.chat_stream(req):
-        if isinstance(event, TextChunk):
-            chunks.append(event.text)
+
+    async def _read() -> None:
+        async for event in provider.chat_stream(req):
+            if isinstance(event, TextChunk):
+                chunks.append(event.text)
+
+    await asyncio.wait_for(_read(), timeout=30)
     return glyph_svg.validate_glyph("".join(chunks))
 
 

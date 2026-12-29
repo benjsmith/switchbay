@@ -209,13 +209,30 @@ class MetaOntology:
 
 
 def config_path(workspace: Path) -> Path:
+    """Where this workspace's meta-ontology file lives.
+
+    An existing in-repo file stays authoritative. A plain coding tree
+    keeps the file in the companion/state store so the git checkout
+    stays clean. An in-repo wiki workspace keeps ``.curator/`` beside
+    the wiki.
+    """
     root = Path(workspace)
+    in_repo = root / CONFIG_REL
+    if in_repo.is_file():
+        return in_repo
     try:
         from . import project_kg
-        root = project_kg.ce_workspace(root)
+        ce = project_kg.ce_workspace(root)
+        companion = ce / CONFIG_REL
+        if companion.is_file():
+            return companion
+        if not project_kg.is_in_repo_wiki_workspace(root):
+            if ce.resolve() != root.resolve():
+                return companion
+            return project_kg.default_state_store(root) / CONFIG_REL
+        return ce / CONFIG_REL
     except Exception:  # noqa: BLE001
-        root = Path(workspace)
-    return root / CONFIG_REL
+        return in_repo
 
 
 def load_file(path: Path) -> MetaOntology:

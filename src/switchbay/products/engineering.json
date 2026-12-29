@@ -11,7 +11,7 @@
     "hide": []
   },
   "desks": {
-    "emphasize": ["rca", "curate", "research", "auto", "projects", "deck", "code"],
+    "emphasize": ["curate", "research", "auto", "projects", "deck", "code"],
     "hide": []
   },
   "settings": {

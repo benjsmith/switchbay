@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import Any
 
 from . import product_files, product_load, product_schema, workspaces
 
 log = logging.getLogger(__name__)
+_LOCK = threading.RLock()
 
 
 def last_definition() -> str:
@@ -20,10 +22,11 @@ def last_definition() -> str:
 
 
 def write_last_definition(ident: str) -> None:
-    product_files.write_json(
-        product_files.last_definition_path(),
-        {"last_definition": ident},
-    )
+    with _LOCK:
+        product_files.write_json(
+            product_files.last_definition_path(),
+            {"last_definition": ident},
+        )
 
 
 def workspace_record(workspace: Path) -> dict[str, Any] | None:
@@ -87,25 +90,27 @@ def write_workspace_selection(
 
 
 def select_for_workspace(workspace: Path, ident: str) -> str:
-    if product_load.admin_lock():
-        raise PermissionError("the organisation set the product profile")
-    available = product_load.list_available_ids()
-    if ident not in available:
-        raise ValueError(f"unknown product profile: {ident}")
-    write_workspace_selection(workspace, ident, scope="global")
-    write_last_definition(ident)
-    log.info("workspace %s product definition %s", workspace, ident)
-    return ident
+    with _LOCK:
+        if product_load.admin_lock():
+            raise PermissionError("the organisation set the product profile")
+        available = product_load.list_available_ids()
+        if ident not in available:
+            raise ValueError(f"unknown product profile: {ident}")
+        write_workspace_selection(workspace, ident, scope="global")
+        write_last_definition(ident)
+        log.info("workspace %s product definition %s", workspace, ident)
+        return ident
 
 
 def apply_new_workspace(workspace: Path) -> str:
     """Give a newly created workspace last_definition. Existing files stay."""
-    if workspace_record(workspace) is not None:
-        return selected_id(workspace)
-    ident = product_load.admin_locked_id() or last_definition()
-    write_workspace_selection(workspace, ident, scope="global")
-    log.info("new workspace %s product definition %s", workspace, ident)
-    return ident
+    with _LOCK:
+        if workspace_record(workspace) is not None:
+            return selected_id(workspace)
+        ident = product_load.admin_locked_id() or last_definition()
+        write_workspace_selection(workspace, ident, scope="global")
+        log.info("new workspace %s product definition %s", workspace, ident)
+        return ident
 
 
 def workspace_scoped_peers(ident: str) -> list[str]:

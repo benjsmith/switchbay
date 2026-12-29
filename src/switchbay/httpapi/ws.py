@@ -321,6 +321,19 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                         if desk_spec and desk_spec.get("task_kind") in (
                             "projects", "code", "curation", "research",
                         ):
+                            from switchbay import product_filter, product_resolve
+                            hidden = product_filter.hidden_desk_ids(
+                                product_resolve.resolve(request.app["workspace"]),
+                            )
+                            desk_id = str(desk_spec.get("desk_id") or "")
+                            if desk_id in hidden or sname.lower() in product_filter.hidden_slash_names(
+                                product_resolve.resolve(request.app["workspace"]),
+                            ):
+                                await ws.send_json(protocol.notice(
+                                    f"/{sname.lower()} is hidden by this product profile.",
+                                    kind="slash",
+                                ))
+                                continue
                             # Work / code / curate desks. /work is the
                             # projects desk; /steer is a silent alias.
                             # Not /project (thread binding) and not

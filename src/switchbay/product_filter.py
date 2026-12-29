@@ -11,7 +11,6 @@ DESK_SLASH = {
     "projects": "work",
     "code": "code",
     "research": "research",
-    "rca": "rca",
 }
 
 

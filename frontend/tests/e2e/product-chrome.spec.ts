@@ -89,7 +89,7 @@ async function open(page: Page, mode: "power" | "zen", theme: "light" | "dark", 
   await page.getByTestId("product-gemstone").waitFor({ timeout: 15_000 });
 }
 
-const WIDTHS = [420, 768, 1280];
+const WIDTHS = [320, 420, 768, 1280];
 const MODES: Array<"power" | "zen"> = ["power", "zen"];
 const THEMES: Array<"light" | "dark"> = ["light", "dark"];
 
@@ -142,6 +142,11 @@ test("settings modal opens over profile defaults", async ({ page }) => {
   const modal = page.getByTestId("product-settings-modal");
   await expect(modal).toBeVisible();
   await expect(modal).toContainText("Graph on");
+  await expect(page.getByTestId("product-wiki-default")).toBeVisible();
+  await expect(page.getByTestId("product-wiki-default")).toHaveValue("unset");
+  await page.getByTestId("product-wiki-default").selectOption("off");
+  await expect(page.getByTestId("product-wiki-default")).toHaveValue("off");
+  await expect(modal).toContainText("Live Preview");
   await expect(page.getByTestId("product-scope-workspace")).toBeVisible();
   await expect(page.getByTestId("product-scope-global")).toBeVisible();
 });

@@ -7,9 +7,10 @@ until an explicit action asks for the default file.
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
-from . import atomicio, meta_ontology, product_files, product_resolve
+from . import meta_ontology, product_files, product_resolve
 
 log = logging.getLogger(__name__)
 
@@ -27,8 +28,6 @@ def default_text(kind: str = "default") -> str:
 def write_if_absent(workspace: Path, *, kind: str | None = None) -> bool:
     """Write the seed file. Returns True when a new file was written."""
     path = meta_ontology.config_path(workspace)
-    if path.exists():
-        return False
     seed_kind = kind
     if seed_kind is None:
         try:
@@ -36,7 +35,22 @@ def write_if_absent(workspace: Path, *, kind: str | None = None) -> bool:
         except Exception:  # noqa: BLE001
             seed_kind = "default"
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomicio.write_text_atomic(path, default_text(seed_kind))
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    try:
+        fd = os.open(path, flags, 0o644)
+    except FileExistsError:
+        return False
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(default_text(seed_kind))
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        raise
     log.info("wrote %s", path)
     return True
 

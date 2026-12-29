@@ -21,7 +21,7 @@ CORE_TAB_IDS = (
     "graph", "editor", "table", "spreadsheet", "plot", "sketch",
     "library", "overview", "live-preview", "projects", "agents",
 )
-DESK_IDS = ("auto", "curate", "projects", "code", "deck", "research", "rca")
+DESK_IDS = ("auto", "curate", "projects", "code", "deck", "research")
 SETTINGS_GROUPS = ("models", "voice", "agents", "workspace", "sharing")
 NEVER_HIDE = frozenset({"chat", "rail", "settings", "model-picker", "models"})
 

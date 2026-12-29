@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ProductView } from "../ws";
 
@@ -15,6 +15,18 @@ const TAB_IDS = [
 ];
 const DESK_IDS = ["auto", "curate", "projects", "code", "deck", "research"];
 const SETTINGS_IDS = ["voice", "agents", "workspace", "sharing"];
+const TAB_LABELS: Record<string, string> = {
+  graph: "Graph", editor: "Editor", table: "Table", spreadsheet: "Spreadsheet",
+  plot: "Plot", sketch: "Sketch", library: "Library", overview: "Overview",
+  "live-preview": "Live Preview", projects: "Projects", agents: "Agents",
+};
+const DESK_LABELS: Record<string, string> = {
+  auto: "Auto", curate: "Curate", projects: "Work", code: "Code",
+  deck: "Deck", research: "Research",
+};
+const SETTINGS_LABELS: Record<string, string> = {
+  voice: "Voice", agents: "Agents", workspace: "Workspace", sharing: "Sharing",
+};
 
 type Draft = {
   display_name: string;
@@ -59,6 +71,11 @@ export default function ProductSettingsModal({ open, product, onClose, onSaved }
   const [warnPeers, setWarnPeers] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const warnRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (warnPeers) warnRef.current?.scrollIntoView({ block: "nearest" });
+  }, [warnPeers]);
 
   useEffect(() => {
     if (!open) return;
@@ -180,7 +197,7 @@ export default function ProductSettingsModal({ open, product, onClose, onSaved }
                   toggleList("hide_tabs", id);
                 }}
               />
-              {id}
+              {TAB_LABELS[id] ?? id}
             </label>
           ))}
         </fieldset>
@@ -208,7 +225,7 @@ export default function ProductSettingsModal({ open, product, onClose, onSaved }
                 checked={draft.hide_desks.includes(id)}
                 onChange={() => toggleList("hide_desks", id)}
               />
-              {id}
+              {DESK_LABELS[id] ?? id}
             </label>
           ))}
         </fieldset>
@@ -221,10 +238,28 @@ export default function ProductSettingsModal({ open, product, onClose, onSaved }
                 checked={draft.hide_settings.includes(id)}
                 onChange={() => toggleList("hide_settings", id)}
               />
-              {id}
+              {SETTINGS_LABELS[id] ?? id}
             </label>
           ))}
         </fieldset>
+        <label className="sy-product-field">
+          Wiki default
+          <select
+            data-testid="product-wiki-default"
+            value={draft.wiki === null ? "unset" : draft.wiki ? "on" : "off"}
+            onChange={(e) => {
+              const value = e.target.value;
+              setDraft({
+                ...draft,
+                wiki: value === "unset" ? null : value === "on",
+              });
+            }}
+          >
+            <option value="unset">Unset</option>
+            <option value="on">On</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
         <label className="sy-product-field">
           Cockpit
           <select
@@ -287,7 +322,7 @@ export default function ProductSettingsModal({ open, product, onClose, onSaved }
         </div>
         {error && <p className="sy-product-error">{error}</p>}
         {warnPeers && (
-          <div className="sy-product-warn" data-testid="product-global-warning">
+          <div className="sy-product-warn" data-testid="product-global-warning" ref={warnRef}>
             <p>
               Some workspaces on this profile use Workspace scope.
               Move them to the Global customization?

@@ -165,9 +165,21 @@ async def handle_workspaces_add(request: web.Request) -> web.Response:
                 {"error": "mode.json unreadable", "path": str(exc.path)},
                 status=409,
             )
-        from switchbay import meta_ontology_seed, product_select
+
+    registered = {
+        str(Path(str(raw_path)).expanduser().resolve())
+        for raw_path in (workspaces.load().get("paths") or [])
+    }
+    first = str(path.resolve()) not in registered
+    from switchbay import meta_ontology_seed, product_select
+    if first and product_select.workspace_record(path) is None:
         from switchbay.httpapi.products import _apply_profile_wiki_default
         await asyncio.to_thread(product_select.apply_new_workspace, path)
+        if bool(body.get("init")):
+            await asyncio.to_thread(_apply_profile_wiki_default, path)
+        await asyncio.to_thread(meta_ontology_seed.write_if_absent, path)
+    elif bool(body.get("init")):
+        from switchbay.httpapi.products import _apply_profile_wiki_default
         await asyncio.to_thread(_apply_profile_wiki_default, path)
         await asyncio.to_thread(meta_ontology_seed.write_if_absent, path)
 

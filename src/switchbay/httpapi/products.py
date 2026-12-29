@@ -161,6 +161,21 @@ async def handle_product_create(request: web.Request) -> web.Response:
     while ident in taken:
         ident = f"{base}-{n}"
         n += 1
+    allow = product_load.admin_allow()
+    if allow is not None and ident not in allow:
+        return web.json_response(
+            {"error": "the organisation does not allow this profile"},
+            status=403,
+        )
+    glyph = (body or {}).get("glyph_svg")
+    svg: str | None = None
+    if isinstance(glyph, str) and glyph.strip():
+        try:
+            svg = glyph_svg.validate_glyph(glyph)
+        except glyph_svg.GlyphError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+    else:
+        svg = product_load.glyph_svg("full")
     full = product_load.shipped_definition(product_schema.DEFAULT_ID) or {}
     payload = {
         "id": ident,
@@ -175,28 +190,33 @@ async def handle_product_create(request: web.Request) -> web.Response:
         "curator_guidance": "",
         "ontology": "default",
     }
-    product_files.write_json(
-        product_files.user_products_dir() / f"{ident}.json", payload,
-    )
-    glyph = (body or {}).get("glyph_svg")
-    if isinstance(glyph, str) and glyph.strip():
-        try:
-            svg = glyph_svg.validate_glyph(glyph)
-        except glyph_svg.GlyphError as exc:
-            return web.json_response({"error": str(exc)}, status=400)
-        product_files.write_text(
-            product_files.user_products_dir() / f"{ident}.svg", svg,
-        )
-    else:
-        shipped = product_load.glyph_svg("full")
-        if shipped:
-            product_files.write_text(
-                product_files.user_products_dir() / f"{ident}.svg", shipped,
-            )
-    product_select.select_for_workspace(workspace, ident)
+    json_path = product_files.user_products_dir() / f"{ident}.json"
+    svg_path = product_files.user_products_dir() / f"{ident}.svg"
+    written: list[Path] = []
+    try:
+        product_files.write_json(json_path, payload)
+        written.append(json_path)
+        if svg:
+            product_files.write_text(svg_path, svg)
+            written.append(svg_path)
+        product_select.select_for_workspace(workspace, ident)
+    except PermissionError as exc:
+        _rollback_created(written)
+        return web.json_response({"error": str(exc)}, status=403)
+    except Exception:
+        _rollback_created(written)
+        raise
     meta_ontology_seed.offer_after_explicit_action(workspace)
     await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
     return web.json_response(public_product(workspace))
+
+
+def _rollback_created(paths: list[Path]) -> None:
+    for path in paths:
+        try:
+            path.unlink()
+        except OSError:
+            log.warning("could not remove %s after a failed profile create", path)
 
 
 async def handle_product_glyph(request: web.Request) -> web.Response:
@@ -209,6 +229,8 @@ async def handle_product_glyph(request: web.Request) -> web.Response:
         svg = await glyph_generate.generate_glyph(prompt)
     except glyph_svg.GlyphError as exc:
         return web.json_response({"error": str(exc)}, status=400)
+    except TimeoutError:
+        return web.json_response({"error": "glyph generation timed out"}, status=504)
     except Exception as exc:  # noqa: BLE001
         log.warning("glyph generation failed: %s", exc)
         return web.json_response({"error": "glyph generation failed"}, status=502)

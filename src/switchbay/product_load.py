@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from . import admin_policy, product_files, product_schema
+from . import admin_policy, glyph_svg as glyph_svg_mod, product_files, product_schema
 
 log = logging.getLogger(__name__)
 
@@ -129,10 +129,24 @@ def glyph_svg(ident: str, glyph_name: str | None = None) -> str | None:
         candidates.extend([admin_dir / name, admin_dir / f"{ident}.svg"])
     shipped = product_files.shipped_dir()
     candidates.extend([shipped / name, shipped / f"{ident}.svg", shipped / "full.svg"])
+    seen: set[Path] = set()
     for path in candidates:
+        if path in seen:
+            continue
+        seen.add(path)
         text = product_files.read_text(path)
-        if text and "<svg" in text:
-            return text
+        if not text:
+            continue
+        try:
+            return glyph_svg_mod.validate_glyph(text)
+        except glyph_svg_mod.GlyphError as exc:
+            log.warning("glyph %s rejected: %s", path, exc)
+    fallback = product_files.read_text(shipped / "full.svg")
+    if fallback:
+        try:
+            return glyph_svg_mod.validate_glyph(fallback)
+        except glyph_svg_mod.GlyphError as exc:
+            log.warning("shipped full glyph rejected: %s", exc)
     return None
 
 

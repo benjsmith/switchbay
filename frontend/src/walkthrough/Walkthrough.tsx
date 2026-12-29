@@ -37,6 +37,13 @@ type Step = {
 
 const PAD = 8;
 
+/** Walkthrough steps that spotlight a centre tab. Hidden tabs drop the step. */
+const STEP_TAB: Record<string, string> = {
+  graph: "graph",
+  "node-modal": "graph",
+  table: "table",
+};
+
 function setMode(mode: UiMode) {
   try { localStorage.setItem(UI_MODE_KEY, mode); } catch { /* quota */ }
   window.dispatchEvent(new CustomEvent("sy:ui-mode", { detail: { mode } }));
@@ -290,8 +297,9 @@ export default function Walkthrough({ open, onClose, ctx }: Props) {
     if (ctx.graphHidden && (step.id === "graph" || step.id === "node-modal" || step.id === "browser")) {
       return false;
     }
-    if (ctx.visibleTabIds && step.id === "graph" && !ctx.visibleTabIds.includes("graph")) {
-      return false;
+    if (ctx.visibleTabIds) {
+      const tabId = STEP_TAB[step.id];
+      if (tabId && !ctx.visibleTabIds.includes(tabId)) return false;
     }
     return true;
   }));

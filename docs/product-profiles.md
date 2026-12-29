@@ -70,9 +70,11 @@ egress back on when the admin file turned them off.
 
 ## Wiki vocabulary
 
-A newly created workspace receives `.curator/meta-ontology.yaml`
-when that file is absent. An existing file is never overwritten.
-An existing workspace with no file stays unchanged until you choose
-a profile or turn the wiki on. Extra page types get a stable colour
-in the graph and the file browser, with a light value and a dark
-value.
+A newly registered workspace receives a meta-ontology file when that
+file is absent. An in-repo wiki workspace keeps
+`.curator/meta-ontology.yaml`. A plain coding tree keeps the file in
+the companion store so the git checkout stays clean. An existing file
+is never overwritten. An existing workspace with no file stays
+unchanged until you choose a profile or turn the wiki on. Extra page
+types get a stable colour in the graph and the file browser, with a
+light value and a dark value.
