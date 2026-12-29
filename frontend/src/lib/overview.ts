@@ -9,6 +9,7 @@ export type OverviewTab = {
 
 export type OverviewMode = WikiModeView & {
   tabs?: OverviewTab[];
+  product?: { landing_tab?: string | null; defaults?: { landing_tab?: string | null } };
 };
 
 export type EditorExternal = {
@@ -24,6 +25,15 @@ export const PREVIEW_EMPTY_HINT =
 
 export function defaultLandingTabId(mode: OverviewMode | null | undefined): string | null {
   const tabs = Array.isArray(mode?.tabs) ? mode.tabs : [];
+  const landing = mode?.product?.landing_tab ?? mode?.product?.defaults?.landing_tab;
+  if (landing) {
+    const hit = tabs.find((tab) => tab.id === landing);
+    if (hit?.id) return hit.id;
+    if (landing === "live-preview") {
+      const overview = tabs.find((tab) => tab.id === "overview" || tab.kind === "overview");
+      if (overview?.id) return overview.id;
+    }
+  }
   if (!wikiEnabled(mode)) {
     const overview = tabs.find((tab) => tab.id === "overview" || tab.kind === "overview");
     if (overview?.id) return overview.id;

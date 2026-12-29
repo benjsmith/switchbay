@@ -52,6 +52,9 @@ import "./palette.css";    // theme vars + wiki-type palette + shared markdown v
 import { refreshEmbedSettings, useCeGraph } from "./widgets/embed/useProxiedSkillEmbeds";
 import { dropWikiHealthEntries, shouldFetchWikiHealthPending, wikiIsOff } from "./lib/wikiMode";
 import { defaultLandingTabId } from "./lib/overview";
+import { FULL_PRODUCT, graphAllowed } from "./product/productTheme";
+import { applyTypePalette } from "./product/applyTypePalette";
+import type { ProductView } from "./ws";
 import { queuePreviewFocus } from "./lib/livePreview";
 import { resetCeEmbedSession } from "./widgets/embed/ceEmbedSession";
 import type { GraphData } from "./lib/graphTypes";
@@ -251,6 +254,7 @@ export default function App() {
   // chat). Sibling shells in the same tree — all state here survives
   // the toggle. ModeToggle announces flips via `sy:ui-mode`.
   const [uiMode, setUiMode] = useState<UiMode>(readUiMode);
+  const [product, setProduct] = useState<ProductView>(FULL_PRODUCT);
   const uiModeRef = useRef(uiMode);
   useEffect(() => { uiModeRef.current = uiMode; }, [uiMode]);
   useEffect(() => {
@@ -270,6 +274,26 @@ export default function App() {
     });
     return () => window.cancelAnimationFrame(id);
   }, [uiMode]);
+  useEffect(() => {
+    if (product.ui_mode_lock || product.defaults?.ui_mode_lock) {
+      const locked = product.defaults?.ui_mode === "power" ? "power" : "zen";
+      try { localStorage.setItem("sy:ui-mode", locked); } catch { /* quota */ }
+      setUiMode(locked);
+      window.dispatchEvent(new CustomEvent("sy:ui-mode", { detail: { mode: locked } }));
+    } else if (product.defaults?.ui_mode === "zen" || product.defaults?.ui_mode === "power") {
+      try {
+        if (!localStorage.getItem("sy:ui-mode")) {
+          localStorage.setItem("sy:ui-mode", product.defaults.ui_mode);
+          setUiMode(product.defaults.ui_mode);
+        }
+      } catch { /* quota */ }
+    }
+  }, [product]);
+  useEffect(() => {
+    void fetch("/api/product").then((r) => r.ok ? r.json() : null).then((body) => {
+      if (body && body.id) setProduct(body as ProductView);
+    }).catch(() => { /* mock or older daemon */ });
+  }, [workspace]);
   // Zen right-pane surface: a tab id or "agents" (null = first tab).
   const [zenSurface, setZenSurface] = useState<string | null>(null);
   // Zen pending-artifact marker: set when an agent produces/updates a
@@ -505,7 +529,8 @@ export default function App() {
   // Graph is Curiosity Engine's viewer; without a CE install the tab
   // (and every route into it) is hidden rather than shown broken.
   const ceGraph = useCeGraph();
-  const graphHidden = ceGraph !== null && !ceGraph.installed;
+  const ceInstalled = !(ceGraph !== null && !ceGraph.installed);
+  const graphHidden = !graphAllowed(product, ceInstalled);
   const graphHiddenRef = useRef(graphHidden);
   graphHiddenRef.current = graphHidden;
   const visibleTabs = useMemo(
@@ -569,8 +594,13 @@ export default function App() {
   // promoted pane — a terminal surface here would double-attach the
   // session and the two xterms would fight over winsize).
   const zenTabs = useMemo(
-    () => visibleTabs.filter((t) => t.kind !== "graph" && t.kind !== "terminal"),
-    [visibleTabs],
+    () => {
+      const tabs = visibleTabs.filter((t) => t.kind !== "graph" && t.kind !== "terminal");
+      const allow = product.zen_surfaces;
+      if (!allow || allow.length === 0) return tabs;
+      return tabs.filter((t) => allow.includes(t.id));
+    },
+    [visibleTabs, product.zen_surfaces],
   );
   // Drop a stale surface id (workspace switch replaced the tab set).
   // Synthetic surfaces (Browser, Chat) aren't tabs and always survive.
@@ -865,6 +895,7 @@ export default function App() {
           // /api/mode shape may differ from Mode — check before setting.
           if (b.tabs && Array.isArray(b.tabs)) {
             setMode(b as Mode);
+            if ((b as Mode).product) setProduct((b as Mode).product as ProductView);
             const boundTab = popoutBindRef.current?.tabId;
             setActiveTab((cur) => boundTab ?? cur ?? defaultLandingTabId(b as Mode) ?? null);
           }
@@ -958,6 +989,8 @@ export default function App() {
           }
         }
         setMode(msg.mode);
+        if (msg.product) setProduct(msg.product);
+        else if (msg.mode.product) setProduct(msg.mode.product);
         setModeWorkspace(msg.workspace);
         void refreshEmbedSettings();
         setWorkspacesState(msg.workspaces);
@@ -2150,6 +2183,7 @@ export default function App() {
       // Instant paint from cache; refresh in the background so an
       // agent's recent edits land within a beat.
       setGraphData(fresh);
+      applyTypePalette(fresh, document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
     }
 
     // Request THIS workspace's graph explicitly (?workspace=<abs-path>)
@@ -2167,6 +2201,7 @@ export default function App() {
         if (cancelled) return;
         cache.set(workspace, d);
         setGraphData(d);
+        applyTypePalette(d, document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
       })
       .catch((e: Error) => {
         if (cancelled || cached) return;
@@ -3189,6 +3224,9 @@ export default function App() {
           <ZenShell
             workspace={workspace}
             workspaces={workspacesState}
+            product={product}
+            onProduct={setProduct}
+            graphVisible={!graphHidden}
             workspaceHydrating={workspaceHydrating}
             graphData={graphData}
             graphError={graphError}
@@ -3253,6 +3291,8 @@ export default function App() {
               workspaces={workspacesState}
               modeName={mode.name}
               hydrating={workspaceHydrating}
+              product={product}
+              onProduct={setProduct}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenHelp={() => setHelpOpen(true)}
             />
@@ -3267,6 +3307,7 @@ export default function App() {
               data={graphData}
               error={graphError}
               filesVersion={filesVersion}
+              uiModeLocked={Boolean(product.ui_mode_lock || product.defaults?.ui_mode_lock)}
             />
           }
           center={
@@ -3354,6 +3395,7 @@ export default function App() {
           onQuit={requestQuit}
           onRestart={requestRestart}
           onUpdate={requestUpdate}
+          hiddenGroups={product.settings_hide ?? product.settings?.hide ?? []}
         />
         <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
         <UploadVaultDialog />
@@ -3372,6 +3414,8 @@ export default function App() {
               window.dispatchEvent(new CustomEvent("sy:ui-mode", { detail: { mode } }));
             },
             uiMode,
+            graphHidden,
+            visibleTabIds: visibleTabs.map((t) => t.id),
           }}
         />}
         {!popoutBind && (

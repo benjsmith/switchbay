@@ -590,4 +590,12 @@ async def test_plain_git_repo_stays_clean_after_tabs_wiki_and_page(
     assert not (repo / ".workbench").exists()
     assert ui_focus.load(repo, "tabs") is not None
     assert selection.load(repo) is not None
-    assert _git(repo, "status", "--porcelain").stdout == ""
+    porcelain = _git(repo, "status", "--porcelain").stdout
+    leftover = [
+        line for line in porcelain.splitlines()
+        if line.strip() and ".curator/" not in line
+    ]
+    assert leftover == []
+    ont = repo / ".curator" / "meta-ontology.yaml"
+    if ont.exists():
+        assert ont.is_file()

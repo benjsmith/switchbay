@@ -35,6 +35,9 @@ and nothing leaves unless you send it.
 - **Two cockpits** — **Power** mode (3-column: browser · tabs · rail) and
   **Zen** mode (think *at* the graph). Same data, your choice. Optional
   **VS Code** install (no always-on daemon): [`docs/vscode.md`](docs/vscode.md).
+- **Product profiles** — Workbench, Coder, Scientist, Engineer and
+  Assistant. The gemstone in the top left switches profile and opens
+  profile Settings. [`docs/product-profiles.md`](docs/product-profiles.md).
 - **Custom tabs** — describe the view you want and an agent builds it
   just-in-time over your own data. Pin the keepers (globally or per
   workspace); throw the rest away.
@@ -276,6 +279,7 @@ don’t need to quit and reopen the PWA after each restart.
 - **[`docs/remote-preview.md`](docs/remote-preview.md)** — share Live Preview on the tailnet without sharing the UI.
 - **[`docs/architecture.md`](docs/architecture.md)** — how Switchbay hosts CE and okstratr (embed proxy, core-skills, pack/ingest queues).
 - **[`docs/concepts-and-data-flow.md`](docs/concepts-and-data-flow.md)** — the map: concepts + data flows.
+- **[`docs/product-profiles.md`](docs/product-profiles.md)** — Workbench, Coder, Scientist, Engineer, Assistant.
 - **[`docs/wiki-health.md`](docs/wiki-health.md)** — background link and asset checks, and the curate usage cap.
 - **[`docs/known-issues.md`](docs/known-issues.md)** — rough edges + deliberate deferrals in this release.
 - **[`docs/THIRD-PARTY-NOTICES.md`](docs/THIRD-PARTY-NOTICES.md)** — third-party attributions.

@@ -25,7 +25,7 @@ export function readUiMode(): UiMode {
   }
 }
 
-export default function ModeToggle() {
+export default function ModeToggle({ locked = false }: { locked?: boolean }) {
   const [mode, setMode] = useState<UiMode>(readUiMode);
   useEffect(() => {
     try { localStorage.setItem(UI_MODE_KEY, mode); } catch { /* quota */ }
@@ -41,6 +41,7 @@ export default function ModeToggle() {
   }, []);
 
   const flip = () => {
+    if (locked) return;
     const next: UiMode = mode === "power" ? "zen" : "power";
     // Persist SYNCHRONOUSLY: the dispatch below swaps the shell, which
     // unmounts this very instance — the [mode] effect would never run
@@ -60,6 +61,7 @@ export default function ModeToggle() {
         : "Switch to Power mode — the full 3-column workbench"}
       aria-label="Toggle Power / Zen mode"
       data-tour="mode-toggle"
+      disabled={locked}
       onClick={flip}
     >
       {mode === "power" ? (

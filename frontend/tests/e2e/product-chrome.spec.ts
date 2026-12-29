@@ -1,0 +1,158 @@
+/**
+ * Product gemstone chrome, dropdown, settings modal, and Global Yes/No.
+ * Runs against the isolated mocked backend (E2E_MOCK=1).
+ */
+import { test, expect, type Page } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { captureMock, mockExited, mockReport } from "./mockLog";
+
+const MOCK_WS = "/tmp/switchbay-e2e-mock-ws";
+const PORT = process.env.E2E_PRODUCT_PORT || "41772";
+const BASE = process.env.E2E_BASE_URL || `http://127.0.0.1:${PORT}`;
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.resolve(here, "../../..");
+const dist = path.join(repo, "frontend/dist");
+
+let mockProc: ChildProcess | null = null;
+let startedHere = false;
+
+async function waitHealth(url: string, timeoutMs = 20_000): Promise<void> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    if (mockExited()) break;
+    try {
+      const r = await fetch(`${url}/api/health`);
+      if (r.ok) {
+        const body = await r.json();
+        if (body.e2e_mock === true && body.workspace === MOCK_WS) return;
+        throw new Error("refusing non-fixture backend");
+      }
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`mock backend did not become healthy at ${url}\n${mockReport()}`);
+}
+
+test.beforeAll(async () => {
+  if (!fs.existsSync(path.join(dist, "index.html"))) {
+    throw new Error("frontend/dist missing — build before Playwright");
+  }
+  let healthy = false;
+  try {
+    const r = await fetch(`${BASE}/api/health`);
+    if (r.ok) {
+      const body = (await r.json()) as { workspace?: string; e2e_mock?: boolean };
+      healthy = Boolean(body.e2e_mock && body.workspace === MOCK_WS);
+    }
+  } catch {
+    /* start our own */
+  }
+  if (!healthy) {
+    mockProc = spawn(
+      "uv",
+      ["run", "--no-sync", "python", path.join(here, "mock_backend.py"),
+        "--host", "127.0.0.1", "--port", PORT, "--dist", dist],
+      { cwd: repo, env: { ...process.env, PYTHONPATH: path.join(repo, "src") }, stdio: "pipe" },
+    );
+    captureMock(mockProc);
+    startedHere = true;
+    await waitHealth(BASE);
+  }
+});
+
+test.afterAll(async () => {
+  if (startedHere && mockProc && mockProc.pid) mockProc.kill("SIGTERM");
+});
+
+async function open(page: Page, mode: "power" | "zen", theme: "light" | "dark", width: number) {
+  await page.addInitScript(([m, t]) => {
+    localStorage.setItem("sy:ui-mode", m as string);
+    localStorage.setItem("sy:theme", t as string);
+    document.documentElement.setAttribute("data-theme", t as string);
+  }, [mode, theme] as const);
+  await page.setViewportSize({ width, height: 800 });
+  const resp = await page.goto(BASE + "/", { waitUntil: "domcontentloaded" });
+  expect(resp?.ok()).toBe(true);
+  await page.locator(mode === "zen" ? ".sy-zen" : ".sy-shell").waitFor({ timeout: 15_000 });
+  await page.getByTestId("product-gemstone").waitFor({ timeout: 15_000 });
+}
+
+const WIDTHS = [420, 768, 1280];
+const MODES: Array<"power" | "zen"> = ["power", "zen"];
+const THEMES: Array<"light" | "dark"> = ["light", "dark"];
+
+for (const mode of MODES) {
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test(`gemstone chrome ${mode} ${theme} ${width}px`, async ({ page }) => {
+        await open(page, mode, theme, width);
+        const gem = page.getByTestId("product-gemstone");
+        await expect(gem).toBeVisible();
+        const gemBox = await gem.boundingBox();
+        expect(gemBox).toBeTruthy();
+        expect(gemBox!.width).toBeGreaterThan(16);
+        if (width > 420 || mode === "zen") {
+          await expect(page.getByTestId("product-brand")).toBeVisible();
+          await expect(page.getByTestId("product-brand")).toContainText("switchbay");
+          await expect(page.getByTestId("product-brand")).toContainText("Workbench");
+        }
+        const ws = page.locator(".sy-ws-wrap").first();
+        await expect(ws).toBeVisible();
+        const wsBox = await ws.boundingBox();
+        expect(wsBox).toBeTruthy();
+        if (gemBox && wsBox) {
+          const overlap = gemBox.x < wsBox.x + wsBox.width
+            && gemBox.x + gemBox.width > wsBox.x
+            && gemBox.y < wsBox.y + wsBox.height
+            && gemBox.y + gemBox.height > wsBox.y;
+          expect(overlap).toBe(false);
+        }
+      });
+    }
+  }
+}
+
+test("dropdown lists profiles and Settings and +", async ({ page }) => {
+  await open(page, "power", "dark", 1280);
+  await page.getByTestId("product-gemstone").click();
+  const menu = page.getByTestId("product-dropdown");
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText("Workbench");
+  await expect(menu).toContainText("Coder");
+  await expect(page.getByTestId("product-settings")).toBeVisible();
+  await expect(page.getByTestId("product-add")).toBeVisible();
+});
+
+test("settings modal opens over profile defaults", async ({ page }) => {
+  await open(page, "power", "light", 1280);
+  await page.getByTestId("product-brand").click();
+  await page.getByTestId("product-settings").click();
+  const modal = page.getByTestId("product-settings-modal");
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText("Graph on");
+  await expect(page.getByTestId("product-scope-workspace")).toBeVisible();
+  await expect(page.getByTestId("product-scope-global")).toBeVisible();
+});
+
+test("global save warns Yes/No when a workspace is Workspace-scoped", async ({ page }) => {
+  await open(page, "power", "dark", 1280);
+  await page.getByTestId("product-gemstone").click();
+  await page.getByRole("option", { name: "Coder" }).click();
+  await expect(page.getByTestId("product-brand")).toContainText("Coder");
+  await page.getByTestId("product-gemstone").click();
+  await page.getByTestId("product-settings").click();
+  await page.getByTestId("product-scope-global").click();
+  await page.getByTestId("product-settings-save").click();
+  const warn = page.getByTestId("product-global-warning");
+  await expect(warn).toBeVisible();
+  await expect(page.getByTestId("product-global-yes")).toBeVisible();
+  await expect(page.getByTestId("product-global-no")).toBeVisible();
+  await page.getByTestId("product-global-no").click();
+  await expect(warn).toHaveCount(0);
+});

@@ -18,6 +18,8 @@ export type WalkCtx = {
   setSettingsOpen: (open: boolean) => void;
   setUiMode: (mode: UiMode) => void;
   uiMode: UiMode;
+  graphHidden?: boolean;
+  visibleTabIds?: string[];
 };
 
 type Step = {
@@ -284,7 +286,15 @@ type Props = {
 };
 
 export default function Walkthrough({ open, onClose, ctx }: Props) {
-  const [steps] = useState(buildSteps);
+  const [steps] = useState(() => buildSteps().filter((step) => {
+    if (ctx.graphHidden && (step.id === "graph" || step.id === "node-modal" || step.id === "browser")) {
+      return false;
+    }
+    if (ctx.visibleTabIds && step.id === "graph" && !ctx.visibleTabIds.includes("graph")) {
+      return false;
+    }
+    return true;
+  }));
   const [i, setI] = useState(0);
   const [hole, setHole] = useState<Rect | null>(null);
   const [extras, setExtras] = useState<Rect[]>([]);

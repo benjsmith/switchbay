@@ -177,6 +177,7 @@ def _hello_payload(app: web.Application) -> dict:
         hydrating=bool(app.get("workspace_hydrating")),
         switch_seq=int(app.get("workspace_switch_seq") or 0) or None,
         boot_id=str(app.get("boot_id") or "") or None,
+        product=_daemon_ns._public_product(workspace),
     )
 
 async def _enrich_graph_cache(app: web.Application, ws_key: str) -> None:

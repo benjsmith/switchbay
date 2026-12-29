@@ -164,6 +164,14 @@ async def _activate(app: web.Application, new_path: Path) -> None:
     app["thread_id"] = None
     app["thread_kind"] = None
     workspaces.register(new_path, set_active=True)
+    try:
+        from switchbay import product_select
+        log.info(
+            "workspace %s product definition %s",
+            new_path, product_select.selected_id(new_path),
+        )
+    except Exception:  # noqa: BLE001
+        log.exception("could not log product definition for %s", new_path)
     task = asyncio.create_task(_hydrate_workspace(app, new_path, seq))
     app["workspace_hydrate_task"] = task
     try:

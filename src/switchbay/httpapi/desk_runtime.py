@@ -338,6 +338,12 @@ async def _curate_extra_system(
     )
     if ont:
         extra = (extra + "\n\n" + ont).strip()
+    from switchbay import product_resolve
+    guidance = str(
+        (product_resolve.resolve(workspace).get("curator_guidance") or "")
+    ).strip()
+    if guidance:
+        extra = (extra + "\n\nProduct profile:\n" + guidance).strip()
     return extra
 
 async def _run_curate_desk(

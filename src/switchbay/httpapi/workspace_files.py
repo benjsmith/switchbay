@@ -369,6 +369,14 @@ def _compose_mode(workspace: Path) -> dict[str, Any]:
             tid = str(spec.get("id") or "")
             if tid and tid not in pinned_ids:
                 unpinned_wiki_tabs.append(spec)
+    from switchbay import product_filter, product_resolve
+    resolved = product_resolve.resolve(workspace)
+    tabs = product_filter.filter_tabs(tabs, resolved)
+    hidden_tabs = product_filter.hidden_tab_ids(resolved)
+    unpinned_wiki_tabs = [
+        spec for spec in unpinned_wiki_tabs
+        if str(spec.get("id") or "") not in hidden_tabs
+    ]
     return {
         **mode,
         "tabs": tabs,
@@ -389,4 +397,20 @@ def _compose_mode(workspace: Path) -> dict[str, Any]:
             ),
         },
         "unpinned_wiki_tabs": unpinned_wiki_tabs,
+        "product": {
+            "id": resolved.get("id"),
+            "display_name": resolved.get("display_name"),
+            "color": resolved.get("color"),
+            "defaults": resolved.get("defaults"),
+            "settings_hide": product_filter.hidden_settings_groups(resolved),
+            "graph": product_filter.graph_visible(resolved),
+            "landing_tab": product_filter.landing_tab_id(
+                resolved, [str(t.get("id")) for t in tabs if isinstance(t, dict)],
+            ),
+            "zen_surfaces": resolved.get("zen_surfaces"),
+            "ui_mode_lock": bool((resolved.get("defaults") or {}).get("ui_mode_lock")),
+            "sharing_emphasis": bool(
+                (resolved.get("defaults") or {}).get("sharing_emphasis")
+            ),
+        },
     }

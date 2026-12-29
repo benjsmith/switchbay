@@ -89,6 +89,16 @@ async def handle_verbs(request: web.Request) -> web.Response:
             "description": c["description"] or f"user command ({c['scope']})",
             "scope": c["scope"],
         })
+    from switchbay import product_filter, product_resolve
+    hidden = product_filter.hidden_slash_names(
+        product_resolve.resolve(request.app["workspace"]),
+    )
+    if hidden:
+        items = [
+            item for item in items
+            if str(item.get("name") or "") not in hidden
+            and not hidden.intersection(item.get("aliases") or [])
+        ]
     return web.json_response({"verbs": items})
 
 def _detect_shellish(text: str) -> bool:

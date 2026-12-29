@@ -123,6 +123,129 @@ html body {
   letter-spacing: -0.01em;
   color: var(--text);
 }
+.sy-product-chrome {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sy-gemstone {
+  position: relative;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+}
+.sy-gemstone-facet {
+  position: absolute;
+  inset: 0;
+  width: 28px;
+  height: 28px;
+  fill: color-mix(in srgb, currentColor 16%, var(--bg-elev));
+  stroke: color-mix(in srgb, currentColor 70%, var(--line-strong));
+  stroke-width: 1.1;
+}
+.sy-gemstone-glyph {
+  position: absolute;
+  inset: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.sy-gemstone-glyph svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.sy-product-brand {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 280px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+}
+.sy-product-switchbay { color: var(--text); }
+.sy-product-sep { color: var(--text-faint); font-weight: 500; }
+.sy-product-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sy-product-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 120;
+  min-width: 220px;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-md);
+}
+.sy-product-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sy-product-item:hover, .sy-product-item--sel { background: var(--bg-hover); }
+.sy-product-item-glyph, .sy-product-item-glyph svg { width: 16px; height: 16px; display: block; }
+.sy-product-menu-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.sy-product-foot-btn {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  color: var(--text);
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.sy-product-locked { padding: 6px 8px; color: var(--text-muted); font-size: var(--fs-sm); }
+.sy-product-settings {
+  width: min(560px, calc(100vw - 24px));
+  max-width: min(560px, calc(100vw - 24px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  opacity: 1;
+}
+.sy-product-field, .sy-product-check { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.sy-product-check { flex-direction: row; align-items: center; gap: 8px; }
+.sy-product-field-row { display: flex; gap: 12px; }
+.sy-product-fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; }
+.sy-product-scope { display: flex; gap: 8px; margin: 12px 0; }
+.sy-product-scope button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-elev); }
+.sy-product-scope--on { outline: 2px solid var(--accent); }
+.sy-product-warn { margin: 8px 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.sy-product-error { color: var(--err); }
 .sy-mode-switcher {
   display: inline-flex;
   align-items: center;
@@ -9426,16 +9549,23 @@ a.sy-source-cite { color: var(--accent-text); }
  * shared .sy-ws-menu drops beneath it. The button reuses the faint-
  * until-hover .sy-zen-chrome treatment (design language of the other
  * floating chrome clusters). */
-.sy-ws-wrap--zen {
+.sy-zen-left-cluster {
   position: absolute;
-  /* After ↻ (16) + ✂ (52) + + (88, 28px) + 8px gap. */
   top: 16px;
   left: 124px;
   height: 28px;
-  /* Above graph-search (z-index 70) so the brand remains clickable. */
   z-index: 80;
   display: inline-flex;
   align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sy-ws-wrap--zen {
+  position: relative;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
 }
 .sy-zen-brand-btn {
   position: static;   /* the wrap owns placement; the button just flows */
@@ -9456,11 +9586,18 @@ a.sy-source-cite { color: var(--accent-text); }
  * .sy-zen), so they never overlap and neither runs off the window.
  * The search rules outrank Curiosity Engine's own .graph-search rule,
  * whose stylesheet loads after this one. */
-.sy-ws-wrap--zen {
+.sy-zen-left-cluster {
   left: var(--sy-zen-ws-left, 124px);
   top: var(--sy-zen-ws-top, 16px);
   max-width: var(--sy-zen-ws-max, calc(100% - 136px));
   min-width: 0;
+}
+.sy-zen-left-cluster .sy-product-brand {
+  max-width: 180px;
+}
+.sy-zen-left-cluster .sy-product-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sy-ws-wrap--zen .sy-zen-brand-btn {
   max-width: 100%;
@@ -10660,6 +10797,7 @@ body.sy-embed-hosting {
 }
 @media (max-width: 420px) {
   .sy-topbar .sy-brand { display: none; }
+  .sy-topbar .sy-product-brand { display: none; }
   .sy-orch-end { display: none; }
 }
 @media (max-width: 760px) and (prefers-reduced-motion: reduce) {

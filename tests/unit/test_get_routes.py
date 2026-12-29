@@ -100,6 +100,7 @@ READ = {
     "/api/pasteboard", "/api/pasteboard/image", "/api/pasteboard/slot",
     "/api/preview/errors", "/api/preview/logs", "/api/preview/servers",
     "/api/permission/allow", "/api/permission/pending", "/api/plot",
+    "/api/product",
     "/api/plot/figure", "/api/plots", "/api/plots/{plot_id}/thumb",
     "/api/projects", "/api/projects/{name}", "/api/proposals/pending",
     "/api/public-write", "/api/rail/events", "/api/report-packages",

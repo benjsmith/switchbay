@@ -209,7 +209,13 @@ class MetaOntology:
 
 
 def config_path(workspace: Path) -> Path:
-    return Path(workspace) / CONFIG_REL
+    root = Path(workspace)
+    try:
+        from . import project_kg
+        root = project_kg.ce_workspace(root)
+    except Exception:  # noqa: BLE001
+        root = Path(workspace)
+    return root / CONFIG_REL
 
 
 def load_file(path: Path) -> MetaOntology:
@@ -330,10 +336,9 @@ def apply_to_graph(
     """Stamp labels and colours onto a viewer bundle.
 
     Node ``type`` and typed edges stay as Curiosity Engine emitted
-    them. ``workspace`` is accepted for compatibility and is not
-    used to rewrite the graph.
+    them. ``workspace`` stores extra-type colour assignments so
+    removing a type does not reshuffle the types that remain.
     """
-    del workspace
     data["metaOntology"] = ontology.to_viewer()
     palette = data.get("palette")
     if not isinstance(palette, dict):
@@ -349,6 +354,8 @@ def apply_to_graph(
             palette[node.type] = color
             if node.folder and node.folder not in palette:
                 palette[node.folder] = color
+    from . import type_palette
+    type_palette.apply_theme_palette(data, ontology, workspace)
     by_node = {n.type: n for n in ontology.nodes}
     by_edge = {e.type: e for e in ontology.edges}
 
