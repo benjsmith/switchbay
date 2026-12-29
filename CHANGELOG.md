@@ -3,6 +3,44 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-29 — v0.45.0
+
+**Migration:** existing workspaces stay on Workbench and are not given
+a meta-ontology file.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Product profiles.** Switch Bay ships Workbench, Coder, Scientist,
+  Engineer and Assistant. Each profile chooses which tabs, desks and
+  Settings groups a workspace shows, plus defaults such as the graph,
+  wiki and landing tab. Chat, the rail, Settings and the model picker
+  stay available on every profile. A custom definition can be added
+  beside the shipped presets. (#105)
+- **Gemstone chrome and profile list.** The top left shows a gemstone
+  glyph and `switchbay |` plus the current profile name. That control
+  opens the profile list. (#105)
+- **Workspace and Global profile settings.** Settings in the profile
+  list opens a modal that can save edits for this workspace or for
+  every workspace on the profile. Saving Global asks Yes or No when
+  one or more of those workspaces are Workspace-scoped. Yes moves them
+  to the Global customization. No leaves them as they are. (#105)
+- **Create a profile.** **+** asks for a name and creates a profile
+  that starts from Workbench. (#105)
+- **Admin lock and allow.** An admin file can pin the profile with
+  `lock`, `definition` and `allow`. Admin feature flags still win: a
+  profile cannot turn sharing or egress back on when the admin file
+  turned them off. (#105)
+- **Meta-ontology for new workspaces.** A newly registered workspace
+  receives a default meta-ontology file when that file is absent.
+  Extra page types get a stable colour in the graph and the file
+  browser, with a light value and a dark value. (#105)
+- **New workspaces take the last-used profile.** The last profile set
+  becomes the default for a newly created workspace. (#105)
+
 ## 2026-12-26 — v0.44.1
 
 **Migration:** none. On the next health pass, a living page whose
