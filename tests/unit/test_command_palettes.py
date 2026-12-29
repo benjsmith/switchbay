@@ -81,6 +81,14 @@ def test_work_and_code_slash_hints_match():
     assert command_palettes.hint_shipped("/work") == "work"
     assert command_palettes.hint_shipped("/steer") == "work"
     assert command_palettes.hint_shipped("/code") == "code"
+    assert command_palettes.hint_shipped("/rca") == "rca"
+    rca = command_palettes.resolve(None, "rca", rung=_rung(48, "Qwen3.8-27B"))
+    assert rca is not None
+    assert "research_search" in rca.tools
+    assert "research_fetch" in rca.tools
+    assert "propose_wiki_page" in rca.tools
+    assert "create_report" in rca.tools
+    assert "rca" in command_palettes.SHIPPED
     assert command_palettes.hint_shipped("please /work the plan") == "work"
     rung = _rung()
     got = command_palettes.resolve(None, "steer", rung=rung)

@@ -24,6 +24,18 @@ from switchbay.httpapi._ns import _daemon_ns
 
 log = logging.getLogger("switchbay.daemon")
 
+def science_research_prompt(workspace: Path, text: str) -> str:
+    """Scientist literature review asks Research to search papers."""
+    from switchbay import product_resolve
+    if product_resolve.resolve(workspace).get("id") != "science":
+        return text
+    return (
+        text
+        + " Literature review uses research_search with "
+        "source=papers, then fetch, ingest, and a cited brief."
+    )
+
+
 def _desk_spec(sname: str) -> dict[str, Any] | None:
     """Slash name → standing-desk spec. None if not a desk slash."""
     n = (sname or "").strip().lower()
@@ -458,13 +470,7 @@ async def _run_desk(
             staff = not (prompt or "").strip()
             text = (prompt or "").strip() or str(spec["staff"])
             if kind == "research":
-                from switchbay import product_resolve
-                if product_resolve.resolve(ws_path).get("id") == "science":
-                    text = (
-                        text
-                        + " Literature review uses research_search with "
-                        "source=papers, then fetch, ingest, and a cited brief."
-                    )
+                text = science_research_prompt(ws_path, text)
             cmd = spec.get("command")
             excerpt = (
                 f"[{cmd} · background] {prompt}"

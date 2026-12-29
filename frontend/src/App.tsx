@@ -3463,6 +3463,7 @@ export default function App() {
               window.dispatchEvent(new CustomEvent("sy:ui-mode", { detail: { mode } }));
             },
             uiMode,
+            uiModeLock: Boolean(product.ui_mode_lock || product.defaults?.ui_mode_lock),
             graphHidden,
             visibleTabIds: visibleTabs.map((t) => t.id),
           }}

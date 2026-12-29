@@ -608,6 +608,16 @@ def looks_like_diagnostic(text: str) -> bool:
     ))
 
 
+def needs_outside_sources(text: str) -> bool:
+    """True when an RCA brief asks for a paper, vendor note, or incident write-up."""
+    return bool(re.search(
+        r"\b(papers?|vendor notes?|incident write-?ups?|public incident|"
+        r"literature|advisory|release notes)\b",
+        text or "",
+        re.I,
+    ))
+
+
 def _chief_upgrade(
     *,
     preference: float,

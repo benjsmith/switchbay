@@ -127,7 +127,11 @@ async def _dispatch_auto(
     # session (constrained=True). Duration/continuous local still host-
     # waves, one worker at a time — do not skip duration machinery.
     ce_provider_wave = task_kind == "curation" and not constrained
-    projects_desk_wave = task_kind in {"projects", "code"}
+    projects_desk_wave = task_kind in {"projects", "code", "rca"}
+    diagnostic_wave = (
+        task_kind in {None, "auto"}
+        and sbk.looks_like_diagnostic(text)
+    )
     deck_wave = task_kind == "deck"
     research_desk_wave = task_kind == "research"
     desk_id = sbk.choose_desk(
@@ -141,6 +145,8 @@ async def _dispatch_auto(
         research=bool(features.research),
         code=bool(features.code),
     )
+    if diagnostic_wave and desk_id is None:
+        desk_id = sbk.DESK_AUTO
     if desk_id == sbk.DESK_AUTO and not task_kind:
         task_kind = "auto"
     plain_single = (
@@ -206,6 +212,7 @@ async def _dispatch_auto(
         plain_single and not ce_provider_wave
         and not projects_desk_wave and not deck_wave
         and not research_desk_wave
+        and not diagnostic_wave
         and not bool(features.web_ingest)
     ):
         await _daemon_ns._chat_notice(
@@ -535,7 +542,9 @@ async def _dispatch_auto(
                 web_ingest=bool(features.web_ingest),
                 diagnostic=sbk.looks_like_diagnostic(text),
             )
-            if auto_hires:
+            if auto_hires and diagnostic_wave:
+                project_hires = [d.to_dict() for d in auto_hires]
+            elif auto_hires:
                 research_hires = [d.to_dict() for d in auto_hires]
             sbk.seat(
                 workspace, sbk.DESK_AUTO,
@@ -574,6 +583,25 @@ async def _dispatch_auto(
                 family=RCA_FAMILY,
                 staff_desk=True,
             )
+            if sbk.needs_outside_sources(text):
+                research_hire = sbk.decide_hire(
+                    sbk.HireRequest(
+                        package_id=sbk.RESEARCH_ID,
+                        justification="rca: outside source",
+                        needed_tools=["research_search", "research_fetch"],
+                        needed_skills=["vault-ingest-research"],
+                        desk_prior=True,
+                        kind="specialist",
+                    ),
+                    preference=pref,
+                    chief=(pid, model),
+                    org=[],
+                    workspace=workspace,
+                    chief_tools=list(_CHIEF_TOOLS),
+                    pi_available=sbk.pi_available(),
+                )
+                if research_hire.accepted:
+                    decisions = [research_hire, *decisions]
             project_hires = [d.to_dict() for d in decisions]
             sbk.seat(
                 workspace, sbk.DESK_RCA,

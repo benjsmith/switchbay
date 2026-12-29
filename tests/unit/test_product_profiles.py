@@ -247,6 +247,19 @@ def test_engineering_advertises_rca_desk():
     assert order[0] == "rca"
 
 
+def test_scientist_research_asks_for_papers(iso):
+    from switchbay.httpapi.desk_runtime import science_research_prompt
+
+    ws = _ws(iso, "lab")
+    product_select.select_for_workspace(ws, "science")
+    prompt = science_research_prompt(ws, "review the literature on attention")
+    assert "source=papers" in prompt
+    product_select.select_for_workspace(ws, "full")
+    assert science_research_prompt(ws, "review the literature on attention") == (
+        "review the literature on attention"
+    )
+
+
 def test_science_hides_code_and_live_preview():
     raw = product_load.shipped_definition("science")
     assert raw is not None

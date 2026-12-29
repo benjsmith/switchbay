@@ -267,3 +267,43 @@ test("Assistant locks Zen and keeps the simplified surface", async ({ page }) =>
   await expect(page.getByRole("button", { name: "Agents" })).toBeVisible();
   await page.screenshot({ path: "/opt/cursor/artifacts/assistant-zen.png", fullPage: true });
 });
+
+async function openAssistant(page: Page) {
+  await fetch(`${BASE}/api/product/select`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "helper" }),
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem("sy:ui-mode", "zen");
+    localStorage.setItem("sy:theme", "light");
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const resp = await page.goto(BASE + "/", { waitUntil: "domcontentloaded" });
+  expect(resp?.ok()).toBe(true);
+  await page.locator(".sy-zen").waitFor({ timeout: 15_000 });
+}
+
+test("Assistant keeps Chat on the simplified surface", async ({ page }) => {
+  await openAssistant(page);
+  await page.getByRole("button", { name: "Agents" }).click();
+  await page.getByRole("menuitem", { name: /Chat/ }).click();
+  await expect(page.getByText("type a message to begin")).toBeVisible();
+});
+
+test("Assistant Settings hides packs, MCP, Pi, wiki health, and comms", async ({ page }) => {
+  await openAssistant(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { name: "LLM providers" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Extension packs" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "MCP servers" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Optional rail harness · Pi" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Wiki health" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Comms streams" })).toHaveCount(0);
+});
+
+test("Assistant keeps Sharing available", async ({ page }) => {
+  await openAssistant(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { name: "Sharing and history" })).toBeVisible();
+});

@@ -34,6 +34,7 @@ from .harness import NodeRequest, NodeResult, pi_available, pick_harness, run_no
 from .hire import (
     HireDecision, HireRequest, decide_hire, pick_family_hires,
     looks_like_diagnostic,
+    needs_outside_sources,
     pick_auto_hires,
     pick_critic_model, pick_fast_model, pick_kernel_model, pick_worker_model,
     strong_check_mode,
@@ -90,6 +91,7 @@ __all__ = [
     "Package",
     "decide_hire",
     "looks_like_diagnostic",
+    "needs_outside_sources",
     "pick_auto_hires",
     "family_ids",
     "packages_for_desk",

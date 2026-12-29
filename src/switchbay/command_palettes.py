@@ -96,6 +96,15 @@ SHIPPED: dict[str, tuple[str, ...] | None] = {
         "ce_graph_retrieve",
         "read_source",
     ),
+    "rca": _WIKI_READ + (
+        "ce_tables",
+        "ce_vault_search",
+        "propose_wiki_page",
+        "propose_page_edit",
+        "create_report",
+        "research_search",
+        "research_fetch",
+    ),
     "code": _WIKI_READ + (
         "read_workspace_plan",
         "update_work_plan",
@@ -135,6 +144,7 @@ DESCRIPTIONS: dict[str, str] = {
     "work": "Work desk — projects + portfolio (not /project)",
     "code": "Code desk — explore / plan / edit / review",
     "research": "Research desk — search, fetch, ingest, cited brief",
+    "rca": "RCA desk — gather, causes, check, findings",
 }
 
 # Keyword → shipped palette when a user command doesn't name tools.
@@ -148,6 +158,7 @@ _HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\b(curate|curator)\b", re.I), "curate"),
     (re.compile(r"(/work\b|/steer\b|\bexec(utive)? deck\b|\bwork-plan\b|\borg systems\b)", re.I), "work"),
     (re.compile(r"(/code\b|\brefactor\b|\bcode review\b|\bimplement the\b)", re.I), "code"),
+    (re.compile(r"(/rca\b|\broot[- ]cause\b)", re.I), "rca"),
 )
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
