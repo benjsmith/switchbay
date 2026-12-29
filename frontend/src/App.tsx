@@ -3226,7 +3226,7 @@ export default function App() {
             workspaces={workspacesState}
             product={product}
             onProduct={setProduct}
-            graphVisible={!graphHidden}
+            graphVisible={product.graph !== false && product.defaults?.graph !== false}
             workspaceHydrating={workspaceHydrating}
             graphData={graphData}
             graphError={graphError}

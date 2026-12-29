@@ -245,7 +245,7 @@ export default function ZenShell({
   const wsName = workspace.split("/").filter(Boolean).pop() ?? "";
 
   return (
-    <div className="sy-zen" ref={rootRef}>
+    <div className={"sy-zen" + (graphVisible ? "" : " sy-zen--no-graph")} ref={rootRef}>
       {graphVisible && (
       <div className="sy-zen-left" style={{ flexBasis: `${split}%` }}>
         {/* Key by workspace: a switch fully remounts the CE graph so
@@ -258,6 +258,7 @@ export default function ZenShell({
         />
       </div>
       )}
+      {graphVisible && (
       <div
         className="sy-zen-divider"
         role="separator"
@@ -273,6 +274,7 @@ export default function ZenShell({
       >
         <span className="sy-zen-divider-grip" />
       </div>
+      )}
       <div className="sy-zen-right">
         <ZenSurfaceHost
           tabs={tabs}

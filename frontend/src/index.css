@@ -9599,6 +9599,12 @@ a.sy-source-cite { color: var(--accent-text); }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.sy-zen--no-graph .sy-zen-surf-head {
+  padding-left: 400px;
+}
+.sy-zen--no-graph .sy-zen-right {
+  width: 100%;
+}
 .sy-ws-wrap--zen .sy-zen-brand-btn {
   max-width: 100%;
   min-width: 0;
