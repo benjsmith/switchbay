@@ -212,12 +212,15 @@ function paletteColorOf(data: unknown, type: string): string | undefined {
 }
 
 function applyPaletteVars(root: ParentNode, data: unknown): void {
-  if (!data || typeof data !== "object" || !("palette" in data)) return;
-  const raw = (data as { palette?: unknown }).palette;
-  if (!raw || typeof raw !== "object") return;
+  if (!data || typeof data !== "object") return;
+  const rec = data as { palette?: unknown; paletteLight?: unknown; paletteDark?: unknown };
   const doc = root instanceof Document ? root : (root as Node).ownerDocument;
   const el = doc?.documentElement;
   if (!el) return;
+  const theme = el.getAttribute("data-theme") === "light" ? "light" : "dark";
+  const themed = theme === "light" ? rec.paletteLight : rec.paletteDark;
+  const raw = (themed && typeof themed === "object") ? themed : rec.palette;
+  if (!raw || typeof raw !== "object") return;
   for (const [typeName, color] of Object.entries(raw as Record<string, unknown>)) {
     if (typeof color !== "string") continue;
     const hex = color.trim();

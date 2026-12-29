@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
 import json
 import os
 import pathlib
@@ -48,6 +49,9 @@ STATE: dict[str, Any] = {
     "ce": "absent",
     "graph_tab": False,
     "show_reviews": False,
+    "product_id": "full",
+    "product_scope": {WS_A: "global", WS_B: "workspace"},
+    "product_defs": {},
     "session_label": "public",
     "exclusion_rules": [],
     "class_items": [],
@@ -158,16 +162,102 @@ def _tabs() -> list[dict[str, Any]]:
     return tabs
 
 
+_PRODUCTS = {
+    "full": {
+        "id": "full", "display_name": "Workbench",
+        "color": {"light": "#2f9874", "dark": "#6be8b3"},
+        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><rect x="3.5" y="3.5" width="7.2" height="7.2" rx="1.4" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "defaults": {"ui_mode": "power", "ui_mode_lock": False, "graph": True, "landing_tab": None},
+        "tabs": {"show": ["graph", "overview", "agents"], "hide": []},
+        "desks": {"emphasize": [], "hide": []},
+        "settings": {"hide": []},
+    },
+    "coding": {
+        "id": "coding", "display_name": "Coder",
+        "color": {"light": "#2b6f9e", "dark": "#7eb6dc"},
+        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M8.4 7.2 4.2 12l4.2 4.8" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "defaults": {"ui_mode": "power", "ui_mode_lock": False, "graph": False, "landing_tab": "overview"},
+        "tabs": {"show": ["overview", "live-preview", "projects", "agents"], "hide": ["graph"]},
+        "desks": {"emphasize": ["code", "auto"], "hide": []},
+        "settings": {"hide": []},
+    },
+    "science": {
+        "id": "science", "display_name": "Scientist",
+        "color": {"light": "#1f7a72", "dark": "#5ec4bc"},
+        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M9 3.5h6" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "defaults": {"ui_mode": "power", "graph": True},
+        "tabs": {"hide": ["table"]}, "desks": {"hide": ["code"]}, "settings": {"hide": []},
+    },
+    "engineering": {
+        "id": "engineering", "display_name": "Engineer",
+        "color": {"light": "#9a6a1f", "dark": "#e0b15a"},
+        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="3.1" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "defaults": {"ui_mode": "power", "graph": True},
+        "tabs": {"hide": []}, "desks": {"hide": []}, "settings": {"hide": []},
+    },
+    "helper": {
+        "id": "helper", "display_name": "Assistant",
+        "color": {"light": "#c4652a", "dark": "#f0a060"},
+        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M4.4 11.2 12 4.6l7.6 6.6" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "defaults": {"ui_mode": "zen", "ui_mode_lock": True, "graph": True},
+        "tabs": {"hide": []}, "desks": {"hide": []}, "settings": {"hide": ["sharing"]},
+        "zen_surfaces": ["agents", "chat"],
+    },
+}
+
+
+def _product_payload() -> dict[str, Any]:
+    ident = str(STATE.get("product_id") or "full")
+    base = dict(_PRODUCTS.get(ident) or _PRODUCTS["full"])
+    overlay = (STATE.get("product_defs") or {}).get(ident) or {}
+    if overlay:
+        base.update(overlay)
+    ws = STATE["workspace"]
+    catalog = []
+    for row in _PRODUCTS.values():
+        catalog.append({
+            "id": row["id"],
+            "display_name": row["display_name"],
+            "color": row["color"],
+            "glyph_svg": row["glyph_svg"],
+            "preset": True,
+        })
+    scoped = [
+        path for path, scope in (STATE.get("product_scope") or {}).items()
+        if scope == "workspace"
+    ]
+    defaults = dict(base.get("defaults") or {})
+    return {
+        **base,
+        "scope": (STATE.get("product_scope") or {}).get(ws, "global"),
+        "locked": False,
+        "catalog": catalog,
+        "workspace_scoped": scoped if ident == "coding" else [],
+        "graph": defaults.get("graph", True),
+        "landing_tab": defaults.get("landing_tab"),
+        "ui_mode_lock": bool(defaults.get("ui_mode_lock")),
+        "settings_hide": list((base.get("settings") or {}).get("hide") or []),
+        "definition": base,
+        "last_definition": ident,
+    }
+
+
 def _hello() -> dict[str, Any]:
     ws = STATE["workspace"]
+    product = _product_payload()
+    tabs = _tabs()
+    if product.get("graph") is False:
+        tabs = [t for t in tabs if t.get("id") != "graph"]
     return {
         "type": "hello",
         "workspace": ws,
         "default_file": None,
         "mode": {
             "name": "default",
-            "tabs": _tabs(),
+            "tabs": tabs,
+            "product": product,
         },
+        "product": product,
         "selection": None,
         "workspaces": {
             "paths": [WS_A, WS_B, WS_LARGE],
@@ -454,6 +544,81 @@ async def handle_workspaces_switch(request: web.Request) -> web.Response:
 
 async def handle_mode(_request: web.Request) -> web.Response:
     return web.json_response(_hello()["mode"])
+
+
+async def handle_product_get(_request: web.Request) -> web.Response:
+    return web.json_response(_product_payload())
+
+
+async def handle_product_select(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        body = {}
+    ident = str((body or {}).get("id") or "full")
+    if ident not in _PRODUCTS:
+        return web.json_response({"error": "unknown"}, status=400)
+    STATE["product_id"] = ident
+    await _broadcast(_hello())
+    return web.json_response(_product_payload())
+
+
+async def handle_product_save(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        body = {}
+    ident = str(STATE.get("product_id") or "full")
+    scope = str((body or {}).get("scope") or "workspace")
+    definition = (body or {}).get("definition") or {}
+    if scope == "global":
+        peers = [
+            path for path, sc in (STATE.get("product_scope") or {}).items()
+            if sc == "workspace"
+        ]
+        if peers and "move_workspace_scoped" not in (body or {}):
+            return web.json_response({
+                "warning": "workspace_scoped",
+                "workspaces": peers,
+            })
+        if (body or {}).get("move_workspace_scoped") is True:
+            for path in peers:
+                STATE["product_scope"][path] = "global"
+        STATE.setdefault("product_defs", {})[ident] = definition
+        STATE["product_scope"][STATE["workspace"]] = "global"
+    else:
+        STATE["product_scope"][STATE["workspace"]] = "workspace"
+        STATE.setdefault("product_defs", {})[ident] = definition
+    defaults = definition.get("defaults") if isinstance(definition, dict) else None
+    if isinstance(defaults, dict) and ident in _PRODUCTS:
+        _PRODUCTS[ident]["defaults"] = {**_PRODUCTS[ident].get("defaults", {}), **defaults}
+        if "graph" in defaults:
+            _PRODUCTS[ident]["defaults"]["graph"] = bool(defaults.get("graph"))
+    await _broadcast(_hello())
+    return web.json_response(_product_payload())
+
+
+async def handle_product_create(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        body = {}
+    name = str((body or {}).get("name") or "Custom").strip() or "Custom"
+    ident = "custom"
+    _PRODUCTS[ident] = {
+        **_PRODUCTS["full"],
+        "id": ident,
+        "display_name": name,
+    }
+    STATE["product_id"] = ident
+    await _broadcast(_hello())
+    return web.json_response(_product_payload())
+
+
+async def handle_product_glyph(_request: web.Request) -> web.Response:
+    return web.json_response({
+        "svg": _PRODUCTS["full"]["glyph_svg"],
+    })
 
 
 async def handle_threads(_request: web.Request) -> web.Response:
@@ -1222,6 +1387,11 @@ def build_app(dist: pathlib.Path) -> web.Application:
     app.router.add_get("/api/workspaces", handle_workspaces)
     app.router.add_post("/api/workspaces/switch", handle_workspaces_switch)
     app.router.add_get("/api/mode", handle_mode)
+    app.router.add_get("/api/product", handle_product_get)
+    app.router.add_post("/api/product/select", handle_product_select)
+    app.router.add_post("/api/product/save", handle_product_save)
+    app.router.add_post("/api/product/create", handle_product_create)
+    app.router.add_post("/api/product/glyph", handle_product_glyph)
     app.router.add_get("/api/threads", handle_threads)
     app.router.add_get("/api/graph/data", handle_graph)
     app.router.add_post("/api/e2e/fail-save", handle_fail_save)
@@ -1247,7 +1417,19 @@ def main() -> None:
     p.add_argument("--port", type=int, default=41765)
     p.add_argument("--dist", required=True)
     args = p.parse_args()
-    web.run_app(build_app(pathlib.Path(args.dist)), host=args.host, port=args.port, print=None)
+    dist = pathlib.Path(args.dist)
+    # Previous Playwright specs SIGTERM their mock and exit immediately.
+    # On a loaded runner the old process can still hold the port for a
+    # moment, so retry bind instead of failing the next spec.
+    deadline = time.time() + 8
+    while True:
+        try:
+            web.run_app(build_app(dist), host=args.host, port=args.port, print=None)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE or time.time() >= deadline:
+                raise
+            time.sleep(0.2)
 
 
 if __name__ == "__main__":

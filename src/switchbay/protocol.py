@@ -144,6 +144,7 @@ def hello(
     hydrating: bool = False,
     switch_seq: int | None = None,
     boot_id: str | None = None,
+    product: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     # `thread_id` = the daemon's focused thread, so a connecting client
     # can hydrate the right rail without a /api/threads round-trip.
@@ -169,6 +170,8 @@ def hello(
         payload["web_policy"] = web_policy
     if act_policy is not None:
         payload["act_policy"] = act_policy
+    if product is not None:
+        payload["product"] = product
     return custom(payload)
 
 

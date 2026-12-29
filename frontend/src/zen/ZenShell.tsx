@@ -15,6 +15,8 @@ import RunningTasksButton from "../layout/RunningTasksButton";
 import HelpButton from "../layout/HelpButton";
 import SettingsButton from "../layout/SettingsButton";
 import WorkspaceSwitcher from "../layout/WorkspaceSwitcher";
+import ProductChrome from "../product/ProductChrome";
+import type { ProductView } from "../ws";
 import useZenTopRowLayout from "./zenTopRowLayout";
 
 /**
@@ -43,6 +45,9 @@ function readSplit(): number {
 type Props = {
   workspace: string;
   workspaces: Workspaces;
+  product: ProductView;
+  onProduct: (next: ProductView) => void;
+  graphVisible?: boolean;
   workspaceHydrating?: boolean;
   graphData: GraphData | null;
   graphError: string | null;
@@ -84,7 +89,8 @@ type Props = {
 };
 
 export default function ZenShell({
-  workspace, workspaces, workspaceHydrating = false, graphData, graphError, filesVersion,
+  workspace, workspaces, product, onProduct, graphVisible = true,
+  workspaceHydrating = false, graphData, graphError, filesVersion,
   tabs, surface, setSurface, artifact, onJumpArtifact,
   entries, onSubmit, focusedThread, focusedThreadKind,
   onSwitchThread, onNewThread, termWs, activeRunIds, activeRuns,
@@ -239,7 +245,8 @@ export default function ZenShell({
   const wsName = workspace.split("/").filter(Boolean).pop() ?? "";
 
   return (
-    <div className="sy-zen" ref={rootRef}>
+    <div className={"sy-zen" + (graphVisible ? "" : " sy-zen--no-graph")} ref={rootRef}>
+      {graphVisible && (
       <div className="sy-zen-left" style={{ flexBasis: `${split}%` }}>
         {/* Key by workspace: a switch fully remounts the CE graph so
             nothing from the previous workspace lingers (same contract
@@ -250,6 +257,8 @@ export default function ZenShell({
           showAddFile
         />
       </div>
+      )}
+      {graphVisible && (
       <div
         className="sy-zen-divider"
         role="separator"
@@ -265,9 +274,11 @@ export default function ZenShell({
       >
         <span className="sy-zen-divider-grip" />
       </div>
+      )}
       <div className="sy-zen-right">
         <ZenSurfaceHost
           tabs={tabs}
+          syntheticAllow={product.zen_surfaces}
           surface={surface}
           setSurface={setSurface}
           artifact={artifact}
@@ -293,13 +304,16 @@ export default function ZenShell({
       {/* Brand doubles as the workspace switcher — same dropdown as
           Power's top-bar pill (switch / add / share / merge / archive),
           just wearing the faint floating-chrome look. */}
-      <WorkspaceSwitcher
-        variant="zen"
-        workspaces={workspaces}
-        modeName="zen"
-        fallbackLabel={wsName}
-        hydrating={workspaceHydrating}
-      />
+      <div className="sy-zen-left-cluster">
+        <ProductChrome product={product} variant="zen" onChanged={onProduct} />
+        <WorkspaceSwitcher
+          variant="zen"
+          workspaces={workspaces}
+          modeName="zen"
+          fallbackLabel={wsName}
+          hydrating={workspaceHydrating}
+        />
+      </div>
       <div className="sy-zen-chrome sy-zen-chrome--top">
         <RunningTasksButton />
         <PasteboardButton />
@@ -308,7 +322,7 @@ export default function ZenShell({
       </div>
       <div className="sy-zen-chrome sy-zen-chrome--bottom">
         <ThemeToggle />
-        <ModeToggle />
+        <ModeToggle locked={Boolean(product.ui_mode_lock || product.defaults?.ui_mode_lock)} />
       </div>
 
       {!chatDocked && chatBox}

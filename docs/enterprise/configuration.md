@@ -16,7 +16,9 @@ A baked file locks the profile unless it sets `allow_profile_override` true. Wit
 
 When the profile is `enterprise`, `switchbay serve` reads `network.bind_host` and `network.bind_port` from the policy and uses them in place of `--host` and `--port`. A host other than loopback is refused. The profile `open` ignores both keys.
 
-The loader copies `profile`, `features`, `providers`, `copilot`, `network`, `mcp`, `skills`, `paths`, `updates`, `comms`, `orchestration`, `preview`, and, when the file contains them, `graph_mounts`, `sources`, `public_writes`, `classification_review`, and `exports`. A missing federation section leaves the profile default in place. Baked and overlay dictionaries are merged, overlay last.
+The loader copies `profile`, `features`, `providers`, `copilot`, `network`, `mcp`, `skills`, `paths`, `updates`, `comms`, `orchestration`, `preview`, `product`, and, when the file contains them, `graph_mounts`, `sources`, `public_writes`, `classification_review`, and `exports`. A missing federation section leaves the profile default in place. Baked and overlay dictionaries are merged, overlay last.
+
+A `product` block can pin the workspace profile. `lock: true` stops the top-left list from changing it. `definition` is the profile id. `allow` lists the ids this machine may use. Feature flags still win over a profile default. See [`docs/product-profiles.md`](../product-profiles.md).
 
 ## Profile defaults that matter here
 

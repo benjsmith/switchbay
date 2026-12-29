@@ -84,7 +84,18 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: object) -> None:
         return
 
+    def _body(self) -> bytes:
+        cached = getattr(self, "_cached_body", None)
+        if cached is not None:
+            return cached
+        n = int(self.headers.get("Content-Length") or 0)
+        self._cached_body = self.rfile.read(n) if n else b""
+        return self._cached_body
+
     def _send(self, code: int, payload: object, content_type: str = "application/json") -> None:
+        # Same Windows unread-body reset as the enterprise-control fake servers.
+        if self.command in ("POST", "PUT", "PATCH"):
+            self._body()
         body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
         self.send_response(code)
         self.send_header("Content-Type", content_type)
@@ -93,10 +104,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self) -> dict:
-        n = int(self.headers.get("Content-Length") or 0)
-        if not n:
+        raw = self._body()
+        if not raw:
             return {}
-        return json.loads(self.rfile.read(n).decode())
+        return json.loads(raw.decode())
 
 
 def _serve(handler: type[BaseHTTPRequestHandler]) -> tuple[ThreadingHTTPServer, str]:
@@ -329,8 +340,7 @@ def test_purview_metadata_and_endpoint_fail_closed(workspace: Path):
         def do_POST(self) -> None:
             seen["label"] = self.headers.get("X-Switchbay-Label") or ""
             seen["id"] = self.headers.get("X-Switchbay-Label-Id") or ""
-            n = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(n)
+            body = self._body()
             self._send(200, body + b"\n% switchbay-labeled\n", "application/pdf")
 
     server, origin = _serve(Handler)

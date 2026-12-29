@@ -262,6 +262,52 @@ def _parse_thread_sync(raw: Any) -> dict[str, Any]:
     }
 
 
+def _resolve_product(
+    baked_data: dict[str, Any], overlay: dict[str, Any], *, tighten: bool,
+) -> dict[str, Any]:
+    """Admin product pin. Overlay may only restrict a baked allow list."""
+    baked = baked_data.get("product") if isinstance(baked_data.get("product"), dict) else {}
+    over = overlay.get("product") if isinstance(overlay.get("product"), dict) else {}
+    if not baked and not over:
+        return {}
+    lock = bool(baked.get("lock") or over.get("lock"))
+    definition = str(over.get("definition") or baked.get("definition") or "").strip()
+    if tighten and baked.get("lock"):
+        lock = True
+        definition = str(baked.get("definition") or definition).strip()
+    baked_allow = _allow_ids(baked.get("allow"))
+    over_allow = _allow_ids(over.get("allow"))
+    allow: list[str] | None
+    if baked_allow is None:
+        allow = over_allow
+    elif over_allow is None:
+        allow = baked_allow
+    elif tighten:
+        allowed = set(baked_allow)
+        allow = [ident for ident in over_allow if ident in allowed]
+    else:
+        allow = over_allow
+    out: dict[str, Any] = {"lock": lock}
+    if definition:
+        out["definition"] = definition
+    if allow is not None:
+        out["allow"] = allow
+    return out
+
+
+def _allow_ids(raw: Any) -> list[str] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        return None
+    out: list[str] = []
+    for item in raw:
+        text = str(item or "").strip().lower()
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
 def _preview_defaults() -> dict[str, Any]:
     return {
         "allow_user_approvals": True,
@@ -617,6 +663,7 @@ def load(*, force: bool = False) -> dict[str, Any]:
         "tighten": tighten,
         "thread_sync": _resolve_thread_sync(baked_data, overlay),
         "preview": _resolve_preview(baked_data, overlay, tighten=tighten),
+        "product": _resolve_product(baked_data, overlay, tighten=tighten),
         **federation,
     }
     _cache, _cache_key = resolved, key
@@ -693,6 +740,7 @@ def public_view() -> dict[str, Any]:
         "skills_allowlist": skills_allowlist(),
         "pty_available": True,
         "thread_sync": dict(data.get("thread_sync") or {}),
+        "product": dict(data.get("product") or {}),
     }
 
 

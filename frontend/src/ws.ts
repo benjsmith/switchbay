@@ -39,12 +39,54 @@ export type CustomTabTargetStatus = {
   title?: string;
   target?: CustomTabTarget;
 };
+export type ProductColor = { light: string; dark: string };
+export type ProductDefaults = {
+  ui_mode?: "power" | "zen";
+  ui_mode_lock?: boolean;
+  wiki?: boolean | null;
+  graph?: boolean;
+  landing_tab?: string | null;
+  sharing_emphasis?: boolean;
+};
+export type ProductCatalogRow = {
+  id: string;
+  display_name: string;
+  color: ProductColor;
+  glyph_svg?: string | null;
+  preset?: boolean;
+};
+export type ProductView = {
+  id: string;
+  display_name: string;
+  color: ProductColor;
+  glyph_svg?: string | null;
+  scope?: "workspace" | "global";
+  locked?: boolean;
+  allow?: string[] | null;
+  tabs?: { show?: string[]; hide?: string[] };
+  desks?: { emphasize?: string[]; hide?: string[] };
+  settings?: { hide?: string[] };
+  defaults?: ProductDefaults;
+  zen_surfaces?: string[] | null;
+  curator_guidance?: string;
+  sharing_emphasis?: boolean;
+  features?: Record<string, boolean>;
+  catalog?: ProductCatalogRow[];
+  workspace_scoped?: string[];
+  last_definition?: string;
+  definition?: Record<string, unknown>;
+  settings_hide?: string[];
+  graph?: boolean;
+  landing_tab?: string | null;
+  ui_mode_lock?: boolean;
+};
 export type Mode = {
   name: string;
   tabs: TabSpec[];
   workspace_kind?: "plain" | "wiki";
   wiki?: { enabled: boolean };
   unpinned_wiki_tabs?: TabSpec[];
+  product?: ProductView;
 };
 
 // Selection layer (step C). Widen as more tab kinds land.
@@ -110,6 +152,7 @@ export type Hello = {
   hydrating?: boolean;
   switch_seq?: number;
   boot_id?: string;
+  product?: ProductView;
   web_policy?: { enabled: boolean; admin_allows: boolean; requested?: boolean; workspace?: string };
   act_policy?: {
     browser: boolean;

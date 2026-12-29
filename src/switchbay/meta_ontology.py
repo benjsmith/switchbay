@@ -209,7 +209,30 @@ class MetaOntology:
 
 
 def config_path(workspace: Path) -> Path:
-    return Path(workspace) / CONFIG_REL
+    """Where this workspace's meta-ontology file lives.
+
+    An existing in-repo file stays authoritative. A plain coding tree
+    keeps the file in the companion/state store so the git checkout
+    stays clean. An in-repo wiki workspace keeps ``.curator/`` beside
+    the wiki.
+    """
+    root = Path(workspace)
+    in_repo = root / CONFIG_REL
+    if in_repo.is_file():
+        return in_repo
+    try:
+        from . import project_kg
+        ce = project_kg.ce_workspace(root)
+        companion = ce / CONFIG_REL
+        if companion.is_file():
+            return companion
+        if not project_kg.is_in_repo_wiki_workspace(root):
+            if ce.resolve() != root.resolve():
+                return companion
+            return project_kg.default_state_store(root) / CONFIG_REL
+        return ce / CONFIG_REL
+    except Exception:  # noqa: BLE001
+        return in_repo
 
 
 def load_file(path: Path) -> MetaOntology:
@@ -330,10 +353,9 @@ def apply_to_graph(
     """Stamp labels and colours onto a viewer bundle.
 
     Node ``type`` and typed edges stay as Curiosity Engine emitted
-    them. ``workspace`` is accepted for compatibility and is not
-    used to rewrite the graph.
+    them. ``workspace`` stores extra-type colour assignments so
+    removing a type does not reshuffle the types that remain.
     """
-    del workspace
     data["metaOntology"] = ontology.to_viewer()
     palette = data.get("palette")
     if not isinstance(palette, dict):
@@ -349,6 +371,8 @@ def apply_to_graph(
             palette[node.type] = color
             if node.folder and node.folder not in palette:
                 palette[node.folder] = color
+    from . import type_palette
+    type_palette.apply_theme_palette(data, ontology, workspace)
     by_node = {n.type: n for n in ontology.nodes}
     by_edge = {e.type: e for e in ontology.edges}
 

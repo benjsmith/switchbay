@@ -1,0 +1,31 @@
+{
+  "id": "engineering",
+  "display_name": "Engineer",
+  "color": { "light": "#9a6a1f", "dark": "#e0b15a" },
+  "glyph": "engineering.svg",
+  "tabs": {
+    "show": [
+      "graph", "editor", "table", "spreadsheet", "plot", "library",
+      "overview", "live-preview", "projects", "agents", "sketch"
+    ],
+    "hide": []
+  },
+  "desks": {
+    "emphasize": ["curate", "research", "auto", "projects", "deck", "code"],
+    "hide": []
+  },
+  "settings": {
+    "hide": []
+  },
+  "defaults": {
+    "ui_mode": "power",
+    "ui_mode_lock": false,
+    "wiki": true,
+    "graph": true,
+    "landing_tab": "graph",
+    "sharing_emphasis": true
+  },
+  "zen_surfaces": null,
+  "curator_guidance": "This workspace keeps evidence and hypothesis pages for investigations.",
+  "ontology": "rich"
+}

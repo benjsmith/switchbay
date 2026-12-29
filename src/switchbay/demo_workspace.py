@@ -116,6 +116,11 @@ def maybe_seed(*, register: bool = True) -> Path | None:
             workspaces.register(dest, set_active=True)
         except (workspaces.OutsideHomeError, OSError):
             log.exception("could not register demo workspace %s", dest)
+        else:
+            from . import meta_ontology_seed, product_select
+            if product_select.workspace_record(dest) is None:
+                product_select.apply_new_workspace(dest)
+                meta_ontology_seed.write_if_absent(dest)
 
     return dest if has_wiki(dest) else None
 

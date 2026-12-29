@@ -103,6 +103,13 @@ async def handle_desks_list(request: web.Request) -> web.Response:
     recs = await asyncio.to_thread(sbk.list_standing, workspace)
     oid = (org or {}).get("orchestration_id")
     desks: list[dict[str, Any]] = []
+    from switchbay import product_filter, product_resolve
+    resolved = product_resolve.resolve(workspace)
+    hidden = product_filter.hidden_desk_ids(resolved)
+    order = product_filter.desk_order(resolved)
+    rank = {desk_id: i for i, desk_id in enumerate(order)}
+    recs = [rec for rec in recs if rec.desk_id not in hidden]
+    recs.sort(key=lambda rec: rank.get(rec.desk_id, 99))
     for rec in recs:
         info = sbk.DESK_INFO.get(rec.desk_id) or {}
         objective = rec.objective
@@ -129,6 +136,14 @@ async def handle_desks_start(request: web.Request) -> web.Response:
     spec = _daemon_ns._desk_spec_from_id(request.match_info.get("desk_id", ""))
     if spec is None:
         return web.json_response({"error": "unknown desk"}, status=404)
+    from switchbay import product_filter, product_resolve
+    workspace_for_desk = _daemon_ns._workspace_from_request(request)
+    if not isinstance(workspace_for_desk, web.Response):
+        hidden = product_filter.hidden_desk_ids(
+            product_resolve.resolve(workspace_for_desk),
+        )
+        if spec.get("desk_id") in hidden:
+            return web.json_response({"error": "desk hidden"}, status=404)
     try:
         body = await request.json()
     except json.JSONDecodeError:

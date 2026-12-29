@@ -284,6 +284,7 @@ export const SWITCHBAY_API_RESERVED_PREFIXES = [
   "/api/core-skills",
   "/api/graph",
   "/api/mode",
+  "/api/product",
   "/api/desks",
   "/api/tree",
   "/api/files",

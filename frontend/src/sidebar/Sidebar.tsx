@@ -15,6 +15,7 @@ type Props = {
    *  into FileBrowser's refreshKey so an agent's Write or fileops
    *  delete shows up without a manual refresh. */
   filesVersion: number;
+  uiModeLocked?: boolean;
 };
 
 /** The bottom pane's Files|Sources segmented toggle (D1). */
@@ -68,7 +69,7 @@ function BottomSeg({
  * Zen mode shows the same three browsers side by side instead — see
  * ZenBrowserTab, which composes the same parts.
  */
-export default function Sidebar({ error, filesVersion }: Props) {
+export default function Sidebar({ error, filesVersion, uiModeLocked = false }: Props) {
   const ce = useCeGraph();
   const showWiki = !!ce?.installed && ce.hasWiki;
   // Bottom-pane mode (D1): the wiki page list stays always-visible on
@@ -140,7 +141,7 @@ export default function Sidebar({ error, filesVersion }: Props) {
       </div>
       <footer className="sy-side-bottom">
         <ThemeToggle />
-        <ModeToggle />
+        <ModeToggle locked={uiModeLocked} />
       </footer>
       {dragOver && (
         <div className="sy-side-dropveil" aria-hidden="true">

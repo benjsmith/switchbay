@@ -18,6 +18,8 @@ export type WalkCtx = {
   setSettingsOpen: (open: boolean) => void;
   setUiMode: (mode: UiMode) => void;
   uiMode: UiMode;
+  graphHidden?: boolean;
+  visibleTabIds?: string[];
 };
 
 type Step = {
@@ -34,6 +36,13 @@ type Step = {
 };
 
 const PAD = 8;
+
+/** Walkthrough steps that spotlight a centre tab. Hidden tabs drop the step. */
+const STEP_TAB: Record<string, string> = {
+  graph: "graph",
+  "node-modal": "graph",
+  table: "table",
+};
 
 function setMode(mode: UiMode) {
   try { localStorage.setItem(UI_MODE_KEY, mode); } catch { /* quota */ }
@@ -284,7 +293,16 @@ type Props = {
 };
 
 export default function Walkthrough({ open, onClose, ctx }: Props) {
-  const [steps] = useState(buildSteps);
+  const [steps] = useState(() => buildSteps().filter((step) => {
+    if (ctx.graphHidden && (step.id === "graph" || step.id === "node-modal" || step.id === "browser")) {
+      return false;
+    }
+    if (ctx.visibleTabIds) {
+      const tabId = STEP_TAB[step.id];
+      if (tabId && !ctx.visibleTabIds.includes(tabId)) return false;
+    }
+    return true;
+  }));
   const [i, setI] = useState(0);
   const [hole, setHole] = useState<Rect | null>(null);
   const [extras, setExtras] = useState<Rect[]>([]);

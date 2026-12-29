@@ -1,0 +1,31 @@
+{
+  "id": "helper",
+  "display_name": "Assistant",
+  "color": { "light": "#c4652a", "dark": "#f0a060" },
+  "glyph": "helper.svg",
+  "tabs": {
+    "show": ["graph", "agents"],
+    "hide": [
+      "table", "spreadsheet", "plot", "sketch", "library",
+      "overview", "live-preview", "projects", "editor"
+    ]
+  },
+  "desks": {
+    "emphasize": ["projects", "auto", "curate", "deck"],
+    "hide": ["code", "research"]
+  },
+  "settings": {
+    "hide": ["sharing"]
+  },
+  "defaults": {
+    "ui_mode": "zen",
+    "ui_mode_lock": true,
+    "wiki": true,
+    "graph": true,
+    "landing_tab": "graph",
+    "sharing_emphasis": false
+  },
+  "zen_surfaces": ["agents", "chat"],
+  "curator_guidance": "This workspace is life knowledge worth remembering. Prefer entities, concepts, facts, notes, to-dos, processes and occasional analyses. Avoid spending time on page types that do not fit life knowledge. A hypothesis or evidence page is still allowed when the task needs one.",
+  "ontology": "default"
+}

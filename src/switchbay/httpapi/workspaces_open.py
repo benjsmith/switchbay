@@ -166,6 +166,22 @@ async def handle_workspaces_add(request: web.Request) -> web.Response:
                 status=409,
             )
 
+    registered = {
+        str(Path(str(raw_path)).expanduser().resolve())
+        for raw_path in (workspaces.load().get("paths") or [])
+    }
+    first = str(path.resolve()) not in registered
+    from switchbay import meta_ontology_seed, product_select
+    if first and product_select.workspace_record(path) is None:
+        from switchbay.httpapi.products import _apply_profile_wiki_default
+        await asyncio.to_thread(product_select.apply_new_workspace, path)
+        await asyncio.to_thread(_apply_profile_wiki_default, path)
+        await asyncio.to_thread(meta_ontology_seed.write_if_absent, path)
+    elif bool(body.get("init")):
+        from switchbay.httpapi.products import _apply_profile_wiki_default
+        await asyncio.to_thread(_apply_profile_wiki_default, path)
+        await asyncio.to_thread(meta_ontology_seed.write_if_absent, path)
+
     await _daemon_ns._activate(request.app, path)
     return web.json_response({"ok": True, "workspaces": workspaces.load()})
 
@@ -292,6 +308,11 @@ async def handle_workspace_wiki_set(request: web.Request) -> web.Response:
         except OSError as exc:
             return web.json_response(
                 {"error": f"could not write mode.json: {exc}"}, status=500,
+            )
+        if enabled:
+            from switchbay import meta_ontology_seed
+            await asyncio.to_thread(
+                meta_ontology_seed.offer_after_explicit_action, workspace,
             )
         viewer_started = None
         viewer_error = None

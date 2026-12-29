@@ -35,6 +35,7 @@ export type ZenArtifact = {
 type Props = {
   /** Visible tabs minus graph/terminal kinds (Zen owns those surfaces). */
   tabs: TabSpec[];
+  syntheticAllow?: string[] | null;
   /** Active surface: a tab id, or a ZEN_SYNTHETIC id. null = first tab. */
   surface: string | null;
   setSurface: (s: string) => void;
@@ -57,7 +58,7 @@ type Props = {
 };
 
 export default function ZenSurfaceHost({
-  tabs, surface, setSurface, artifact, onJumpArtifact,
+  tabs, syntheticAllow = null, surface, setSurface, artifact, onJumpArtifact,
   graphData, graphError, filesVersion, termWs, runningCount,
   promotedPty, onReturnPty, chatSurface,
 }: Props) {
@@ -190,7 +191,7 @@ export default function ZenSurfaceHost({
                   <span className="sy-zen-surf-item-kind">{t.kind}</span>
                 </button>
               ))}
-              {ZEN_SYNTHETIC.map((s, i) => (
+              {ZEN_SYNTHETIC.filter((s) => !syntheticAllow || syntheticAllow.includes(s.id)).map((s, i) => (
                 <button
                   key={s.id}
                   type="button"

@@ -1,0 +1,31 @@
+{
+  "id": "science",
+  "display_name": "Scientist",
+  "color": { "light": "#1f7a72", "dark": "#5ec4bc" },
+  "glyph": "science.svg",
+  "tabs": {
+    "show": [
+      "graph", "editor", "spreadsheet", "plot", "sketch", "library",
+      "overview", "projects", "agents"
+    ],
+    "hide": ["table", "live-preview"]
+  },
+  "desks": {
+    "emphasize": ["curate", "research", "deck", "auto", "projects"],
+    "hide": ["code"]
+  },
+  "settings": {
+    "hide": []
+  },
+  "defaults": {
+    "ui_mode": "power",
+    "ui_mode_lock": false,
+    "wiki": true,
+    "graph": true,
+    "landing_tab": "graph",
+    "sharing_emphasis": false
+  },
+  "zen_surfaces": null,
+  "curator_guidance": "This workspace is scientific research, literature review, hypothesis work and scientific writing.",
+  "ontology": "rich"
+}

@@ -1,0 +1,28 @@
+{
+  "id": "coding",
+  "display_name": "Coder",
+  "color": { "light": "#2b6f9e", "dark": "#7eb6dc" },
+  "glyph": "coding.svg",
+  "tabs": {
+    "show": ["overview", "live-preview", "projects", "agents", "editor"],
+    "hide": ["graph", "table", "spreadsheet", "plot", "sketch", "library"]
+  },
+  "desks": {
+    "emphasize": ["code", "auto", "research"],
+    "hide": []
+  },
+  "settings": {
+    "hide": []
+  },
+  "defaults": {
+    "ui_mode": "power",
+    "ui_mode_lock": false,
+    "wiki": false,
+    "graph": false,
+    "landing_tab": "live-preview",
+    "sharing_emphasis": true
+  },
+  "zen_surfaces": null,
+  "curator_guidance": "This workspace is a coding session. A companion project wiki, when enabled, holds the institutional why rather than commit metrics.",
+  "ontology": "default"
+}

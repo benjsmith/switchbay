@@ -1,0 +1,31 @@
+{
+  "id": "full",
+  "display_name": "Workbench",
+  "color": { "light": "#2f9874", "dark": "#6be8b3" },
+  "glyph": "full.svg",
+  "tabs": {
+    "show": [
+      "graph", "editor", "table", "spreadsheet", "plot", "sketch",
+      "library", "overview", "live-preview", "projects", "agents"
+    ],
+    "hide": []
+  },
+  "desks": {
+    "emphasize": ["auto", "curate", "projects", "code", "deck", "research"],
+    "hide": []
+  },
+  "settings": {
+    "hide": []
+  },
+  "defaults": {
+    "ui_mode": "power",
+    "ui_mode_lock": false,
+    "wiki": null,
+    "graph": true,
+    "landing_tab": null,
+    "sharing_emphasis": false
+  },
+  "zen_surfaces": null,
+  "curator_guidance": "",
+  "ontology": "default"
+}

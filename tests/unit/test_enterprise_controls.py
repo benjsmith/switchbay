@@ -33,7 +33,20 @@ class _Server(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
 
+    def _body(self) -> bytes:
+        cached = getattr(self, "_cached_body", None)
+        if cached is not None:
+            return cached
+        n = int(self.headers.get("Content-Length") or 0)
+        self._cached_body = self.rfile.read(n) if n else b""
+        return self._cached_body
+
     def _send(self, code, payload, headers=None):
+        # Windows resets a socket closed with unread request bytes, so a
+        # client can lose the reply with WinError 10053. Drain POST bodies
+        # before writing the response.
+        if self.command in ("POST", "PUT", "PATCH"):
+            self._body()
         body = json.dumps(payload).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -44,10 +57,10 @@ class _Server(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if not n:
+        raw = self._body()
+        if not raw:
             return {}
-        return json.loads(self.rfile.read(n).decode())
+        return json.loads(raw.decode())
 
 
 def _serve(handler) -> tuple[ThreadingHTTPServer, str]:
@@ -317,8 +330,7 @@ def test_jwt_is_checked_on_a_live_connection(workspace, monkeypatch):
 def test_introspection_rejects_an_inactive_token():
     class Handler(_Server):
         def do_POST(self):
-            n = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(n).decode()
+            raw = self._body().decode()
             active = "good-token" in raw
             self._send(200, {"active": active})
 

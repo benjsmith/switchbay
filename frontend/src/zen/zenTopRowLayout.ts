@@ -54,10 +54,12 @@ function belowRoom(leftBox: DOMRect, paneVisible: boolean, rowRight: number): nu
 
 export function layoutZenTopRow(root: HTMLElement): void {
   const left = root.querySelector<HTMLElement>(".sy-zen-left");
-  const ws = root.querySelector<HTMLElement>(".sy-ws-wrap--zen");
-  if (!left || !ws) return;
+  const cluster = root.querySelector<HTMLElement>(".sy-zen-left-cluster");
+  const ws = cluster ?? root.querySelector<HTMLElement>(".sy-ws-wrap--zen");
+  if (!ws) return;
+  if (!left && !cluster) return;
   const rootBox = root.getBoundingClientRect();
-  const leftBox = left.getBoundingClientRect();
+  const leftBox = (left ?? root).getBoundingClientRect();
   const viewportRight = Math.min(rootBox.right, document.documentElement.clientWidth || rootBox.right);
 
   // Right limit for the top row: before the floating chrome cluster.
@@ -72,7 +74,7 @@ export function layoutZenTopRow(root: HTMLElement): void {
   const prevBtnMax = btn ? btn.style.maxWidth : "";
   ws.style.maxWidth = "none";
   if (btn) btn.style.maxWidth = "none";
-  const labels = ws.querySelectorAll<HTMLElement>(".sy-zen-brand, .sy-zen-wsname");
+  const labels = ws.querySelectorAll<HTMLElement>(".sy-zen-brand, .sy-zen-wsname, .sy-product-name");
   labels.forEach((el) => { el.style.overflow = "visible"; });
   const natural = Math.ceil(Math.max(ws.getBoundingClientRect().width, btn ? btn.getBoundingClientRect().width : 0));
   labels.forEach((el) => { el.style.overflow = ""; });
@@ -81,7 +83,7 @@ export function layoutZenTopRow(root: HTMLElement): void {
 
   // The graph pane's own top-right controls (physics settings) bound
   // the switcher when the pane is wide enough to hold them.
-  const paneEl = left.querySelector<HTMLElement>(".graph-search")?.parentElement ?? null;
+  const paneEl = left?.querySelector<HTMLElement>(".graph-search")?.parentElement ?? null;
   const gear = paneEl?.querySelector(".settings-trigger") ?? null;
   const gearBox = shown(gear) ? gear.getBoundingClientRect() : null;
   const paneVisible = leftBox.width > 0;
@@ -91,7 +93,7 @@ export function layoutZenTopRow(root: HTMLElement): void {
   let cornerBottom = leftBox.top + TOP;
   let cornersShown = false;
   for (const sel of [".sy-graph-replay-btn", ".sy-graph-split-btn", ".sy-graph-add-btn"]) {
-    const el = left.querySelector(sel);
+    const el = left?.querySelector(sel) ?? null;
     if (!shown(el)) continue;
     cornersShown = true;
     const b = el.getBoundingClientRect();
@@ -141,7 +143,7 @@ export function layoutZenTopRow(root: HTMLElement): void {
   root.style.setProperty("--sy-zen-ws-top", wsTop + "px");
   root.style.setProperty("--sy-zen-ws-max", wsMax + "px");
 
-  const search = left.querySelector<HTMLElement>(".graph-search");
+  const search = left?.querySelector<HTMLElement>(".graph-search") ?? null;
   const pane = search?.parentElement ?? null;
   if (!search || !pane || leftBox.width <= 0) return;
   const paneBox = pane.getBoundingClientRect();
@@ -195,6 +197,7 @@ export default function useZenTopRowLayout(rootRef: RefObject<HTMLDivElement | n
     const run = () => {
       frame = 0;
       watch(root.querySelector(".sy-zen-left"));
+      watch(root.querySelector(".sy-zen-left-cluster"));
       watch(root.querySelector(".sy-ws-wrap--zen"));
       watch(root.querySelector(".sy-ws-wrap--zen .sy-zen-brand-btn"));
       watch(root.querySelector(":scope > .sy-zen-chrome--top"));

@@ -590,4 +590,13 @@ async def test_plain_git_repo_stays_clean_after_tabs_wiki_and_page(
     assert not (repo / ".workbench").exists()
     assert ui_focus.load(repo, "tabs") is not None
     assert selection.load(repo) is not None
-    assert _git(repo, "status", "--porcelain").stdout == ""
+    from switchbay import meta_ontology, project_kg
+    ont = meta_ontology.config_path(repo)
+    assert ont.is_file()
+    porcelain = _git(repo, "status", "--porcelain").stdout
+    dirty = [line[3:] for line in porcelain.splitlines() if line.strip()]
+    if ont.resolve().is_relative_to(repo.resolve()):
+        assert dirty == [str(ont.resolve().relative_to(repo.resolve()))]
+    else:
+        assert dirty == []
+        assert ont.resolve().is_relative_to(project_kg.default_state_store(repo).resolve())

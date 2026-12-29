@@ -3,20 +3,25 @@ import PasteboardButton from "./PasteboardButton";
 import RunningTasksButton from "./RunningTasksButton";
 import SettingsButton from "./SettingsButton";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
-import type { Workspaces } from "../ws";
+import ProductChrome from "../product/ProductChrome";
+import type { ProductView, Workspaces } from "../ws";
 
 type Props = {
   workspaces: Workspaces;
   modeName: string;
   hydrating?: boolean;
+  product: ProductView;
+  onProduct: (next: ProductView) => void;
   onOpenSettings: () => void;
   onOpenHelp: () => void;
 };
 
-export default function TopBar({ workspaces, modeName, hydrating = false, onOpenSettings, onOpenHelp }: Props) {
+export default function TopBar({
+  workspaces, modeName, hydrating = false, product, onProduct, onOpenSettings, onOpenHelp,
+}: Props) {
   return (
     <>
-      <span className="sy-brand">Switch Bay</span>
+      <ProductChrome product={product} onChanged={onProduct} />
       <WorkspaceSwitcher workspaces={workspaces} modeName={modeName} hydrating={hydrating} />
       <span className="sy-spacer" />
       <RunningTasksButton />

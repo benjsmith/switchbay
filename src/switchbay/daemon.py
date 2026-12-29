@@ -183,6 +183,15 @@ from .httpapi.curator import (
     handle_curator_profile_post,
     handle_curator_profile_draft,
 )
+from .httpapi.products import (
+    handle_product_get,
+    handle_product_select,
+    handle_product_save,
+    handle_product_create,
+    handle_product_glyph,
+    public_product,
+    public_product as _public_product,
+)
 
 from .httpapi.sources import (
     handle_sources_list,
@@ -1371,6 +1380,11 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     app.router.add_post("/api/file/opened", handle_file_opened)
     app.router.add_post("/api/file/hydrate", handle_file_hydrate)
     app.router.add_get("/api/mode", handle_mode)
+    app.router.add_get("/api/product", handle_product_get)
+    app.router.add_post("/api/product/select", handle_product_select)
+    app.router.add_post("/api/product/save", handle_product_save)
+    app.router.add_post("/api/product/create", handle_product_create)
+    app.router.add_post("/api/product/glyph", handle_product_glyph)
     app.router.add_get("/api/graph/data", handle_graph_data)
     app.router.add_post("/api/graph/refresh", handle_graph_refresh)
     app.router.add_get("/api/curation/history", handle_curation_history)

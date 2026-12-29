@@ -651,7 +651,6 @@ export default function WorkspaceSwitcher({
               : "click to add or switch workspaces"
           }
         >
-          <span className="sy-zen-brand">Switch Bay</span>
           {zenLabel !== "—" && <span className="sy-zen-wsname">{zenLabel}</span>}
           {hydrating && <span className="sy-ws-loading" aria-live="polite">Loading…</span>}
           <span className="chev">▾</span>

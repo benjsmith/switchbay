@@ -110,9 +110,11 @@ type Props = {
   /** Check GitHub + apply older Switch Bay / CE / merge releases, then
    *  restart. App owns the POST + toast; we own the confirm. */
   onUpdate: () => void;
+  hiddenGroups?: string[];
 };
 
-export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpdate }: Props) {
+export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpdate, hiddenGroups = [] }: Props) {
+  const hide = new Set(hiddenGroups);
   const [info, setInfo] = useState<ProvidersBody | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -267,7 +269,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
             ["sy-settings-agents", "Agents"],
             ["sy-settings-workspace", "Workspace"],
             ["sy-settings-sharing", "Sharing"],
-          ].map(([id, label]) => (
+          ].filter(([, label]) => !hide.has(label.toLowerCase())).map(([id, label]) => (
             <button
               key={id}
               type="button"
@@ -489,9 +491,12 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
             <MediaPanel open={open} />
           )}
           <SettingsMoreInfo section="models" onClose={onClose} />
+          {!hide.has("voice") && <>
           <h2 className="sy-settings-group" id="sy-settings-voice">Voice</h2>
           <LocalVoicePanel open={open} downloadAllowed={feat(info, "local_voice_download")} />
           <SettingsMoreInfo section="voice" onClose={onClose} />
+          </>}
+          {!hide.has("agents") && <>
           <h2 className="sy-settings-group" id="sy-settings-agents">Agents and tools</h2>
           <PiHarnessPanel
             open={open}
@@ -517,6 +522,8 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           <OrchestrationPolicyPanel open={open} />
           <AutoModelAllowlistPanel open={open} />
           <SettingsMoreInfo section="agents" onClose={onClose} />
+          </>}
+          {!hide.has("workspace") && <>
           <h2 className="sy-settings-group" id="sy-settings-workspace">Workspace</h2>
           <WorkspacesHomePanel open={open} />
           <CuratorPanel open={open} />
@@ -528,6 +535,8 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
             <WatchFoldersPanel open={open} />
           )}
           <SettingsMoreInfo section="workspace" onClose={onClose} />
+          </>}
+          {!hide.has("sharing") && <>
           <h2 className="sy-settings-group" id="sy-settings-sharing">Sharing and history</h2>
           <ThreadSyncSettings open={open} onClose={onClose} />
           {feat(info, "comms_streams") && (
@@ -535,6 +544,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           )}
           <HistoryPanel open={open} />
           <ThrustersEgg open={open} onClose={onClose} />
+          </>}
         </div>
         <div className="sy-confirm-actions sy-settings-footer">
           <div className="sy-settings-power">
