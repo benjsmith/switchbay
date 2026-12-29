@@ -3,6 +3,40 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-29 — v0.45.1
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.2
+(33340a56e3545d115f330fa1b463403f6b947500), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Fixed
+
+- **Classic Graph no longer opens blank.** The first open measures the
+  graph SVG after the pane has a size, so the view is no longer an
+  empty `viewBox="0,0,0,0"` until the window is resized. (#107)
+- **Switching to Coder opens its landing tab.** A profile switch moves
+  to that profile's landing tab when the tab is visible. For Coder
+  that tab is Live Preview. (#107)
+- **The editor hint follows the visible tabs.** The empty Editor hint
+  mentions the Graph tab only when Graph is shown. (#107)
+- **Classic graph and legend use the theme palette.** Custom type
+  colours on the classic graph and in the legend follow the light and
+  dark palette. (#107)
+- **Custom types appear in the sidebar.** Declared custom
+  meta-ontology types are listed in the left page list. (#107)
+- **Wiki-root pages are classified by frontmatter type.** A page at
+  the wiki root whose frontmatter names a declared type is listed
+  under that type. (#107)
+- **The profile dropdown is opaque.** The list has a solid background,
+  and the selected row has a clear outline in dark mode at 320px.
+  (#107)
+- **Settings modal actions stay visible.** Cancel, Save, and the
+  Global Yes/No row stay on screen at 1440×900. (#107)
+- **Atlas fits on first render.** Atlas fits its nodes when the canvas
+  first has a size, and the grey edge vignette is removed. (#107)
+
 ## 2026-12-29 — v0.45.0
 
 **Migration:** existing workspaces stay on Workbench and are not given
