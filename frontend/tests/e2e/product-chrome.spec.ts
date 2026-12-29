@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { captureMock, mockExited, mockReport } from "./mockLog";
 
 const MOCK_WS = "/tmp/switchbay-e2e-mock-ws";
-const PORT = process.env.E2E_PRODUCT_PORT || "41772";
+const PORT = process.env.E2E_PRODUCT_PORT || "41774";
 const BASE = process.env.E2E_BASE_URL || `http://127.0.0.1:${PORT}`;
 
 const here = path.dirname(fileURLToPath(import.meta.url));

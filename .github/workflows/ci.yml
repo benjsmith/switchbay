@@ -1000,11 +1000,11 @@ jobs:
               raise SystemExit(f"{label}: expected {want} passed, got {got}")
           print(f"{label}: {got}/{want} passed, no skips")
           PY
-      - name: Playwright product chrome, dropdown, modal (mock port 41772)
+      - name: Playwright product chrome, dropdown, modal (mock port 41774)
         working-directory: frontend
         env:
           E2E_MOCK: "1"
-          E2E_PRODUCT_PORT: "41772"
+          E2E_PRODUCT_PORT: "41774"
           CI: "true"
         run: |
           set -euo pipefail

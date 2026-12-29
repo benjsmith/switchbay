@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
 import json
 import os
 import pathlib
@@ -1416,7 +1417,19 @@ def main() -> None:
     p.add_argument("--port", type=int, default=41765)
     p.add_argument("--dist", required=True)
     args = p.parse_args()
-    web.run_app(build_app(pathlib.Path(args.dist)), host=args.host, port=args.port, print=None)
+    dist = pathlib.Path(args.dist)
+    # Previous Playwright specs SIGTERM their mock and exit immediately.
+    # On a loaded runner the old process can still hold the port for a
+    # moment, so retry bind instead of failing the next spec.
+    deadline = time.time() + 8
+    while True:
+        try:
+            web.run_app(build_app(dist), host=args.host, port=args.port, print=None)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE or time.time() >= deadline:
+                raise
+            time.sleep(0.2)
 
 
 if __name__ == "__main__":
