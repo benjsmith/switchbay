@@ -464,8 +464,8 @@ The queue grows.
         "edges": [{"source": "evidence/cpu", "target": "hypotheses/queue", "type": "wikilink"}],
     }
     assert meta_ontology.apply_to_graph_if_configured(tmp_path, data) is True
-    assert data["nodes"][1]["type"] == "unclassified"
-    assert data["pages"]["hypotheses/queue"]["type"] == "unclassified"
+    assert data["nodes"][1]["type"] == "hypothesis"
+    assert data["pages"]["hypotheses/queue"]["type"] == "hypothesis"
     assert [edge["type"] for edge in data["edges"]] == ["wikilink"]
     assert data["pages"]["evidence/cpu"]["properties"] == {}
     assert data["palette"]["hypothesis"] == "#7570b3"
@@ -569,6 +569,37 @@ The queue grows.
     assert supports["source"] == ["evidence"]
     assert supports["target"] == ["hypothesis"]
     assert supports["color"] == "#0072b2"
+
+
+def test_wiki_root_page_takes_its_declared_frontmatter_type(tmp_path: Path):
+    _write(tmp_path, """
+version: 1
+nodes:
+  - type: character
+    label: Characters
+    folder: characters
+    prefix: chr
+    description: A person in the story.
+""")
+    page = tmp_path / "wiki" / "hero.md"
+    page.parent.mkdir(parents=True)
+    page.write_text("""---
+type: character
+title: Hero
+---
+
+The hero arrives.
+""", encoding="utf-8")
+    data = {
+        "palette": {},
+        "nodes": [{"id": "hero", "type": "unclassified", "title": "Hero", "degree": 0}],
+        "pages": {"hero": {"id": "hero", "type": "unclassified", "path": "hero.md", "properties": {}}},
+        "edges": [],
+    }
+    assert meta_ontology.apply_to_graph_if_configured(tmp_path, data) is True
+    assert data["nodes"][0]["type"] == "character"
+    assert data["pages"]["hero"]["type"] == "character"
+    assert data["nodes"][0]["typeLabel"] == "Characters"
 
 
 def yaml_load(path: Path):

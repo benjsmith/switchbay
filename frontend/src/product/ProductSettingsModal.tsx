@@ -160,6 +160,7 @@ export default function ProductSettingsModal({ open, product, onClose, onSaved }
         <div id="sy-product-settings-title" className="sy-confirm-title">
           {product.display_name} profile
         </div>
+        <div className="sy-product-settings-body">
         <label className="sy-product-field">
           Display name
           <input
@@ -327,22 +328,28 @@ export default function ProductSettingsModal({ open, product, onClose, onSaved }
               Some workspaces on this profile use Workspace scope.
               Move them to the Global customization?
             </p>
-            <div className="sy-confirm-actions">
-              <button type="button" data-testid="product-global-yes" onClick={() => void save(true)}>Yes</button>
-              <button type="button" data-testid="product-global-no" onClick={() => void save(false)}>No</button>
-            </div>
           </div>
         )}
+        </div>
         <div className="sy-confirm-actions">
-          <button type="button" onClick={onClose}>Cancel</button>
-          <button
-            type="button"
-            data-testid="product-settings-save"
-            disabled={busy || Boolean(product.locked)}
-            onClick={() => void save(null)}
-          >
-            Save
-          </button>
+          {warnPeers ? (
+            <>
+              <button type="button" data-testid="product-global-no" onClick={() => void save(false)}>No</button>
+              <button type="button" data-testid="product-global-yes" onClick={() => void save(true)}>Yes</button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={onClose}>Cancel</button>
+              <button
+                type="button"
+                data-testid="product-settings-save"
+                disabled={busy || Boolean(product.locked)}
+                onClick={() => void save(null)}
+              >
+                Save
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>,

@@ -352,9 +352,11 @@ def apply_to_graph(
 ) -> None:
     """Stamp labels and colours onto a viewer bundle.
 
-    Node ``type`` and typed edges stay as Curiosity Engine emitted
-    them. ``workspace`` stores extra-type colour assignments so
-    removing a type does not reshuffle the types that remain.
+    Unclassified pages pick up a declared type from frontmatter, or
+    from the declared folder when frontmatter has no type. Pages
+    Curiosity Engine already typed stay as emitted. ``workspace``
+    stores extra-type colour assignments so removing a type does not
+    reshuffle the types that remain.
     """
     data["metaOntology"] = ontology.to_viewer()
     palette = data.get("palette")
@@ -373,6 +375,7 @@ def apply_to_graph(
                 palette[node.folder] = color
     from . import type_palette
     type_palette.apply_theme_palette(data, ontology, workspace)
+    _reclassify_declared_pages(data, ontology, workspace)
     by_node = {n.type: n for n in ontology.nodes}
     by_edge = {e.type: e for e in ontology.edges}
 
@@ -917,6 +920,39 @@ def _wiki_pages(workspace: Path, ontology: MetaOntology) -> list[_Page]:
             text=text,
         ))
     return out
+
+
+def _reclassify_declared_pages(
+    data: dict[str, Any],
+    ontology: MetaOntology,
+    workspace: Path | None,
+) -> None:
+    """Promote unclassified viewer pages whose declared type is known.
+
+    Curiosity Engine buckets a frontmatter type as unclassified when
+    the viewer build did not see the ontology file. The overlay then
+    restores that declared type so the sidebar and graph group it.
+    """
+    declared = {node.type for node in ontology.nodes}
+    by_id: dict[str, str] = {}
+    if workspace is not None:
+        for page in _wiki_pages(workspace, ontology):
+            if page.type in declared:
+                by_id[page.id] = page.type
+    pages = data.get("pages")
+    if isinstance(pages, dict):
+        for pid, page in pages.items():
+            if not isinstance(page, dict):
+                continue
+            wanted = by_id.get(str(page.get("id") or pid))
+            if wanted and str(page.get("type") or "").strip().lower() in {"", "unclassified"}:
+                page["type"] = wanted
+    for node in data.get("nodes") or []:
+        if not isinstance(node, dict):
+            continue
+        wanted = by_id.get(str(node.get("id") or ""))
+        if wanted and str(node.get("type") or "").strip().lower() in {"", "unclassified"}:
+            node["type"] = wanted
 
 
 def _page_type(fm: dict[str, Any], folder: str, ontology: MetaOntology) -> str:

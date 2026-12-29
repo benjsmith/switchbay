@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   defaultLandingTabId,
+  editorEmptyHint,
   editorExternalConfigured,
   overviewWikiLabel,
   previewStartHint,
@@ -46,6 +47,31 @@ test("wiki workspace keeps its current first-tab landing", () => {
     ],
   };
   assert.equal(defaultLandingTabId(mode), "graph");
+});
+
+test("Coder lands on Live Preview when that tab is configured", () => {
+  const mode = {
+    workspace_kind: "wiki",
+    wiki: { enabled: true },
+    product: { landing_tab: "live-preview" },
+    tabs: [
+      { id: "editor", kind: "markdown" },
+      { id: "live-preview", kind: "live-preview" },
+      { id: "overview", kind: "overview" },
+    ],
+  };
+  assert.equal(defaultLandingTabId(mode), "live-preview");
+});
+
+test("editor empty hint mentions Graph only when that tab is visible", () => {
+  assert.equal(
+    editorEmptyHint([{ id: "graph", kind: "graph" }, { id: "editor", kind: "markdown" }]),
+    "Pick a page in the Browser, or click a node in the Graph tab, to edit it here.",
+  );
+  assert.equal(
+    editorEmptyHint([{ id: "editor", kind: "markdown" }, { id: "live-preview", kind: "live-preview" }]),
+    "Pick a page in the Browser to edit it here.",
+  );
 });
 
 test("wiki workspace with Intro pinned first still lands on Intro", () => {

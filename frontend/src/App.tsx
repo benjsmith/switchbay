@@ -57,7 +57,7 @@ import { applyTypePalette } from "./product/applyTypePalette";
 import { applyMetaOntologyChrome } from "./widgets/embed/metaOntologyChrome";
 import type { ProductView } from "./ws";
 import { queuePreviewFocus } from "./lib/livePreview";
-import { resetCeEmbedSession } from "./widgets/embed/ceEmbedSession";
+import { getCeEmbedSession, resetCeEmbedSession } from "./widgets/embed/ceEmbedSession";
 import type { GraphData } from "./lib/graphTypes";
 import Walkthrough, { maybeAutoStartWalkthrough } from "./walkthrough/Walkthrough";
 import UploadVaultDialog from "./widgets/upload/UploadVaultDialog";
@@ -562,6 +562,29 @@ export default function App() {
       setActiveTab(next && !tabPopout.isPopped(next) ? next : (docked?.id ?? null));
     }
   }, [visibleTabs, activeTab, popoutBind, tabPopout]);
+
+  // A profile switch keeps the current tab when it is still visible, so
+  // Coder stayed on Editor until reload. Apply that profile's landing tab.
+  const landedProductRef = useRef<string | null>(null);
+  const pendingLandingRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!product.id) return;
+    if (landedProductRef.current === null) {
+      landedProductRef.current = product.id;
+      return;
+    }
+    if (landedProductRef.current !== product.id) {
+      landedProductRef.current = product.id;
+      pendingLandingRef.current = product.id;
+    }
+    if (pendingLandingRef.current !== product.id) return;
+    if (popoutBind) return;
+    const landing = defaultLandingTabId({ ...mode, product });
+    if (landing && visibleTabs.some((tab) => tab.id === landing)) {
+      setActiveTab(landing);
+      pendingLandingRef.current = null;
+    }
+  }, [product, mode, visibleTabs, popoutBind]);
 
   const onPopOutTab = useCallback((tabId: string) => {
     const result = tabPopout.popOut(tabId);
@@ -2231,6 +2254,9 @@ export default function App() {
       const theme = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
       applyTypePalette(data, theme);
       applyMetaOntologyChrome(document, data);
+      const session = getCeEmbedSession();
+      const st = session.getState();
+      if (st.status === "ready") applyTypePalette(st.data, theme);
     };
     const obs = new MutationObserver(refresh);
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });

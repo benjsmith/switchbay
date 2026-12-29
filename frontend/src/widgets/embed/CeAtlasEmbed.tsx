@@ -11,6 +11,8 @@ import { useSelection } from "../../selection/SelectionContext";
 import { useTabs } from "../../center/TabsContext";
 import { openUploadVaultDialog } from "../../lib/uploadVault.ts";
 import { applyMetaOntologyChrome } from "./metaOntologyChrome.ts";
+import { applyTypePalette } from "../../product/applyTypePalette.ts";
+import { remeasureClassicGraph } from "./classicGraphSize.ts";
 
 /**
  * Graph = Curiosity Engine's own viewer (atlas/classic canvas, search,
@@ -133,6 +135,23 @@ export default function CeAtlasEmbed({ showAddFile, suppressDocModal }: Props = 
     session.attachCanvas(el, canvasHtml);
     sync();
 
+    let fitted = false;
+    const remeasure = () => {
+      remeasureClassicGraph(el);
+      if (fitted) return;
+      const box = el.getBoundingClientRect();
+      if (box.width < 2 || box.height < 2) return;
+      const viewer = (window as unknown as { CEViewer?: { fitToContent?: (opts?: unknown) => void } }).CEViewer;
+      if (!viewer?.fitToContent) return;
+      try {
+        viewer.fitToContent({ maxScale: 1.2 });
+        fitted = true;
+      } catch { /* atlas not ready */ }
+    };
+    const ro = new ResizeObserver(() => { remeasure(); });
+    ro.observe(el);
+    requestAnimationFrame(() => requestAnimationFrame(remeasure));
+
     // After instant reattach, soft-refresh data.json in the background.
     if (wasLive) {
       session.softRevalidate();
@@ -179,8 +198,21 @@ export default function CeAtlasEmbed({ showAddFile, suppressDocModal }: Props = 
     };
     el.addEventListener("click", onViewerMode, true);
 
+    const themeObs = new MutationObserver(() => {
+      const st = session.getState();
+      if (st.status !== "ready") return;
+      const theme = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+      applyTypePalette(st.data, theme);
+      applyMetaOntologyChrome(el, st.data);
+      session.detachCanvas(el, { destroy: true });
+      session.attachCanvas(el, canvasHtml);
+    });
+    themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
     return () => {
       if (timer) clearTimeout(timer);
+      ro.disconnect();
+      themeObs.disconnect();
       el.removeEventListener("click", onViewerMode, true);
       window.removeEventListener("sy:files-changed", onFiles);
       unsub();
@@ -381,7 +413,7 @@ export default function CeAtlasEmbed({ showAddFile, suppressDocModal }: Props = 
         id="graph-root"
         ref={rootRef}
         className="sy-ce-atlas-embed-root"
-        hidden={state.status === "error" || showLoading}
+        hidden={state.status === "error"}
       />
     </div>
   );

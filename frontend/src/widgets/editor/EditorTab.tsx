@@ -24,6 +24,7 @@ import { canGoBack, noteEditorVisit, popEditorHistory } from "./editorHistory";
 import type { TabSpec } from "../../ws";
 import CurrentStateBanner from "./CurrentStateBanner";
 import { isPromptsEditorPath } from "../../lib/savedPrompts";
+import { editorEmptyHint } from "../../lib/overview";
 
 // Markdown view mode, driven by the chevron handle on the pane divider.
 // Ordered raw → split → rendered. The chevrons move the split the way
@@ -392,7 +393,7 @@ export default function EditorTab({ tab }: { tab?: TabSpec } = {}) {
     return (
       <div className="sy-editor sy-editor--empty">
         <EmptyState icon="page" title="No page open">
-          Pick a page in the Browser, or click a node in the Graph tab, to edit it here.
+          {editorEmptyHint(tabs)}
         </EmptyState>
       </div>
     );
