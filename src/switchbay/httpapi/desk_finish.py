@@ -58,6 +58,11 @@ def _desk_stopped_notice(task_kind: str | None) -> str:
             "Stopped — /research desk is quiet. "
             "Dismiss with /research dismiss."
         )
+    if kind == "rca":
+        return (
+            "Stopped — /rca desk is quiet. "
+            "Dismiss with /rca dismiss."
+        )
     slash = {"projects": "work", "code": "code"}.get(kind, "")
     if slash:
         return (
@@ -88,6 +93,7 @@ def _finish_desk(
         "deck": sbk.DESK_DECK,
         "auto": sbk.DESK_AUTO,
         "research": sbk.DESK_RESEARCH,
+        "rca": sbk.DESK_RCA,
     }.get(kind)
     if not desk_id:
         return

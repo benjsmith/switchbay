@@ -13,7 +13,7 @@ const TAB_IDS = [
   "graph", "editor", "table", "spreadsheet", "plot", "sketch",
   "library", "overview", "live-preview", "projects", "agents",
 ];
-const DESK_IDS = ["auto", "curate", "projects", "code", "deck", "research"];
+const DESK_IDS = ["auto", "curate", "projects", "code", "deck", "research", "rca"];
 const SETTINGS_IDS = ["voice", "agents", "workspace", "sharing"];
 const TAB_LABELS: Record<string, string> = {
   graph: "Graph", editor: "Editor", table: "Table", spreadsheet: "Spreadsheet",
@@ -22,7 +22,7 @@ const TAB_LABELS: Record<string, string> = {
 };
 const DESK_LABELS: Record<string, string> = {
   auto: "Auto", curate: "Curate", projects: "Work", code: "Code",
-  deck: "Deck", research: "Research",
+  deck: "Deck", research: "Research", rca: "RCA",
 };
 const SETTINGS_LABELS: Record<string, string> = {
   voice: "Voice", agents: "Agents", workspace: "Workspace", sharing: "Sharing",

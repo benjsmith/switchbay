@@ -17,7 +17,8 @@ from ..agents import orchestration_policy as policy
 from .packages import (
     CODE_EDIT_ID, CODE_EXPLORE_ID, CODE_PLAN_ID, CODE_REVIEW_ID,
     CODING_FAMILY, PROJECT_COMMS_ID, PROJECT_PLAN_ID, PROJECT_REVIEW_ID,
-    PROJECT_SENSE_ID, PROJECTS_FAMILY, RESEARCH_ID,
+    PROJECT_SENSE_ID, PROJECTS_FAMILY, RCA_FAMILY, RCA_GATHER_ID,
+    RESEARCH_ID,
     WRITES_COMMS, WRITES_PLANS, WRITES_PRODUCT, WRITES_REVIEW, get_package,
 )
 
@@ -419,6 +420,8 @@ def _family_core(family: tuple[str, ...]) -> tuple[str, ...]:
         return _CORE_PROJECTS
     if family == CODING_FAMILY:
         return _CORE_CODING
+    if family == RCA_FAMILY:
+        return RCA_FAMILY
     return ()
 
 
@@ -427,6 +430,8 @@ def _family_sense(family: tuple[str, ...]) -> str | None:
         return PROJECT_SENSE_ID
     if family == CODING_FAMILY:
         return CODE_EXPLORE_ID
+    if family == RCA_FAMILY:
+        return RCA_GATHER_ID
     return None
 
 
@@ -503,7 +508,11 @@ def pick_family_hires(
             seen.add(pid)
             ordered.append(pid)
 
-    label = "work desk" if family == PROJECTS_FAMILY else "code desk"
+    label = (
+        "work desk" if family == PROJECTS_FAMILY
+        else "rca desk" if family == RCA_FAMILY
+        else "code desk"
+    )
     out: list[HireDecision] = []
     org: list[dict[str, Any]] = []
     for pid in ordered:
@@ -541,9 +550,11 @@ def pick_auto_hires(
     pi_available: bool = False,
     research: bool = False,
     web_ingest: bool = False,
+    diagnostic: bool = False,
 ) -> list[HireDecision]:
-    """Auto candidate packages. Research is hired for explicit web ingest."""
-    _ = text
+    """Auto candidate packages. Research is hired for explicit web ingest.
+    A diagnostic ask can hire the RCA investigation packages.
+    """
     s = policy.clamp_preference(preference)
     out: list[HireDecision] = []
     org: list[dict[str, Any]] = []
@@ -569,7 +580,42 @@ def pick_auto_hires(
         if d.accepted:
             out.append(d)
             org.append({"package": RESEARCH_ID})
+    if diagnostic or looks_like_diagnostic(text):
+        for decision in pick_family_hires(
+            text,
+            preference=s,
+            chief=chief,
+            workspace=workspace,
+            available=available,
+            denied=denied,
+            chief_tools=chief_tools,
+            pi_available=pi_available,
+            desk_prior=False,
+            family=RCA_FAMILY,
+            staff_desk=True,
+        ):
+            out.append(decision)
     return out
+
+
+def looks_like_diagnostic(text: str) -> bool:
+    """True when an ordinary Auto ask is a failure or regression."""
+    return bool(re.search(
+        r"\b(root[- ]cause|rca|regression|why .{0,40}(rose|failed|broke|"
+        r"regressed|dropped|spiked))\b",
+        text or "",
+        re.I,
+    ))
+
+
+def needs_outside_sources(text: str) -> bool:
+    """True when an RCA brief asks for a paper, vendor note, or incident write-up."""
+    return bool(re.search(
+        r"\b(papers?|vendor notes?|incident write-?ups?|public incident|"
+        r"literature|advisory|release notes)\b",
+        text or "",
+        re.I,
+    ))
 
 
 def _chief_upgrade(

@@ -22,6 +22,7 @@ DESK_PROJECTS = "projects"
 DESK_CODE = "code"
 DESK_DECK = "deck"
 DESK_RESEARCH = "research"
+DESK_RCA = "rca"
 
 STATE_WORKING = "working"
 STATE_QUIET = "quiet"
@@ -39,6 +40,7 @@ DESK_INFO: dict[str, dict[str, str | None]] = {
     DESK_CODE: {"label": "Code", "slash": "code"},
     DESK_DECK: {"label": "Deck", "slash": None},
     DESK_RESEARCH: {"label": "Research", "slash": "research"},
+    DESK_RCA: {"label": "RCA", "slash": "rca"},
 }
 
 # Explicit slash / internal command → standing desk. Curate always
@@ -60,6 +62,7 @@ _COMMAND_DESK: dict[str, str] = {
     "make_slides": DESK_DECK,
     "slideshow-author": DESK_DECK,
     "research": DESK_RESEARCH,
+    "rca": DESK_RCA,
 }
 
 _TASK_KIND_DESK: dict[str, str] = {
@@ -69,6 +72,7 @@ _TASK_KIND_DESK: dict[str, str] = {
     "deck": DESK_DECK,
     "auto": DESK_AUTO,
     "research": DESK_RESEARCH,
+    "rca": DESK_RCA,
 }
 
 # Authoring a presentation. A subject mention ("HTML slideshows",
@@ -116,8 +120,9 @@ def choose_desk(
 ) -> str | None:
     """Which standing desk this run reuses, or None for a one-shot.
 
-    Named desks (curate / work / code / deck / research) always seat —
-    including a single-worker ``/curate``. Simple wiki/lookup questions
+    Named desks (curate / work / code / deck / research / rca) always seat —
+    including a single-worker ``/curate`` or a short ``/rca`` brief.
+    Simple wiki/lookup questions
     do not. Deeper Auto (plan, multi-worker) reuses Auto. Explicit
     ``/research`` seats Research; Auto web-ingest hires the research
     package on the Auto desk. A second slideshow ask returns the same

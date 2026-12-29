@@ -119,6 +119,9 @@ async def handle_preview_approve(request: web.Request) -> web.Response:
     workspace = _workspace_from_request(request, body)
     if isinstance(workspace, web.Response):
         return workspace
+    hidden = _preview_hidden(workspace)
+    if hidden is not None:
+        return hidden
     server_id = str(body.get("server_id") or "").strip()
     decision = str(body.get("decision") or "").strip()
     runtime = runtime_of(request.app)
@@ -157,6 +160,18 @@ async def handle_preview_approve(request: web.Request) -> web.Response:
         **result.as_dict(),
         "server": runtime.snapshot_server(workspace, entry),
     })
+
+
+def _preview_hidden(workspace: Path) -> web.Response | None:
+    """Science and other profiles that hide Live Preview refuse start and approval."""
+    from . import product_filter, product_resolve
+    resolved = product_resolve.resolve(workspace)
+    if "live-preview" in product_filter.hidden_tab_ids(resolved):
+        return web.json_response(
+            {"error": "Live Preview is hidden by this product profile."},
+            status=403,
+        )
+    return None
 
 
 def _request_is_remote_ui(request: web.Request) -> bool:
@@ -328,6 +343,9 @@ async def _start_or_restart(
     workspace = _workspace_from_request(request, body)
     if isinstance(workspace, web.Response):
         return workspace
+    hidden = _preview_hidden(workspace)
+    if hidden is not None:
+        return hidden
     runtime = runtime_of(request.app)
     runtime.remember_workspace(workspace)
     if not runtime._started:

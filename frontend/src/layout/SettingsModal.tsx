@@ -498,6 +498,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           </>}
           {!hide.has("agents") && <>
           <h2 className="sy-settings-group" id="sy-settings-agents">Agents and tools</h2>
+          {!hide.has("pi") && (
           <PiHarnessPanel
             open={open}
             info={info}
@@ -505,6 +506,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
             setBusy={setBusy}
             onRefresh={refresh}
           />
+          )}
           <BrowserUsePanel
             open={open}
             info={info}
@@ -513,8 +515,8 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
             onRefresh={refresh}
           />
           <OkstratrHarnessPanel open={open} />
-          <PacksPanel open={open} />
-          {feat(info, "user_mcp_servers") && (
+          {!hide.has("packs") && <PacksPanel open={open} />}
+          {!hide.has("mcp") && feat(info, "user_mcp_servers") && (
             <McpServersPanel open={open} />
           )}
           <UserTabsPanel open={open} />
@@ -530,7 +532,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           <StoragePanel open={open} />
           <WorkspaceWikiPanel open={open} />
           <ExternalEditorPanel open={open} />
-          <WikiHealthPanel open={open} />
+          {!hide.has("wiki-health") && <WikiHealthPanel open={open} />}
           {feat(info, "watch_folders") && (
             <WatchFoldersPanel open={open} />
           )}
@@ -539,7 +541,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           {!hide.has("sharing") && <>
           <h2 className="sy-settings-group" id="sy-settings-sharing">Sharing and history</h2>
           <ThreadSyncSettings open={open} onClose={onClose} />
-          {feat(info, "comms_streams") && (
+          {!hide.has("comms") && feat(info, "comms_streams") && (
             <StreamsPanel open={open} />
           )}
           <HistoryPanel open={open} />

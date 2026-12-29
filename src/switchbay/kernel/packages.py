@@ -16,6 +16,11 @@ CURATOR_ID = "curator"
 SLIDESHOW_ID = "slideshow"
 RESEARCH_ID = "research"
 
+RCA_GATHER_ID = "rca-gather"
+RCA_CAUSES_ID = "rca-causes"
+RCA_CHECK_ID = "rca-check"
+RCA_FINDINGS_ID = "rca-findings"
+
 CODE_EXPLORE_ID = "code-explore"
 CODE_PLAN_ID = "code-plan"
 CODE_EDIT_ID = "code-edit"
@@ -34,6 +39,9 @@ CODING_FAMILY: tuple[str, ...] = (
 PROJECTS_FAMILY: tuple[str, ...] = (
     PROJECT_SENSE_ID, PROJECT_PLAN_ID, PROJECT_COMMS_ID, PROJECT_REVIEW_ID,
     PORTFOLIO_BALANCE_ID, ORG_SYSTEMS_ID,
+)
+RCA_FAMILY: tuple[str, ...] = (
+    RCA_GATHER_ID, RCA_CAUSES_ID, RCA_CHECK_ID, RCA_FINDINGS_ID,
 )
 
 # Write-authority classes. Isolation tests use these, not job titles.
@@ -79,6 +87,46 @@ def slideshow_tools_for(*, local: bool = False, model_hint: str = "") -> tuple[s
     if params is None or params < 10:
         return SLIDESHOW_TOOLS_COMPACT
     return SLIDESHOW_TOOLS
+
+RCA_READ_TOOLS: tuple[str, ...] = KNOWLEDGE_READ + (
+    "wiki_path", "ce_vault_search", "ce_tables", "ce_figures",
+)
+RCA_GATHER_TOOLS: tuple[str, ...] = RCA_READ_TOOLS
+RCA_CAUSES_TOOLS: tuple[str, ...] = RCA_READ_TOOLS + (
+    "propose_wiki_page", "propose_page_edit",
+)
+RCA_CHECK_TOOLS: tuple[str, ...] = RCA_READ_TOOLS
+RCA_FINDINGS_TOOLS: tuple[str, ...] = RCA_READ_TOOLS + (
+    "create_report", "propose_wiki_page", "propose_page_edit",
+)
+
+RCA_GATHER_SYSTEM = """\
+You gather observations for one failure or regression. Read the vault,
+wiki, tables and plots already in this workspace first. Cite paths.
+Do not invent numbers. Artifact: a list of observations, each with
+its source. Do not propose a cause yet.
+"""
+
+RCA_CAUSES_SYSTEM = """\
+You propose candidate causes for one failure. Write each cause as a
+hypothesis page and each observation as an evidence page, through
+propose_wiki_page or propose_page_edit. When the ontology is present,
+link them with supports and contradicts. Do not rank yet.
+"""
+
+RCA_CHECK_SYSTEM = """\
+You check one candidate cause against the evidence on the graph.
+Say which observations support it, which contradict it, and what
+would change the verdict. Do not write pages. Rank remaining causes
+by the evidence you can cite.
+"""
+
+RCA_FINDINGS_SYSTEM = """\
+You write the findings for a production team. Rank remaining causes
+by the evidence. Name the next check that would change the ranking.
+create_report for the findings. Wiki writes still go through
+propose_wiki_page or propose_page_edit. Do not invent numbers.
+"""
 
 RESEARCH_TOOLS: tuple[str, ...] = (
     "research_search", "research_fetch",
@@ -349,6 +397,26 @@ _PACKAGES: dict[str, Package] = {
         writes=WRITES_PRODUCT,
         needed_skills=("vault-ingest-research",),
         desks=("research", "auto"),
+    ),
+    RCA_GATHER_ID: _pkg(
+        RCA_GATHER_ID, RCA_GATHER_TOOLS, RCA_GATHER_SYSTEM,
+        family="rca", writes=WRITES_NONE, skill="isolated-rca-gather",
+        desks=("rca", "auto"),
+    ),
+    RCA_CAUSES_ID: _pkg(
+        RCA_CAUSES_ID, RCA_CAUSES_TOOLS, RCA_CAUSES_SYSTEM,
+        family="rca", writes=WRITES_PRODUCT, skill="isolated-rca-causes",
+        desks=("rca", "auto"),
+    ),
+    RCA_CHECK_ID: _pkg(
+        RCA_CHECK_ID, RCA_CHECK_TOOLS, RCA_CHECK_SYSTEM,
+        family="rca", writes=WRITES_NONE, skill="isolated-rca-check",
+        desks=("rca", "auto"),
+    ),
+    RCA_FINDINGS_ID: _pkg(
+        RCA_FINDINGS_ID, RCA_FINDINGS_TOOLS, RCA_FINDINGS_SYSTEM,
+        family="rca", writes=WRITES_COMMS, skill="isolated-rca-findings",
+        desks=("rca", "auto"),
     ),
     CODE_EXPLORE_ID: _pkg(
         CODE_EXPLORE_ID, CODE_EXPLORE_TOOLS, CODE_EXPLORE_SYSTEM,

@@ -3,6 +3,7 @@ import type { GraphData } from "../lib/graphTypes";
 import type { Selection } from "../ws";
 import type { UiMode } from "../layout/ModeToggle";
 import { UI_MODE_KEY } from "../layout/ModeToggle";
+import { walkthroughMode } from "./walkthroughMode";
 
 /**
  * Interactive product tour — spotlight coach-marks over the live UI.
@@ -18,6 +19,7 @@ export type WalkCtx = {
   setSettingsOpen: (open: boolean) => void;
   setUiMode: (mode: UiMode) => void;
   uiMode: UiMode;
+  uiModeLock?: boolean;
   graphHidden?: boolean;
   visibleTabIds?: string[];
 };
@@ -44,9 +46,10 @@ const STEP_TAB: Record<string, string> = {
   table: "table",
 };
 
-function setMode(mode: UiMode) {
-  try { localStorage.setItem(UI_MODE_KEY, mode); } catch { /* quota */ }
-  window.dispatchEvent(new CustomEvent("sy:ui-mode", { detail: { mode } }));
+function setMode(mode: UiMode, locked = false, current: UiMode = "power") {
+  const next = walkthroughMode(mode, locked, current);
+  try { localStorage.setItem(UI_MODE_KEY, next); } catch { /* quota */ }
+  window.dispatchEvent(new CustomEvent("sy:ui-mode", { detail: { mode: next } }));
 }
 
 function pickHighestDegree(g: GraphData | null): GraphData["nodes"][number] | null {
@@ -74,7 +77,7 @@ function buildSteps(): Step[] {
       target: "[data-tour='settings']",
       requireMode: "power",
       enter: async (ctx) => {
-        setMode("power");
+        setMode("power", Boolean(ctx.uiModeLock), ctx.uiMode);
         ctx.setSettingsOpen(true);
         await sleep(280);
       },
@@ -93,7 +96,7 @@ function buildSteps(): Step[] {
       requireMode: "power",
       enter: (ctx) => {
         ctx.setSettingsOpen(false);
-        setMode("power");
+        setMode("power", Boolean(ctx.uiModeLock), ctx.uiMode);
       },
     },
     {
@@ -144,7 +147,7 @@ function buildSteps(): Step[] {
       target: "[data-tour='graph-replay']",
       requireMode: "power",
       enter: async (ctx) => {
-        setMode("power");
+        setMode("power", Boolean(ctx.uiModeLock), ctx.uiMode);
         ctx.switchToKind("graph");
         await sleep(200);
       },
@@ -161,7 +164,7 @@ function buildSteps(): Step[] {
       targets: ["[data-tour='graph-editor-jump']", "#modal-slides", ".sy-tab-swap"],
       requireMode: "power",
       enter: async (ctx) => {
-        setMode("power");
+        setMode("power", Boolean(ctx.uiModeLock), ctx.uiMode);
         ctx.switchToKind("graph");
         const hub = pickHighestDegree(ctx.graphData);
         if (hub) {
@@ -262,8 +265,8 @@ function buildSteps(): Step[] {
         + "Re-run this tour anytime with /walkthrough, or reopen the deck "
         + "with /intro.",
       requireMode: "power",
-      enter: async () => {
-        setMode("power");
+      enter: async (ctx) => {
+        setMode("power", Boolean(ctx.uiModeLock), ctx.uiMode);
         await sleep(280);
       },
     },
@@ -321,7 +324,7 @@ export default function Walkthrough({ open, onClose, ctx }: Props) {
   // re-adds it).
   const finish = useCallback(() => {
     markDone();
-    setMode("power");
+    setMode("power", Boolean(ctx.uiModeLock), ctx.uiMode);
     onClose();
     window.setTimeout(() => { ctx.switchToKind("intro"); }, 60);
   }, [markDone, onClose, ctx]);
@@ -350,8 +353,8 @@ export default function Walkthrough({ open, onClose, ctx }: Props) {
     if (!open || !step) return;
     let cancelled = false;
     (async () => {
-      if (step.requireMode === "zen" && ctx.uiMode !== "zen") setMode("zen");
-      if (step.requireMode === "power" && ctx.uiMode !== "power") setMode("power");
+      if (step.requireMode === "zen" && ctx.uiMode !== "zen") setMode("zen", Boolean(ctx.uiModeLock), ctx.uiMode);
+      if (step.requireMode === "power" && ctx.uiMode !== "power") setMode("power", Boolean(ctx.uiModeLock), ctx.uiMode);
       await step.enter?.(ctx);
       if (cancelled) return;
       // remeasure a few times as layout settles

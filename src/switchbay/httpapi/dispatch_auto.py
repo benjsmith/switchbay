@@ -127,7 +127,11 @@ async def _dispatch_auto(
     # session (constrained=True). Duration/continuous local still host-
     # waves, one worker at a time — do not skip duration machinery.
     ce_provider_wave = task_kind == "curation" and not constrained
-    projects_desk_wave = task_kind in {"projects", "code"}
+    projects_desk_wave = task_kind in {"projects", "code", "rca"}
+    diagnostic_wave = (
+        task_kind in {None, "auto"}
+        and sbk.looks_like_diagnostic(text)
+    )
     deck_wave = task_kind == "deck"
     research_desk_wave = task_kind == "research"
     desk_id = sbk.choose_desk(
@@ -141,6 +145,8 @@ async def _dispatch_auto(
         research=bool(features.research),
         code=bool(features.code),
     )
+    if diagnostic_wave and desk_id is None:
+        desk_id = sbk.DESK_AUTO
     if desk_id == sbk.DESK_AUTO and not task_kind:
         task_kind = "auto"
     plain_single = (
@@ -153,7 +159,7 @@ async def _dispatch_auto(
         decision.strategy == "fast_lookup"
         and not ce_provider_wave
         and not projects_desk_wave
-        and task_kind not in {"curation", "projects", "code", "deck", "auto", "research"}
+        and task_kind not in {"curation", "projects", "code", "deck", "auto", "research", "rca"}
     ):
         from switchbay.agents import fast_lookup as fast_lookup_mod
         from switchbay.kernel.hire import pick_fast_model, pick_kernel_model, strong_check_mode
@@ -206,6 +212,7 @@ async def _dispatch_auto(
         plain_single and not ce_provider_wave
         and not projects_desk_wave and not deck_wave
         and not research_desk_wave
+        and not diagnostic_wave
         and not bool(features.web_ingest)
     ):
         await _daemon_ns._chat_notice(
@@ -533,8 +540,11 @@ async def _dispatch_auto(
                 pi_available=sbk.pi_available(),
                 research=bool(features.research and features.web_ingest),
                 web_ingest=bool(features.web_ingest),
+                diagnostic=sbk.looks_like_diagnostic(text),
             )
-            if auto_hires:
+            if auto_hires and diagnostic_wave:
+                project_hires = [d.to_dict() for d in auto_hires]
+            elif auto_hires:
                 research_hires = [d.to_dict() for d in auto_hires]
             sbk.seat(
                 workspace, sbk.DESK_AUTO,
@@ -550,6 +560,63 @@ async def _dispatch_auto(
                     "harness": d.harness or "rail",
                     "reports_to": "chief",
                 } for d in auto_hires],
+            )
+        elif str(task_kind or "") == "rca":
+            from switchbay.agents.rail_default import ALLOWED_TOOLS as _CHIEF_TOOLS
+            from switchbay.kernel.packages import RCA_FAMILY
+            note = (
+                "RCA desk: gather observations, propose causes, check a "
+                "cause against the evidence, then write the findings. "
+                "Wiki writes go through Reviews."
+            )
+            extra_system = "\n\n".join(
+                p for p in (extra_system or "", note) if p
+            ) or None
+            decisions = sbk.pick_family_hires(
+                text,
+                preference=pref,
+                chief=(pid, model),
+                workspace=workspace,
+                chief_tools=list(_CHIEF_TOOLS),
+                pi_available=sbk.pi_available(),
+                desk_prior=True,
+                family=RCA_FAMILY,
+                staff_desk=True,
+            )
+            if sbk.needs_outside_sources(text):
+                research_hire = sbk.decide_hire(
+                    sbk.HireRequest(
+                        package_id=sbk.RESEARCH_ID,
+                        justification="rca: outside source",
+                        needed_tools=["research_search", "research_fetch"],
+                        needed_skills=["vault-ingest-research"],
+                        desk_prior=True,
+                        kind="specialist",
+                    ),
+                    preference=pref,
+                    chief=(pid, model),
+                    org=[],
+                    workspace=workspace,
+                    chief_tools=list(_CHIEF_TOOLS),
+                    pi_available=sbk.pi_available(),
+                )
+                if research_hire.accepted:
+                    decisions = [research_hire, *decisions]
+            project_hires = [d.to_dict() for d in decisions]
+            sbk.seat(
+                workspace, sbk.DESK_RCA,
+                chief_provider=pid,
+                chief_model=model,
+                thread_id=thread_id,
+                run_id=parent_run_id,
+                objective=text,
+                org=[{
+                    "package": d.package_id,
+                    "provider": d.provider or pid,
+                    "model": d.model or model,
+                    "harness": d.harness or "rail",
+                    "reports_to": "chief",
+                } for d in decisions],
             )
         elif str(task_kind or "") in {"projects", "code"}:
             from switchbay import kernel as sbk

@@ -324,8 +324,8 @@ export default function AgentDashboardTab() {
         fetch("/api/command_palettes").then((r) => r.json()),
         loadProviders<{ providers?: Provider[] }>(),
       ]);
-      setTools(t.tools as Tool[]);
-      setRules(r.rules as Rule[]);
+      setTools(Array.isArray(t.tools) ? t.tools as Tool[] : []);
+      setRules(Array.isArray(r.rules) ? r.rules as Rule[] : []);
       setPalettes(Array.isArray(pal?.commands) ? pal as PalettesPayload : null);
       setProviders(Array.isArray(p.providers) ? (p.providers as Provider[]) : []);
       setModelTick((n) => n + 1);

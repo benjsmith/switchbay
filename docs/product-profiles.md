@@ -19,9 +19,9 @@ Shipped profiles:
 |---|---|---|
 | Full | Workbench | Today's workbench |
 | Coding | Coder | Shared session, Live Preview, Code desk. Graph starts off and can be turned back on |
-| Science | Scientist | Graph, curation, research. Table and Live Preview start hidden |
-| Engineering | Engineer | Graph, tables, sharing findings |
-| Helper | Assistant | Zen, graph, chat and agents. The shipped Assistant profile locks Zen until that profile's config turns the lock off |
+| Science | Scientist | Graph, curation, literature review. Table, Live Preview, and the Code desk start hidden. `/research` searches papers |
+| Engineering | Engineer | Graph, tables, sharing findings. `/rca` seats the RCA desk |
+| Helper | Assistant | Zen, graph, chat and agents. The shipped Assistant profile locks Zen until that profile's config turns the lock off. Packs, MCP, Pi, wiki health detail and comms streams start hidden |
 
 Chat, the rail, Settings and the model picker stay available on
 every profile.

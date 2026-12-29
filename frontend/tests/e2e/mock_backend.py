@@ -159,6 +159,9 @@ def _tabs() -> list[dict[str, Any]]:
         tabs.append({"id": "reviews", "title": "Reviews", "kind": "report", "source": "core"})
     if STATE.get("show_slideshow"):
         tabs.append({"id": "slideshow", "title": "Slideshow", "kind": "html-deck", "source": "core"})
+    tabs.append({"id": "table", "title": "Table", "kind": "duckdb", "source": "core"})
+    tabs.append({"id": "overview", "title": "Overview", "kind": "overview", "source": "core"})
+    tabs.append({"id": "live-preview", "title": "Live Preview", "kind": "live-preview", "source": "core"})
     return tabs
 
 
@@ -186,21 +189,23 @@ _PRODUCTS = {
         "color": {"light": "#1f7a72", "dark": "#5ec4bc"},
         "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M9 3.5h6" stroke="currentColor" stroke-width="1.6"/></svg>',
         "defaults": {"ui_mode": "power", "graph": True},
-        "tabs": {"hide": ["table"]}, "desks": {"hide": ["code"]}, "settings": {"hide": []},
+        "tabs": {"hide": ["table", "live-preview"]}, "desks": {"hide": ["code"]}, "settings": {"hide": []},
     },
     "engineering": {
         "id": "engineering", "display_name": "Engineer",
         "color": {"light": "#9a6a1f", "dark": "#e0b15a"},
         "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="3.1" stroke="currentColor" stroke-width="1.6"/></svg>',
         "defaults": {"ui_mode": "power", "graph": True},
-        "tabs": {"hide": []}, "desks": {"hide": []}, "settings": {"hide": []},
+        "tabs": {"hide": []}, "desks": {"emphasize": ["rca", "curate", "research", "auto"], "hide": []}, "settings": {"hide": []},
     },
     "helper": {
         "id": "helper", "display_name": "Assistant",
         "color": {"light": "#c4652a", "dark": "#f0a060"},
         "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M4.4 11.2 12 4.6l7.6 6.6" stroke="currentColor" stroke-width="1.6"/></svg>',
         "defaults": {"ui_mode": "zen", "ui_mode_lock": True, "graph": True},
-        "tabs": {"hide": []}, "desks": {"hide": []}, "settings": {"hide": ["sharing"]},
+        "tabs": {"show": ["graph", "agents"], "hide": ["table", "spreadsheet", "plot", "sketch", "library", "overview", "live-preview", "projects", "editor"]},
+        "desks": {"emphasize": ["projects", "auto", "curate", "deck"], "hide": ["code", "research"]},
+        "settings": {"hide": ["packs", "mcp", "pi", "wiki-health", "comms"]},
         "zen_surfaces": ["agents", "chat"],
     },
 }
@@ -248,6 +253,9 @@ def _hello() -> dict[str, Any]:
     tabs = _tabs()
     if product.get("graph") is False:
         tabs = [t for t in tabs if t.get("id") != "graph"]
+    hidden = set((product.get("tabs") or {}).get("hide") or [])
+    if hidden:
+        tabs = [t for t in tabs if t.get("id") not in hidden]
     return {
         "type": "hello",
         "workspace": ws,
@@ -782,6 +790,19 @@ async def handle_json(request: web.Request) -> web.Response:
         })
     if path.startswith("/api/runs"):
         return web.json_response({"runs": []})
+    if path.startswith("/api/tools"):
+        return web.json_response({"tools": []})
+    if path.startswith("/api/agent_rules"):
+        return web.json_response({"rules": []})
+    if path.startswith("/api/command_palettes"):
+        return web.json_response({
+            "commands": [],
+            "rung": {"label": "Economy", "prompt_budget": 0},
+        })
+    if path.startswith("/api/desks"):
+        return web.json_response({"desks": []})
+    if path.startswith("/api/skills"):
+        return web.json_response({"skills": []})
     if path.startswith("/api/permission/pending"):
         return web.json_response({"pending": [], "muted_origins": []})
     if path.startswith("/api/proposals"):

@@ -902,6 +902,75 @@ def plan_fixed_fanout(
     )
 
 
+def _hires_are_rca(hires: list[dict[str, Any]]) -> bool:
+    from ..kernel.packages import RCA_FAMILY
+    ids = {
+        str(h.get("package_id") or h.get("package") or "").strip()
+        for h in hires
+    }
+    return bool(ids) and ids <= set(RCA_FAMILY) | {"research"}
+
+
+def _plan_rca(
+    objective: str,
+    decision: policy.PolicyDecision,
+    oid: str,
+    hires: list[dict[str, Any]],
+    *,
+    strategy: str,
+) -> OrchestrationPlan:
+    """RCA chain: optional research, then gather, causes, check, findings."""
+    from ..kernel.packages import (
+        RCA_CAUSES_ID, RCA_CHECK_ID, RCA_FINDINGS_ID, RCA_GATHER_ID,
+        RESEARCH_ID, get_package,
+    )
+
+    by_id = {
+        str(h.get("package_id") or h.get("package") or "").strip(): h
+        for h in hires
+    }
+    order = [RESEARCH_ID, RCA_GATHER_ID, RCA_CAUSES_ID, RCA_CHECK_ID, RCA_FINDINGS_ID]
+    nodes: list[PlanNode] = []
+    prev: str | None = None
+    for pid in order:
+        hire = by_id.get(pid)
+        pkg = get_package(pid)
+        if hire is None or pkg is None:
+            continue
+        nid = f"pkg-{pkg.id}"
+        nodes.append(PlanNode(
+            node_id=nid,
+            kind="investigate" if pkg.writes == "none" else "synthesize",
+            objective=objective,
+            dependencies=[prev] if prev else [],
+            role=pkg.id,
+            difficulty="hard" if pkg.writes != "none" else "normal",
+            ladder_hint="hard" if pkg.writes != "none" else "normal",
+            tools=list(pkg.tools),
+            graph_access="read",
+            independence="medium",
+            output_contract="synthesis" if pkg.writes != "none" else "findings",
+            provider=str(hire["provider"]) if hire.get("provider") else None,
+            model=str(hire["model"]) if hire.get("model") else None,
+            harness=str(hire["harness"]) if hire.get("harness") else None,
+        ))
+        prev = nid
+    if not nodes:
+        p = plan_single(objective, orchestration_id=oid, preference=decision.preference)
+        p.decision = {**decision.to_dict(), "task_kind": strategy}
+        p.features = decision.features
+        return p
+    return OrchestrationPlan(
+        orchestration_id=oid,
+        strategy=strategy,
+        nodes=nodes,
+        objective=objective,
+        preference=decision.preference,
+        features=decision.features,
+        decision={**decision.to_dict(), "task_kind": strategy},
+    )
+
+
 def _plan_projects(
     objective: str,
     decision: policy.PolicyDecision,
@@ -911,7 +980,14 @@ def _plan_projects(
     strategy: str = "projects",
 ) -> OrchestrationPlan:
     """Family desk: complementary packages. Review depends on the writer."""
-    from ..kernel.packages import WRITES_NONE, WRITES_REVIEW, get_package
+    from ..kernel.packages import RCA_FAMILY, WRITES_NONE, WRITES_REVIEW, get_package
+
+    roles = {
+        str(h.get("package_id") or h.get("package") or "").strip()
+        for h in hires
+    }
+    if strategy in {"rca", "auto"} and roles & set(RCA_FAMILY):
+        return _plan_rca(objective, decision, oid, hires, strategy=strategy)
 
     nodes: list[PlanNode] = []
     recon: list[str] = []
@@ -1002,10 +1078,15 @@ def plan_from_decision(
     denied: list[str] | None = None,
 ) -> OrchestrationPlan:
     oid = orchestration_id or f"run-{uuid.uuid4().hex[:8]}"
-    if task_kind in {"projects", "code"}:
+    if task_kind in {"projects", "code", "rca"}:
         return _plan_projects(
             objective, decision, oid, project_hires or [],
             strategy=str(task_kind),
+        )
+    if task_kind in {None, "auto"} and project_hires and _hires_are_rca(project_hires):
+        return _plan_projects(
+            objective, decision, oid, project_hires,
+            strategy="auto",
         )
     if task_kind == "research":
         from ..kernel.packages import RESEARCH_ID, RESEARCH_TOOLS

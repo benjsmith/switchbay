@@ -15,7 +15,7 @@
     "hide": ["code", "research"]
   },
   "settings": {
-    "hide": ["sharing"]
+    "hide": ["packs", "mcp", "pi", "wiki-health", "comms"]
   },
   "defaults": {
     "ui_mode": "zen",

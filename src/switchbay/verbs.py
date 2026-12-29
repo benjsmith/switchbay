@@ -445,6 +445,18 @@ def _action_stub(_: VerbContext) -> VerbResult:
 
 
 register(Verb(
+    name="rca",
+    aliases=[],
+    description=(
+        "Seat the RCA desk: investigate one failure or regression, "
+        "rank causes by the evidence, and name the next check. "
+        "`/rca stop` quiets the DAG; `/rca dismiss` tears it down."
+    ),
+    handler=_action_stub,
+))
+
+
+register(Verb(
     name="research",
     aliases=[],
     description=(
