@@ -175,8 +175,7 @@ async def handle_workspaces_add(request: web.Request) -> web.Response:
     if first and product_select.workspace_record(path) is None:
         from switchbay.httpapi.products import _apply_profile_wiki_default
         await asyncio.to_thread(product_select.apply_new_workspace, path)
-        if bool(body.get("init")):
-            await asyncio.to_thread(_apply_profile_wiki_default, path)
+        await asyncio.to_thread(_apply_profile_wiki_default, path)
         await asyncio.to_thread(meta_ontology_seed.write_if_absent, path)
     elif bool(body.get("init")):
         from switchbay.httpapi.products import _apply_profile_wiki_default

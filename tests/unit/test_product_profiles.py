@@ -284,6 +284,28 @@ async def test_add_without_init_takes_last_definition_and_seeds_ontology(iso, mo
 
 
 @pytest.mark.asyncio
+async def test_add_without_init_applies_science_wiki_default(iso, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    from switchbay import daemon, modestore
+
+    start = _ws(iso, "start")
+    added = iso["root"] / "science-fresh"
+    added.mkdir()
+    (added / "README.md").write_text("notes\n", encoding="utf-8")
+    product_select.select_for_workspace(start, "science")
+    monkeypatch.setattr(workspaces, "is_within_home", lambda _p: True)
+
+    app = daemon.build_app(start)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            resp = await client.post("/api/workspaces/add", json={"path": str(added)})
+            assert resp.status == 200
+    assert product_select.selected_id(added) == "science"
+    assert modestore.wiki_enabled(added) is True
+
+
+@pytest.mark.asyncio
 async def test_create_rejects_bad_glyph_without_leaving_files(iso, monkeypatch):
     from aiohttp.test_utils import TestClient, TestServer
     from switchbay import daemon
