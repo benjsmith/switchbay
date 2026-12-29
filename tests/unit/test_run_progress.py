@@ -13,6 +13,13 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from switchbay import conversations, run_children, run_progress
 
+# Stop cancels the dispatch task, then shielded cleanup appends the
+# "Run stopped" rail event. conversations.db waits up to
+# PRAGMA busy_timeout=5000 for a lock, so a loaded Windows runner can
+# spend several seconds in that commit. Wait past the busy timeout and
+# still require the task to finish cancelled.
+_STOP_WAIT_SEC = 20
+
 
 class FakeClock:
     def __init__(self, t: float = 0.0) -> None:
@@ -390,7 +397,7 @@ async def test_stop_terminates_run_and_posts_marker(tmp_path: Path, monkeypatch)
         assert again.status == 200
         hold.set()
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, timeout=5)
+            await asyncio.wait_for(task, timeout=_STOP_WAIT_SEC)
         finished = await client.post(f"/api/threads/{tid}/stop")
         assert finished.status == 409
     finally:
@@ -612,7 +619,7 @@ async def test_queued_steer_becomes_not_delivered_on_stop(tmp_path: Path, monkey
         assert resp.status == 200
         await client.post(f"/api/threads/{tid}/stop")
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, timeout=5)
+            await asyncio.wait_for(task, timeout=_STOP_WAIT_SEC)
         hyd = await client.get(f"/api/rail/events?limit=20&thread_id={tid}")
         body = await hyd.json()
     finally:
@@ -771,7 +778,7 @@ async def test_steer_rejects_bad_bodies_and_foreign_thread(tmp_path: Path, monke
         assert missing.status == 409
         await client.post(f"/api/threads/{tid}/stop")
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, timeout=5)
+            await asyncio.wait_for(task, timeout=_STOP_WAIT_SEC)
     finally:
         await client.close()
 
@@ -849,7 +856,7 @@ async def test_ws_run_stop_and_steer_handlers(tmp_path: Path, monkeypatch) -> No
         await sock.send_json({"type": "run_stop", "thread_id": tid})
         await sock.close()
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, timeout=5)
+            await asyncio.wait_for(task, timeout=_STOP_WAIT_SEC)
     finally:
         await client.close()
 
@@ -884,7 +891,7 @@ async def test_rail_events_hydrate_progress_snapshot(tmp_path: Path, monkeypatch
         assert snap["state"] in ("running", "steering")
         await client.post(f"/api/threads/{tid}/stop")
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, timeout=5)
+            await asyncio.wait_for(task, timeout=_STOP_WAIT_SEC)
     finally:
         await client.close()
 
@@ -921,7 +928,7 @@ async def test_steer_rejects_finished_run(tmp_path: Path, monkeypatch) -> None:
         stop = await client.post(f"/api/threads/{tid}/stop")
         assert stop.status == 200
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, timeout=5)
+            await asyncio.wait_for(task, timeout=_STOP_WAIT_SEC)
         tracker = run_progress.get(app, "run-fin")
         assert tracker is not None
         assert tracker.state in run_progress.TERMINAL
@@ -1015,7 +1022,7 @@ async def test_ws_steer_rejects_bad_payloads(tmp_path: Path, monkeypatch) -> Non
         await sock.close()
         await client.post(f"/api/threads/{tid}/stop")
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, timeout=5)
+            await asyncio.wait_for(task, timeout=_STOP_WAIT_SEC)
     finally:
         await client.close()
 
@@ -1059,7 +1066,7 @@ async def test_run_id_steer_queues_on_live_run(tmp_path: Path, monkeypatch) -> N
         assert body["status"] == "queued"
         await client.post(f"/api/threads/{tid}/stop")
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, timeout=5)
+            await asyncio.wait_for(task, timeout=_STOP_WAIT_SEC)
     finally:
         await client.close()
 
@@ -1186,7 +1193,7 @@ async def test_stop_during_startup_settles_steer_and_deregisters(
         stop = await client.post(f"/api/threads/{tid}/stop")
         assert stop.status == 200
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, timeout=5)
+            await asyncio.wait_for(task, timeout=_STOP_WAIT_SEC)
     finally:
         hold.set()
         await client.close()
