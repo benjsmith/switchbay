@@ -130,6 +130,10 @@ html body {
   gap: 8px;
   min-width: 0;
 }
+.sy-topbar .sy-product-chrome {
+  flex: 0 0 auto;
+  min-width: 28px;
+}
 .sy-gemstone {
   position: relative;
   flex: 0 0 28px;
@@ -9592,12 +9596,22 @@ a.sy-source-cite { color: var(--accent-text); }
   max-width: var(--sy-zen-ws-max, calc(100% - 136px));
   min-width: 0;
 }
+.sy-zen-left-cluster .sy-product-chrome {
+  flex: 0 1 auto;
+  min-width: 28px;
+}
 .sy-zen-left-cluster .sy-product-brand {
   max-width: 180px;
+  min-width: 0;
+  overflow: hidden;
 }
 .sy-zen-left-cluster .sy-product-name {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.sy-zen-left-cluster .sy-ws-wrap--zen {
+  flex: 1 1 auto;
+  min-width: 56px;
 }
 .sy-zen--no-graph .sy-zen-surf-head {
   padding-left: 400px;
@@ -10751,6 +10765,21 @@ body.sy-embed-hosting {
   .sy-rail { border-top: 1px solid var(--line-strong); }
 
   .sy-topbar { gap: 8px; padding: 0 8px; min-width: 0; }
+  .sy-topbar .sy-ws-wrap {
+    min-width: 0;
+    flex: 0 1 auto;
+    max-width: min(46vw, 220px);
+  }
+  .sy-topbar .sy-mode-switcher {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .sy-topbar .sy-mode-switcher span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .sy-side-toggle {
     display: inline-flex;
     flex: 0 0 auto;

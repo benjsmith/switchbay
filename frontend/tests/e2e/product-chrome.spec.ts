@@ -64,6 +64,12 @@ test.beforeAll(async () => {
     startedHere = true;
     await waitHealth(BASE);
   }
+  const reset = await fetch(`${BASE}/api/product/select`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "full" }),
+  });
+  expect(reset.ok).toBe(true);
 });
 
 test.afterAll(async () => {
