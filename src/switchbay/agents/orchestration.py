@@ -1002,7 +1002,7 @@ def plan_from_decision(
     denied: list[str] | None = None,
 ) -> OrchestrationPlan:
     oid = orchestration_id or f"run-{uuid.uuid4().hex[:8]}"
-    if task_kind in {"projects", "code"}:
+    if task_kind in {"projects", "code", "rca"}:
         return _plan_projects(
             objective, decision, oid, project_hires or [],
             strategy=str(task_kind),

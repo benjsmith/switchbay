@@ -53,7 +53,7 @@ export default function SkillsPanel(props: { focusedThreadId?: string | null }) 
   const refresh = () =>
     fetch("/api/skills")
       .then((r) => r.json())
-      .then((b) => setSkills(b.skills as SkillSummary[]))
+      .then((b) => setSkills(Array.isArray(b.skills) ? b.skills as SkillSummary[] : []))
       .catch(() => setSkills([]));
 
   useEffect(() => { refresh(); }, []);

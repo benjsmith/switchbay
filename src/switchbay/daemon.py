@@ -1042,6 +1042,14 @@ _RESEARCH_STAFF = (
     "Search the open web, fetch into this workspace vault, ingest, "
     "then write a cited brief. Use research_search and research_fetch."
 )
+_RCA_STAFF = (
+    "Investigate one failure or regression. Gather observations from "
+    "the vault, wiki, tables and plots. Write candidate causes as "
+    "hypothesis pages and observations as evidence pages, with "
+    "supports and contradicts edges when the ontology is present. "
+    "Rank remaining causes by the evidence. Name the next check that "
+    "would change the ranking. Wiki writes go through propose and review."
+)
 
 
 _CURATE_STAFF = (

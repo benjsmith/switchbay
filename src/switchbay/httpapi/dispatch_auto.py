@@ -153,7 +153,7 @@ async def _dispatch_auto(
         decision.strategy == "fast_lookup"
         and not ce_provider_wave
         and not projects_desk_wave
-        and task_kind not in {"curation", "projects", "code", "deck", "auto", "research"}
+        and task_kind not in {"curation", "projects", "code", "deck", "auto", "research", "rca"}
     ):
         from switchbay.agents import fast_lookup as fast_lookup_mod
         from switchbay.kernel.hire import pick_fast_model, pick_kernel_model, strong_check_mode
@@ -533,6 +533,7 @@ async def _dispatch_auto(
                 pi_available=sbk.pi_available(),
                 research=bool(features.research and features.web_ingest),
                 web_ingest=bool(features.web_ingest),
+                diagnostic=sbk.looks_like_diagnostic(text),
             )
             if auto_hires:
                 research_hires = [d.to_dict() for d in auto_hires]
@@ -550,6 +551,44 @@ async def _dispatch_auto(
                     "harness": d.harness or "rail",
                     "reports_to": "chief",
                 } for d in auto_hires],
+            )
+        elif str(task_kind or "") == "rca":
+            from switchbay.agents.rail_default import ALLOWED_TOOLS as _CHIEF_TOOLS
+            from switchbay.kernel.packages import RCA_FAMILY
+            note = (
+                "RCA desk: gather observations, propose causes, check a "
+                "cause against the evidence, then write the findings. "
+                "Wiki writes go through Reviews."
+            )
+            extra_system = "\n\n".join(
+                p for p in (extra_system or "", note) if p
+            ) or None
+            decisions = sbk.pick_family_hires(
+                text,
+                preference=pref,
+                chief=(pid, model),
+                workspace=workspace,
+                chief_tools=list(_CHIEF_TOOLS),
+                pi_available=sbk.pi_available(),
+                desk_prior=True,
+                family=RCA_FAMILY,
+                staff_desk=True,
+            )
+            project_hires = [d.to_dict() for d in decisions]
+            sbk.seat(
+                workspace, sbk.DESK_RCA,
+                chief_provider=pid,
+                chief_model=model,
+                thread_id=thread_id,
+                run_id=parent_run_id,
+                objective=text,
+                org=[{
+                    "package": d.package_id,
+                    "provider": d.provider or pid,
+                    "model": d.model or model,
+                    "harness": d.harness or "rail",
+                    "reports_to": "chief",
+                } for d in decisions],
             )
         elif str(task_kind or "") in {"projects", "code"}:
             from switchbay import kernel as sbk

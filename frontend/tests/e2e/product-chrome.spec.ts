@@ -76,6 +76,14 @@ test.afterAll(async () => {
   if (startedHere && mockProc && mockProc.pid) mockProc.kill("SIGTERM");
 });
 
+test.afterEach(async () => {
+  await fetch(`${BASE}/api/product/select`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "full" }),
+  });
+});
+
 async function open(page: Page, mode: "power" | "zen", theme: "light" | "dark", width: number) {
   await page.addInitScript(([m, t]) => {
     localStorage.setItem("sy:ui-mode", m as string);
@@ -207,4 +215,55 @@ test("global save warns Yes/No when a workspace is Workspace-scoped", async ({ p
   await expectInsideViewport(page, "product-global-no");
   await page.getByTestId("product-global-no").click();
   await expect(warn).toHaveCount(0);
+});
+
+test("Scientist hides Table and Live Preview", async ({ page }) => {
+  await fetch(`${BASE}/api/product/select`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "science" }),
+  });
+  await open(page, "power", "light", 1280);
+  await expect(page.getByTestId("product-brand")).toContainText("Scientist");
+  await expect(page.getByRole("tab", { name: "Table" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Live Preview" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Overview" })).toBeVisible();
+  await page.screenshot({ path: "/opt/cursor/artifacts/scientist-tabs.png", fullPage: true });
+});
+
+test("Engineer profile settings list the RCA desk", async ({ page }) => {
+  await fetch(`${BASE}/api/product/select`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "engineering" }),
+  });
+  await open(page, "power", "dark", 1280);
+  await expect(page.getByTestId("product-brand")).toContainText("Engineer");
+  await page.getByTestId("product-gemstone").click();
+  await page.getByTestId("product-settings").click();
+  const modal = page.getByTestId("product-settings-modal");
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText("RCA");
+  await modal.screenshot({ path: "/opt/cursor/artifacts/engineer-rca-settings.png" });
+});
+
+test("Assistant locks Zen and keeps the simplified surface", async ({ page }) => {
+  await fetch(`${BASE}/api/product/select`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "helper" }),
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem("sy:ui-mode", "power");
+    localStorage.setItem("sy:theme", "light");
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const resp = await page.goto(BASE + "/", { waitUntil: "domcontentloaded" });
+  expect(resp?.ok()).toBe(true);
+  await page.locator(".sy-zen").waitFor({ timeout: 15_000 });
+  await expect(page.getByTestId("product-brand")).toContainText("Assistant");
+  await expect(page.getByRole("button", { name: "Toggle Power / Zen mode" })).toBeDisabled();
+  await expect(page.getByText("This tab crashed")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Agents" })).toBeVisible();
+  await page.screenshot({ path: "/opt/cursor/artifacts/assistant-zen.png", fullPage: true });
 });

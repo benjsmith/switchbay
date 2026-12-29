@@ -319,7 +319,7 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                             continue
                         desk_spec = _daemon_ns._desk_spec(sname.lower())
                         if desk_spec and desk_spec.get("task_kind") in (
-                            "projects", "code", "curation", "research",
+                            "projects", "code", "curation", "research", "rca",
                         ):
                             from switchbay import product_filter, product_resolve
                             hidden = product_filter.hidden_desk_ids(

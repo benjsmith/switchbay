@@ -312,7 +312,7 @@ def apply_task_context(
         features.lookup = False
         if not constrained:
             features.n_subquestions = 1
-    if task_kind in {"projects", "code", "deck", "research"}:
+    if task_kind in {"projects", "code", "deck", "research", "rca"}:
         features.graph = True
         features.lookup = False
         if task_kind == "research":

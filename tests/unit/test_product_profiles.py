@@ -237,12 +237,39 @@ def test_script_glyph_falls_back_to_shipped_mark(iso):
     assert "viewBox=\"0 0 24 24\"" in svg
 
 
-def test_engineering_does_not_advertise_missing_rca_desk():
+def test_engineering_advertises_rca_desk():
     raw = product_load.shipped_definition("engineering")
     assert raw is not None
-    assert "rca" not in (raw.get("desks") or {}).get("emphasize", [])
-    assert "rca" not in product_schema.DESK_IDS
-    assert "rca" not in product_filter.DESK_SLASH
+    assert (raw.get("desks") or {}).get("emphasize", [])[0] == "rca"
+    assert "rca" in product_schema.DESK_IDS
+    assert product_filter.DESK_SLASH["rca"] == "rca"
+    order = product_filter.desk_order(product_schema.fill_defaults(raw))
+    assert order[0] == "rca"
+
+
+def test_science_hides_code_and_live_preview():
+    raw = product_load.shipped_definition("science")
+    assert raw is not None
+    filled = product_schema.fill_defaults(raw)
+    assert "code" in product_filter.hidden_desk_ids(filled)
+    assert "code" in product_filter.hidden_slash_names(filled)
+    assert "live-preview" in product_filter.hidden_tab_ids(filled)
+    assert "table" in product_filter.hidden_tab_ids(filled)
+    assert "research" not in product_filter.hidden_desk_ids(filled)
+
+
+def test_helper_locks_zen_and_keeps_sharing_available():
+    raw = product_load.shipped_definition("helper")
+    assert raw is not None
+    filled = product_schema.fill_defaults(raw)
+    assert filled["defaults"]["ui_mode"] == "zen"
+    assert filled["defaults"]["ui_mode_lock"] is True
+    assert filled["zen_surfaces"] == ["agents", "chat"]
+    hide = set((filled.get("settings") or {}).get("hide") or [])
+    assert "sharing" not in hide
+    assert {"packs", "mcp", "pi", "wiki-health", "comms"} <= hide
+    assert "code" in product_filter.hidden_desk_ids(filled)
+    assert "research" in product_filter.hidden_desk_ids(filled)
 
 
 def test_hide_list_cannot_drop_core_never_hide_from_filter():

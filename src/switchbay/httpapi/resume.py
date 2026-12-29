@@ -36,6 +36,7 @@ def _task_kind_from_plan(plan: Any) -> str | None:
     return {
         "ce_curate": "curation",
         "research": "research",
+        "rca": "rca",
         "deck": "deck",
         "projects": "projects",
         "code": "code",
@@ -58,6 +59,7 @@ def _finish_resume_desk(
                         sbk.DESK_CODE: "code",
                         sbk.DESK_DECK: "deck",
                         sbk.DESK_RESEARCH: "research",
+                        sbk.DESK_RCA: "rca",
                         sbk.DESK_AUTO: "auto",
                     }.get(rec.desk_id)
                     break
@@ -72,6 +74,7 @@ def _finish_resume_desk(
             "code": sbk.DESK_CODE,
             "deck": sbk.DESK_DECK,
             "research": sbk.DESK_RESEARCH,
+            "rca": sbk.DESK_RCA,
             "auto": sbk.DESK_AUTO,
         }.get(kind)
         rec = sbk.get(workspace, desk_id) if desk_id else None

@@ -36,6 +36,7 @@ export default function OverviewTab() {
   const switchToKindRef = useRef(switchToKind);
   switchToKindRef.current = switchToKind;
   const [body, setBody] = useState<OverviewBody | null>(null);
+  const [previewHidden, setPreviewHidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [wikiBusy, setWikiBusy] = useState(false);
   const [wikiError, setWikiError] = useState<string | null>(null);
@@ -46,6 +47,13 @@ export default function OverviewTab() {
   const [editorSavedError, setEditorSavedError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const loadedRef = useRef(false);
+
+  useEffect(() => {
+    void fetch("/api/product").then((r) => r.ok ? r.json() : null).then((body) => {
+      const hide = Array.isArray(body?.tabs?.hide) ? body.tabs.hide : [];
+      setPreviewHidden(hide.includes("live-preview"));
+    }).catch(() => { /* older daemon */ });
+  }, []);
 
   const reload = useCallback(async () => {
     try {
@@ -244,6 +252,7 @@ export default function OverviewTab() {
             {wikiBusy ? "Enabling wiki…" : "Enable Wiki"}
           </button>
         )}
+        {!previewHidden && (
         <button
           type="button"
           className="sy-confirm-btn"
@@ -251,6 +260,7 @@ export default function OverviewTab() {
         >
           Start Preview
         </button>
+        )}
         <button
           type="button"
           className="sy-confirm-btn"
@@ -276,6 +286,7 @@ export default function OverviewTab() {
         </p>
       )}
 
+      {!previewHidden && (
       <section className="sy-overview-section" id="sy-overview-preview">
         <h3>Preview servers</h3>
         {previews.length === 0 ? (
@@ -305,6 +316,7 @@ export default function OverviewTab() {
           </ul>
         )}
       </section>
+      )}
 
       <section className="sy-overview-section">
         <h3>Active runs</h3>

@@ -72,6 +72,15 @@ def _desk_spec(sname: str) -> dict[str, Any] | None:
             "slash": "research",
             "staff": _daemon_ns._RESEARCH_STAFF,
         }
+    if n == "rca":
+        return {
+            "desk_id": "rca",
+            "command": "rca",
+            "cancel": ("rca",),
+            "task_kind": "rca",
+            "slash": "rca",
+            "staff": _daemon_ns._RCA_STAFF,
+        }
     if n == "auto":
         return {
             "desk_id": "auto",
@@ -95,6 +104,8 @@ def _desk_spec_from_id(desk_id: str) -> dict[str, Any] | None:
         return _desk_spec("deck")
     if did == "research":
         return _desk_spec("research")
+    if did == "rca":
+        return _desk_spec("rca")
     if did == "auto":
         return _desk_spec("auto")
     return None
@@ -446,6 +457,14 @@ async def _run_desk(
         else:
             staff = not (prompt or "").strip()
             text = (prompt or "").strip() or str(spec["staff"])
+            if kind == "research":
+                from switchbay import product_resolve
+                if product_resolve.resolve(ws_path).get("id") == "science":
+                    text = (
+                        text
+                        + " Literature review uses research_search with "
+                        "source=papers, then fetch, ingest, and a cited brief."
+                    )
             cmd = spec.get("command")
             excerpt = (
                 f"[{cmd} · background] {prompt}"
@@ -462,7 +481,7 @@ async def _run_desk(
                 input_excerpt=excerpt,
                 command=cmd,
                 task_kind=kind,
-                family_staff=staff and kind in {"projects", "code"},
+                family_staff=staff and kind in {"projects", "code", "rca"},
             )
     finally:
         launches: dict[tuple[str, str], asyncio.Task] = app.get("desk_launches") or {}
