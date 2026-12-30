@@ -20,6 +20,47 @@ from switchbay import conversations, run_children, run_progress
 # still require the task to finish cancelled.
 _STOP_WAIT_SEC = 20
 
+# Create the pid file only after the pid is fully written. open(..., "w")
+# makes the path exist while it is still empty, and a reader can then
+# parse "" before the grandchild finishes the write.
+_WRITE_PID = (
+    "import os,sys\n"
+    "path=sys.argv[1]\n"
+    "tmp=path+'.tmp'\n"
+    "handle=os.open(tmp, os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o644)\n"
+    "os.write(handle, str(os.getpid()).encode())\n"
+    "os.fsync(handle)\n"
+    "os.close(handle)\n"
+    "os.replace(tmp, path)\n"
+)
+_GRANDCHILD = (
+    "import signal,time,sys\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+    + _WRITE_PID
+    + "time.sleep(30)\n"
+)
+_PARENT_WITH_GRANDCHILD = (
+    "import signal,time,sys,subprocess\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+    "subprocess.Popen([sys.executable,'-c',"
+    + repr(_GRANDCHILD)
+    + ",sys.argv[1]])\n"
+    "time.sleep(30)\n"
+)
+
+
+async def _wait_pid(marker: Path, timeout_s: float = 4.0) -> int:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            text = marker.read_text(encoding="utf-8").strip()
+        except OSError:
+            text = ""
+        if text.isdigit():
+            return int(text)
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"{marker} never contained a pid")
+
 
 class FakeClock:
     def __init__(self, t: float = 0.0) -> None:
@@ -273,16 +314,7 @@ class _SleepCommandProvider:
             isinstance(b, dict) and b.get("type") == "tool_result" for b in last
         )
         if not answered:
-            script = (
-                "import signal,time,sys,subprocess\n"
-                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-                "child=subprocess.Popen([sys.executable,'-c',\n"
-                " 'import signal,time,sys\\n'\n"
-                " 'signal.signal(signal.SIGTERM, signal.SIG_IGN)\\n'\n"
-                " 'open(sys.argv[1],\"w\").write(str(__import__(\"os\").getpid()))\\n'\n"
-                " 'time.sleep(30)\\n', sys.argv[1]])\n"
-                "time.sleep(30)\n"
-            )
+            script = _PARENT_WITH_GRANDCHILD
             yield base.ToolUseChunk(
                 id="toolu_sleep", name="run_command",
                 input={"argv": [sys.executable, "-c", script, "CHILD_MARKER"]},
@@ -412,27 +444,13 @@ async def test_stop_terminates_run_and_posts_marker(tmp_path: Path, monkeypatch)
 @pytest.mark.asyncio
 async def test_kill_run_reaps_sigterm_ignoring_grandchild(tmp_path: Path) -> None:
     marker = tmp_path / "grand.pid"
-    script = (
-        "import signal,time,sys,subprocess\n"
-        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        "subprocess.Popen([sys.executable,'-c',\n"
-        " 'import signal,time,sys\\n'\n"
-        " 'signal.signal(signal.SIGTERM, signal.SIG_IGN)\\n'\n"
-        " 'open(sys.argv[1],\"w\").write(str(__import__(\"os\").getpid()))\\n'\n"
-        " 'time.sleep(30)\\n', sys.argv[1]])\n"
-        "time.sleep(30)\n"
-    )
+    script = _PARENT_WITH_GRANDCHILD
     proc = __import__("subprocess").Popen(
         [sys.executable, "-c", script, str(marker)],
         **run_children.popen_kwargs(),
     )
     run_children.register(proc, "run-kid")
-    for _ in range(80):
-        if marker.exists():
-            break
-        await asyncio.sleep(0.05)
-    assert marker.exists()
-    grand = int(marker.read_text())
+    grand = await _wait_pid(marker)
     n = await run_children.kill_run_async("run-kid")
     assert n == 1
     assert proc.poll() is not None
@@ -462,11 +480,10 @@ async def test_stop_kills_in_flight_run_command(tmp_path: Path, monkeypatch) -> 
         thread_id_override=tid,
     ))
     for _ in range(80):
-        if marker.exists() and (app.get("runs") or {}).get("run-cmd"):
+        if (app.get("runs") or {}).get("run-cmd"):
             break
         await asyncio.sleep(0.05)
-    assert marker.exists()
-    grand = int(marker.read_text())
+    grand = await _wait_pid(marker)
     client = await _client(app)
     try:
         resp = await client.post(f"/api/threads/{tid}/stop")
@@ -1234,11 +1251,10 @@ async def test_stop_during_in_flight_tool_raises_cancelled(
         thread_id_override=tid,
     ))
     for _ in range(80):
-        if marker.exists() and (app.get("runs") or {}).get("run-tool-stop"):
+        if (app.get("runs") or {}).get("run-tool-stop"):
             break
         await asyncio.sleep(0.05)
-    assert marker.exists()
-    grand = int(marker.read_text())
+    grand = await _wait_pid(marker)
     client = await _client(app)
     try:
         resp = await client.post(f"/api/threads/{tid}/stop")
