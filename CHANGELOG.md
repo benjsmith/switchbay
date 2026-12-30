@@ -25,15 +25,34 @@ Works with curiosity-engine v1.11.3
 
 ### Fixed
 
-- **Workflow runs.** Verifier packets stay valid JSON, and findings
-  that do not fit are classified in a later pass. After a workspace
-  switch, Graph waits for the viewer stylesheet, and the BROWSER page
-  list keeps its layout. Classic Graph needs curiosity-engine v1.11.3.
-  Figure pages must embed their image. Evidence and entity pages with
-  the same title reuse the existing page. An identical report is
-  written once. A slideshow rewritten under the same slug reloads the
-  slide. Wiki health answers the same on the embed path. The MLX
-  server allows the wiki-health answer length. (#112)
+- The verifier packet stays valid JSON. Findings that do not fit are
+  named and classified in a later verify pass, so a clipped packet no
+  longer starts extra investigation rounds. After the first pass
+  classifies the packed rows, leftover omitted ids still schedule that
+  continuation. (#112)
+- After a workspace switch, Graph waits for the viewer stylesheet to
+  arrive as CSS, then loads it again if the first fetch raced the
+  restart. The BROWSER page list keeps its styled layout under every
+  profile, including Assistant's Zen Browser. (#112)
+- Classic Graph depends on curiosity-engine v1.11.3 for finite node
+  transforms and a skipped 0×0 viewBox. (#112)
+- Figure pages must embed their image. Wiki health flags a figure
+  page that only describes the chart. Evidence and entity pages with
+  the same title reuse the existing page. (#112)
+- Large-wiki Atlas work stays off the event loop. Filesystem wikilink
+  edges are collected in one pass, so the sidebar link count is the
+  real edge count. (#112)
+- An identical report is written once. (#112)
+- Rewriting an open slideshow under the same slug reloads the slide,
+  not only the title. (#112)
+- The MLX server allows the wiki-health answer length, records the
+  served model id, and a failed check cools the provider down. An
+  already-running server that still has the old 512-token cap is
+  restarted. (#112)
+- `/embed/ce/api/wiki-health` answers the same as `/api/wiki-health`.
+  (#112)
+- Stop checks thread ownership off the event loop. The conversations
+  schema is applied once per database file. (#112)
 - **Permission card.** A permission card stays up, including its
   deny-reason field, when the pending-permission snapshot returns
   after the card arrived. (#114)
