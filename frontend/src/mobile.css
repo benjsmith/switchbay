@@ -1,0 +1,469 @@
+/* Phone layout. Every rule lives under the 760px breakpoint so the
+ * desktop shell stays pixel-identical. Loaded after index.css. */
+
+/* Desktop default: the phone pane bar stays hidden until the 760px layout. */
+.sy-mobile-nav { display: none; }
+
+@media (max-width: 760px) {
+  :root {
+    --topbar-h: 48px;
+    --col-head-h: 44px;
+    --sy-mobile-nav-h: calc(56px + env(safe-area-inset-bottom, 0px));
+    --sy-safe-top: env(safe-area-inset-top, 0px);
+    --sy-safe-right: env(safe-area-inset-right, 0px);
+    --sy-safe-bottom: env(safe-area-inset-bottom, 0px);
+    --sy-safe-left: env(safe-area-inset-left, 0px);
+  }
+
+  html, body, #root {
+    height: 100%;
+    height: 100dvh;
+  }
+
+  .sy-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: calc(var(--topbar-h) + var(--sy-safe-top)) minmax(0, 1fr) var(--sy-mobile-nav-h);
+    grid-template-areas:
+      "topbar"
+      "pane"
+      "nav";
+    padding-left: var(--sy-safe-left);
+    padding-right: var(--sy-safe-right);
+  }
+  .sy-shell .sy-center,
+  .sy-shell .sy-rail {
+    grid-area: pane;
+    min-height: 0;
+    width: 100%;
+    border-left: 0;
+    border-top: 0;
+  }
+  .sy-shell--pane-tabs .sy-rail { display: none; }
+  .sy-shell--pane-chat .sy-center { display: none; }
+
+  .sy-topbar {
+    gap: 6px;
+    padding: var(--sy-safe-top) 8px 0;
+    min-width: 0;
+    height: calc(var(--topbar-h) + var(--sy-safe-top));
+  }
+  .sy-topbar .sy-icon-btn,
+  .sy-side-toggle,
+  .sy-topbar-more-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+  .sy-side-toggle {
+    display: inline-flex;
+    flex: 0 0 44px;
+  }
+  .sy-topbar .sy-spacer { display: none; }
+  .sy-topbar .sy-ws-wrap {
+    min-width: 0;
+    flex: 1 1 0;
+    max-width: none;
+  }
+  .sy-topbar .sy-ws-trigger {
+    max-width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    overflow: hidden;
+  }
+  .sy-topbar .sy-ws-trigger span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .sy-topbar .sy-mode-switcher {
+    max-width: 100%;
+    width: 100%;
+  }
+  .sy-topbar .sy-product-chrome,
+  .sy-zen .sy-product-chrome {
+    flex: 0 0 auto;
+    min-width: 44px;
+  }
+  /* Stable hit area for the product mark, whether the chrome still
+   * draws a gemstone or PR 111 has replaced it with a bare glyph. */
+  .sy-topbar .sy-product-chrome > button:first-of-type,
+  .sy-zen .sy-product-chrome > button:first-of-type {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    flex: 0 0 44px;
+  }
+  .sy-topbar .sy-product-brand,
+  .sy-zen .sy-product-brand {
+    display: inline-flex;
+    max-width: none;
+    min-width: max-content;
+    min-height: 44px;
+    align-items: center;
+    overflow: visible;
+    flex: 0 0 auto;
+  }
+  .sy-topbar .sy-product-name,
+  .sy-zen .sy-product-name {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+
+  .sy-topbar-more { position: relative; flex: 0 0 auto; }
+  .sy-topbar-more-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 220;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 180px;
+    padding: 8px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg-modal);
+    box-shadow: var(--shadow-md);
+  }
+  .sy-topbar-more-menu .sy-icon-btn {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 10px;
+  }
+
+  .sy-tabstrip-wrap {
+    display: block;
+    position: relative;
+    flex: 0 0 auto;
+  }
+  .sy-tabstrip {
+    height: 44px;
+    padding: 0 28px 0 4px;
+    scroll-snap-type: x proximity;
+  }
+  .sy-tabstrip-label { display: none; }
+  .sy-tab {
+    min-height: 44px;
+    padding: 0 12px;
+    scroll-snap-align: start;
+  }
+  .sy-tabstrip[data-overflow-end="true"] {
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent 100%);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent 100%);
+  }
+  .sy-tabstrip-more {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 2;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: linear-gradient(90deg, transparent, var(--bg-soft) 36%);
+    color: var(--text);
+    font: inherit;
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .sy-tabstrip-wrap:has(.sy-tabstrip[data-overflow-end="true"]) .sy-tabstrip-more {
+    display: inline-flex;
+  }
+  .sy-tab-popout,
+  .sy-tab-scope {
+    min-width: 28px;
+    min-height: 28px;
+  }
+
+  .sy-mobile-nav {
+    display: flex;
+    grid-area: nav;
+    align-items: stretch;
+    justify-content: space-around;
+    gap: 4px;
+    height: var(--sy-mobile-nav-h);
+    padding: 4px 8px var(--sy-safe-bottom);
+    border-top: 1px solid var(--line-strong);
+    background: var(--bg-soft);
+    z-index: 40;
+  }
+  .sy-mobile-nav-btn {
+    flex: 1 1 0;
+    min-height: 44px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .sy-mobile-nav-btn--on {
+    color: var(--accent-text);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+
+  .sy-side {
+    top: calc(var(--topbar-h) + var(--sy-safe-top));
+    bottom: var(--sy-mobile-nav-h);
+    width: min(360px, 100vw);
+  }
+  .sy-side-backdrop {
+    inset: calc(var(--topbar-h) + var(--sy-safe-top)) 0 var(--sy-mobile-nav-h) 0;
+  }
+  .sy-side-drawer-head .sy-icon-btn {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+
+  .sy-rail-head {
+    height: 44px;
+    gap: 6px;
+    padding: 0 8px;
+  }
+  .sy-rail-head .sy-icon-btn,
+  .sy-perm-menu-btn,
+  .sy-rail-pickbtn,
+  .sy-rail-reset {
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+  }
+  .sy-perm-menu-btn { height: 44px; padding: 0 10px; }
+  .sy-thread-bar { min-height: 52px; padding: 4px 8px; }
+  .sy-thread-btn {
+    height: 44px;
+    min-height: 44px;
+  }
+  .sy-thread-new,
+  .sy-share-btn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .sy-share-btn { width: auto; padding: 0 12px; }
+  .sy-rail-actions-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(100% - 16px);
+    min-height: 44px;
+    margin: 8px 8px 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg-elev);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .sy-rail-actions--collapsed { display: none; }
+  .sy-rail-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px;
+  }
+  .sy-rail-action-btn {
+    min-height: 44px;
+    padding: 0 12px;
+  }
+  .sy-rail-input-wrap {
+    padding: 10px 12px calc(10px + var(--sy-safe-bottom));
+  }
+  .sy-rail-input {
+    width: 100%;
+    min-height: 72px;
+    max-height: 140px;
+    font-size: 16px;
+  }
+  .sy-rail-hint { display: none; }
+  .sy-rail-composer-tools {
+    gap: 8px;
+  }
+  .sy-rail-composer-end .sy-mic,
+  .sy-rail-composer-end .sy-talk,
+  .sy-effort {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* Full-screen sheets. Sticky title + actions, body scrolls. */
+  .sy-confirm-backdrop {
+    padding: 0;
+    align-items: stretch;
+    justify-content: stretch;
+  }
+  .sy-confirm,
+  .sy-confirm.sy-settings,
+  .sy-product-settings,
+  .sy-help {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    border-radius: 0;
+    padding:
+      calc(16px + var(--sy-safe-top))
+      16px
+      calc(12px + var(--sy-safe-bottom));
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .sy-settings-body,
+  .sy-product-settings-body,
+  .sy-help-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .sy-settings-footer,
+  .sy-help-footer,
+  .sy-product-settings .sy-confirm-actions,
+  .sy-confirm-actions {
+    position: sticky;
+    bottom: 0;
+    flex: 0 0 auto;
+    background: var(--bg-modal);
+    padding-top: 10px;
+    padding-bottom: var(--sy-safe-bottom);
+  }
+  .sy-settings-jump-btn,
+  .sy-confirm-btn,
+  .sy-product-foot-btn,
+  .sy-product-item,
+  .sy-confirm-actions button,
+  .sy-product-settings .sy-confirm-actions button {
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+    padding: 0 14px;
+  }
+  .sy-settings-fields--pair {
+    grid-template-columns: 1fr;
+  }
+  .sy-product-field-row { flex-direction: column; }
+  .sy-product-menu {
+    max-width: calc(100vw - 16px);
+  }
+  .sy-product-item { padding: 10px 8px; }
+
+  .sy-agent-space-nav select {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+  }
+
+  /* Zen: one pane at a time, chat pill above the bottom bar. */
+  .sy-zen {
+    flex-direction: column;
+    padding-bottom: var(--sy-mobile-nav-h);
+    padding-top: var(--sy-safe-top);
+  }
+  .sy-zen-left,
+  .sy-zen-right {
+    flex: 1 1 auto !important;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+  }
+  .sy-zen--pane-graph .sy-zen-right { display: none; }
+  .sy-zen--pane-surface .sy-zen-left { display: none; }
+  .sy-zen-divider { display: none; }
+  .sy-zen .sy-mobile-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+  }
+  .sy-zen-chrome--top .sy-icon-btn,
+  .sy-zen-chrome--bottom .sy-icon-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .sy-zen-left-cluster {
+    height: 44px;
+    align-items: center;
+  }
+  .sy-zen-left-cluster .sy-product-chrome {
+    flex: 0 0 auto;
+    min-width: 44px;
+  }
+  .sy-zen-left-cluster .sy-product-brand {
+    max-width: none;
+    min-width: max-content;
+    overflow: visible;
+  }
+  .sy-zen-left-cluster .sy-product-name {
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .sy-zen-left-cluster .sy-ws-wrap--zen {
+    flex: 1 1 0;
+    min-width: 44px;
+    height: 44px;
+  }
+  .sy-zen .sy-zen-brand-btn,
+  .sy-zen .sy-ws-trigger {
+    min-height: 44px;
+    height: 44px;
+  }
+  .sy-zen-surf-head {
+    padding: 56px 12px 8px;
+    min-height: 56px;
+  }
+  .sy-zen-surf-pickbtn {
+    min-height: 44px;
+    padding: 0 14px;
+  }
+  .sy-zen-chrome--bottom {
+    top: auto;
+    bottom: calc(var(--sy-mobile-nav-h) + 8px);
+    left: auto;
+    right: 8px;
+  }
+  .sy-zen-surf-body {
+    padding-bottom: calc(64px + var(--sy-safe-bottom));
+  }
+  .sy-zen-pill {
+    bottom: calc(var(--sy-mobile-nav-h) + 8px);
+    min-height: 44px;
+    min-width: 88px;
+  }
+  .sy-zen-chatbox:not(.sy-zen-chatbox--docked) {
+    width: calc(100% - 16px);
+    bottom: calc(var(--sy-mobile-nav-h) + 8px);
+    max-height: 62%;
+  }
+  .sy-zen-browse { flex-direction: column; overflow-x: hidden; overflow-y: auto; }
+  .sy-zen-browse-col { flex: 0 0 72%; min-height: 160px; }
+  .sy-zen-browse-col + .sy-zen-browse-col { border-left: none; border-top: 1px solid var(--line); }
+}
+
+@media (max-width: 760px) {
+  .sy-topbar .sy-product-brand { display: inline-flex; }
+}
+
+@media (max-width: 420px) {
+  .sy-topbar .sy-product-brand .sy-product-switchbay,
+  .sy-topbar .sy-product-brand .sy-product-sep { display: none; }
+  .sy-topbar .sy-mode-switcher .sy-mode-sep,
+  .sy-topbar .sy-mode-switcher span:nth-child(3) { display: none; }
+}
+

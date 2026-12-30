@@ -18,6 +18,8 @@ import WorkspaceSwitcher from "../layout/WorkspaceSwitcher";
 import ProductChrome from "../product/ProductChrome";
 import type { ProductView } from "../ws";
 import useZenTopRowLayout from "./zenTopRowLayout";
+import useNarrow from "../layout/useNarrow";
+import MobilePaneNav from "../layout/MobilePaneNav";
 
 /**
  * Zen mode (charter, designed 2026-07-05): a minimal alternate shell —
@@ -104,6 +106,18 @@ export default function ZenShell({
   const [split, setSplit] = useState(readSplit);
   const rootRef = useRef<HTMLDivElement>(null);
   useZenTopRowLayout(rootRef);
+  const narrow = useNarrow();
+  const [mobilePane, setMobilePane] = useState<"graph" | "surface">("graph");
+  useEffect(() => {
+    if (!narrow) setMobilePane("graph");
+  }, [narrow]);
+  useEffect(() => {
+    if (!narrow) return;
+    const id = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [narrow, mobilePane]);
   const draggingRef = useRef(false);
   // Mode entry (and a rebuild that remounts the graph) can leave the
   // CE canvas at the previous pane width. Nudge a resize once the
@@ -245,7 +259,14 @@ export default function ZenShell({
   const wsName = workspace.split("/").filter(Boolean).pop() ?? "";
 
   return (
-    <div className={"sy-zen" + (graphVisible ? "" : " sy-zen--no-graph")} ref={rootRef}>
+    <div
+      className={
+        "sy-zen"
+        + (graphVisible ? "" : " sy-zen--no-graph")
+        + (narrow && graphVisible ? ` sy-zen--pane-${mobilePane}` : "")
+      }
+      ref={rootRef}
+    >
       {graphVisible && (
       <div className="sy-zen-left" style={{ flexBasis: `${split}%` }}>
         {/* Key by workspace: a switch fully remounts the CE graph so
@@ -316,9 +337,15 @@ export default function ZenShell({
         />
       </div>
       <div className="sy-zen-chrome sy-zen-chrome--top">
-        <RunningTasksButton />
-        <PasteboardButton />
-        <HelpButton onClick={onOpenHelp} />
+        {narrow ? (
+          <ZenMoreMenu onOpenHelp={onOpenHelp} />
+        ) : (
+          <>
+            <RunningTasksButton />
+            <PasteboardButton />
+            <HelpButton onClick={onOpenHelp} />
+          </>
+        )}
         <SettingsButton onClick={onOpenSettings} />
       </div>
       <div className="sy-zen-chrome sy-zen-chrome--bottom">
@@ -327,6 +354,63 @@ export default function ZenShell({
       </div>
 
       {!chatDocked && chatBox}
+      {narrow && graphVisible && (
+        <MobilePaneNav
+          label="Zen panes"
+          active={mobilePane}
+          onSelect={(id) => setMobilePane(id === "surface" ? "surface" : "graph")}
+          items={[
+            { id: "graph", label: "Graph" },
+            { id: "surface", label: "Surface" },
+          ]}
+        />
+      )}
+    </div>
+  );
+}
+
+function ZenMoreMenu({ onOpenHelp }: { onOpenHelp: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (ev: MouseEvent) => {
+      if (!ref.current?.contains(ev.target as Node)) setOpen(false);
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return (
+    <div className="sy-topbar-more" ref={ref}>
+      <button
+        type="button"
+        className="sy-icon-btn sy-topbar-more-btn"
+        aria-label="More"
+        title="More"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
+          <circle cx="3.5" cy="8" r="1.4" />
+          <circle cx="8" cy="8" r="1.4" />
+          <circle cx="12.5" cy="8" r="1.4" />
+        </svg>
+      </button>
+      {open && (
+        <div className="sy-topbar-more-menu" role="menu" aria-label="More actions">
+          <RunningTasksButton />
+          <PasteboardButton />
+          <HelpButton onClick={() => { setOpen(false); onOpenHelp(); }} />
+        </div>
+      )}
     </div>
   );
 }

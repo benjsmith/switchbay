@@ -5,6 +5,7 @@ import RootErrorBoundary from "./RootErrorBoundary";
 import { applyTheme, initialTheme } from "./theme";
 import { startDevReloadWatcher } from "./devReload";
 import "./index.css";
+import "./mobile.css";
 
 // Set theme before React mounts to avoid FOUC.
 applyTheme(initialTheme());

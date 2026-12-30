@@ -2728,6 +2728,8 @@ a.sy-source-cite { color: var(--accent-text); }
   min-height: 0;
   background: var(--bg);
 }
+.sy-tabstrip-wrap { display: contents; }
+.sy-tabstrip-more { display: none; }
 .sy-tabstrip {
   height: var(--col-head-h);
   display: flex;
