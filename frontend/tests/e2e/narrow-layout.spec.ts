@@ -5,11 +5,13 @@
  *   button opens (aria-expanded, Escape and backdrop close it, focus goes
  *   in and comes back, Tab stays inside, reduced motion is honoured). The
  *   button does not exist on a wide window, where the column stays put.
- * - Zen mode: below 760 px the graph sits above the surface, the pane
- *   divider is gone, nothing leaves the window, the Browser columns stack,
- *   surfaces end above the chat pill, and the chat box starts as its pill
- *   and opens to a full-width box. At 320 px the graph chips sit in a row
- *   and the Power rail composer leaves the thread room.
+ *   Tabs and Chat share one pane, switched from the bottom bar.
+ * - Zen mode: below 760 px the graph and the surface each take the full
+ *   pane, switched from the bottom bar, the pane divider is gone, nothing
+ *   leaves the window, the Browser columns stack, surfaces end above the
+ *   chat pill, and the chat box starts as its pill and opens to a
+ *   full-width box. At 320 px the graph chips sit in a row and the Power
+ *   chat pane leaves the thread room.
  * - The Intro deck (docs/intro_and_bench.html) fits every slide at phone
  *   widths with no sideways overflow on the page, content scrolls clear of
  *   the deck controls, and the Power interface screenshot fits and zooms on tap.
@@ -246,10 +248,13 @@ test.describe("narrow windows: nothing leaves the window", () => {
       const shell = await page.locator(".sy-shell").boundingBox();
       expect(shell!.width).toBeLessThanOrEqual(w + 0.5);
       const centre = await page.locator(".sy-center").boundingBox();
-      const rail = await page.locator(".sy-rail").boundingBox();
       expect(centre!.width).toBeGreaterThanOrEqual(w - 1);
-      expect(rail!.width).toBeLessThanOrEqual(w + 0.5);
-      expect(rail!.y).toBeGreaterThanOrEqual(centre!.y + centre!.height - 0.5);
+      await expect(page.locator(".sy-rail")).toBeHidden();
+      await page.getByRole("navigation", { name: "Workbench panes" }).getByRole("button", { name: "Chat" }).click();
+      const rail = await page.locator(".sy-rail").boundingBox();
+      expect(rail!.width).toBeGreaterThanOrEqual(w - 1);
+      await expect(page.locator(".sy-center")).toBeHidden();
+      await page.getByRole("navigation", { name: "Workbench panes" }).getByRole("button", { name: "Tabs" }).click();
       // The top bar controls all sit inside the window.
       const bar = await page.locator(".sy-topbar").evaluate((el) => {
         const out: string[] = [];
@@ -262,17 +267,19 @@ test.describe("narrow windows: nothing leaves the window", () => {
       expect(bar).toEqual([]);
     });
 
-    test(`zen mode fits ${w}x${h}: graph above the surface, chat as a pill`, async ({ page }) => {
+    test(`zen mode fits ${w}x${h}: one pane at a time, chat as a pill`, async ({ page }) => {
       await openApp(page, "zen", w, h);
       expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
       const left = await page.locator(".sy-zen-left").boundingBox();
-      const right = await page.locator(".sy-zen-right").boundingBox();
       expect(left!.width).toBeGreaterThanOrEqual(w - 1);
-      expect(right!.width).toBeGreaterThanOrEqual(w - 1);
-      expect(right!.y).toBeGreaterThanOrEqual(left!.y + left!.height - 0.5);
-      expect(left!.height).toBeGreaterThan(h * 0.25);
-      expect(right!.height).toBeGreaterThan(h * 0.4);
+      expect(left!.height).toBeGreaterThan(h * 0.45);
+      await expect(page.locator(".sy-zen-right")).toBeHidden();
       await expect(page.locator(".sy-zen-divider")).toBeHidden();
+      await page.getByRole("navigation", { name: "Zen panes" }).getByRole("button", { name: "Surface" }).click();
+      const right = await page.locator(".sy-zen-right").boundingBox();
+      expect(right!.width).toBeGreaterThanOrEqual(w - 1);
+      expect(right!.height).toBeGreaterThan(h * 0.45);
+      await expect(page.locator(".sy-zen-left")).toBeHidden();
 
       // Surface picker and the floating chrome stay inside the window.
       for (const sel of [".sy-zen-surf-pickbtn", ".sy-zen-chrome--top", ".sy-zen-chrome--bottom", ".sy-ws-wrap"]) {
@@ -286,6 +293,7 @@ test.describe("narrow windows: nothing leaves the window", () => {
       const pick = await page.locator(".sy-zen-surf-pickbtn").boundingBox();
       const chrome = await page.locator(".sy-zen-chrome--bottom").boundingBox();
       expect(chrome!.x).toBeGreaterThanOrEqual(pick!.x + pick!.width - 0.5);
+      await page.getByRole("navigation", { name: "Zen panes" }).getByRole("button", { name: "Graph" }).click();
 
       // The chat box starts as a pill and opens to a full-width box.
       const pill = page.locator(".sy-zen-pill");
@@ -322,6 +330,7 @@ test.describe("narrow windows: nothing leaves the window", () => {
   test("zen Browser surface stacks its columns and scrolls down, not sideways", async ({ page }) => {
     for (const [w, h] of [[390, 844], [320, 700]] as const) {
       await openApp(page, "zen", w, h);
+      await page.getByRole("navigation", { name: "Zen panes" }).getByRole("button", { name: "Surface" }).click();
       await page.locator(".sy-zen-surf-pickbtn").click();
       await page.locator(".sy-zen-surf-item", { hasText: "Browser" }).click();
       const browse = page.locator(".sy-zen-browse");
@@ -345,6 +354,7 @@ test.describe("narrow windows: nothing leaves the window", () => {
   for (const [w, h] of [[390, 844], [320, 700]] as const) {
     test(`zen surfaces end above the chat pill at ${w}x${h}`, async ({ page }) => {
       await openApp(page, "zen", w, h);
+      await page.getByRole("navigation", { name: "Zen panes" }).getByRole("button", { name: "Surface" }).click();
       const pill = await page.locator(".sy-zen-pill").boundingBox();
       const content = await page.locator(".sy-zen-surf-body").evaluate((el) => {
         const cs = getComputedStyle(el);
@@ -365,11 +375,15 @@ test.describe("narrow windows: nothing leaves the window", () => {
     expect(ctr!.x + ctr!.width).toBeLessThanOrEqual(left!.x + left!.width + 0.5);
     await expect(page.locator(".sy-zen .sy-graph-count")).toBeHidden();
     const chrome = await page.locator(".sy-zen-chrome--bottom").boundingBox();
-    expect(chrome!.y).toBeGreaterThanOrEqual(left!.y + left!.height - 0.5);
+    const nav = await page.locator(".sy-zen .sy-mobile-nav").boundingBox();
+    expect(chrome!.y + chrome!.height).toBeLessThanOrEqual(nav!.y + 0.5);
+    expect(chrome!.x).toBeGreaterThanOrEqual(-0.5);
+    expect(chrome!.x + chrome!.width).toBeLessThanOrEqual(320.5);
   });
 
   test("power rail at 320px leaves the thread room above the composer", async ({ page }) => {
     await openApp(page, "power", 320, 700);
+    await page.getByRole("navigation", { name: "Workbench panes" }).getByRole("button", { name: "Chat" }).click();
     const stream = await page.locator(".sy-rail-stream").boundingBox();
     const input = await page.locator(".sy-rail-input-wrap").boundingBox();
     const rail = await page.locator(".sy-rail").boundingBox();

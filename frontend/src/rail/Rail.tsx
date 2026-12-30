@@ -11,6 +11,7 @@ import ReasoningPicker from "./ReasoningPicker";
 import { useOrchestrationControl } from "./OrchestrationSlider";
 import { registerChord } from "../keys";
 import { useComposerDraft } from "../lib/composerDraft";
+import useNarrow from "../layout/useNarrow";
 import { attachmentsPending, planComposerSubmit, uploadChatAttachment } from "../lib/imagePaste";
 import PermissionsMenu from "../widgets/PermissionsMenu";
 import ThreadShareButton from "./ThreadShareButton";
@@ -586,6 +587,8 @@ export default function Rail({
 }: Props) {
   const [input, setInput] = useComposerDraft();
   const orch = useOrchestrationControl();
+  const narrow = useNarrow();
+  const [railActionsOpen, setRailActionsOpen] = useState(false);
   // Run-lane focus: when set, that run's blocks highlight and others
   // dim. expandedBlocks tracks which collapsed (done) run segments the
   // user has manually opened (keyed by the block's first item id).
@@ -1360,7 +1363,17 @@ export default function Rail({
           </button>
         </div>
       )}
-      <div className="sy-rail-actions">
+      {narrow && (
+        <button
+          type="button"
+          className="sy-rail-actions-toggle"
+          aria-expanded={railActionsOpen}
+          onClick={() => setRailActionsOpen((v) => !v)}
+        >
+          {railActionsOpen ? "Hide actions" : "Actions"}
+        </button>
+      )}
+      <div className={"sy-rail-actions" + (narrow && !railActionsOpen ? " sy-rail-actions--collapsed" : "")}>
         <button
           type="button"
           className="sy-rail-action-btn sy-rail-attach-btn"

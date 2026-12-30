@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import MobilePaneNav from "./MobilePaneNav";
+import useNarrow from "./useNarrow";
 
 type Props = {
   topbar: ReactNode;
@@ -7,36 +9,23 @@ type Props = {
   rail: ReactNode;
 };
 
-/** Window width at or below which the Browser column becomes a drawer.
- *  Keep in step with the 760px breakpoint in index.css. */
-const NARROW_QUERY = "(max-width: 760px)";
-
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW_QUERY).matches);
-  useEffect(() => {
-    const mq = window.matchMedia(NARROW_QUERY);
-    const on = () => setNarrow(mq.matches);
-    on();
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-  return narrow;
-}
 
 /**
  * Three-column shell with a top bar. Grid layout defined in index.css.
  *
  * At narrow widths the Browser column leaves the grid and becomes a
- * drawer that a top-bar button opens. The button only renders there, so
- * the desktop layout is the same markup as before apart from the hidden
+ * drawer that a top-bar button opens. The centre tabs and the chat rail
+ * share one pane, switched from a bottom bar, so each gets the full
+ * phone width. The button and the bottom bar only render there, so the
+ * desktop layout is the same markup as before apart from the hidden
  * drawer header.
  */
 export default function Shell({ topbar, sidebar, center, rail }: Props) {
   const narrow = useNarrow();
   const [open, setOpen] = useState(false);
+  const [pane, setPane] = useState<"tabs" | "chat">("tabs");
   const toggleRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const sideRef = useRef<HTMLElement>(null);
@@ -47,7 +36,10 @@ export default function Shell({ topbar, sidebar, center, rail }: Props) {
   // The drawer is meaningless on a wide window: a rotation or resize
   // past the breakpoint closes it so it does not reopen later.
   useEffect(() => {
-    if (!narrow) setOpen(false);
+    if (!narrow) {
+      setOpen(false);
+      setPane("tabs");
+    }
   }, [narrow]);
 
   // Focus moves into the drawer on open and back to the toggle on close.
@@ -102,7 +94,7 @@ export default function Shell({ topbar, sidebar, center, rail }: Props) {
   }, [drawerOpen, close]);
 
   return (
-    <div className="sy-shell">
+    <div className={"sy-shell" + (narrow ? ` sy-shell--pane-${pane}` : "")}>
       <header className="sy-topbar">
         {narrow && (
           <button
@@ -151,6 +143,17 @@ export default function Shell({ topbar, sidebar, center, rail }: Props) {
       </aside>
       <section className="sy-center">{center}</section>
       <aside className="sy-rail">{rail}</aside>
+      {narrow && (
+        <MobilePaneNav
+          label="Workbench panes"
+          active={pane}
+          onSelect={(id) => setPane(id === "chat" ? "chat" : "tabs")}
+          items={[
+            { id: "tabs", label: "Tabs" },
+            { id: "chat", label: "Chat" },
+          ]}
+        />
+      )}
     </div>
   );
 }
