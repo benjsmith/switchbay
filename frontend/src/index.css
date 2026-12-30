@@ -134,8 +134,7 @@ html body {
   flex: 0 0 auto;
   min-width: 28px;
 }
-.sy-gemstone {
-  position: relative;
+.sy-product-glyph {
   flex: 0 0 28px;
   width: 28px;
   height: 28px;
@@ -143,29 +142,18 @@ html body {
   border: 0;
   background: transparent;
   cursor: pointer;
-  color: inherit;
-}
-.sy-gemstone-facet {
-  position: absolute;
-  inset: 0;
-  width: 28px;
-  height: 28px;
-  fill: color-mix(in srgb, currentColor 16%, var(--bg-elev));
-  stroke: color-mix(in srgb, currentColor 70%, var(--line-strong));
-  stroke-width: 1.1;
-}
-.sy-gemstone-glyph {
-  position: absolute;
-  inset: 6px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  pointer-events: none;
+  overflow: visible;
 }
-.sy-gemstone-glyph svg {
-  width: 16px;
-  height: 16px;
+.sy-product-glyph-mark,
+.sy-product-glyph-mark svg {
+  width: 24px;
+  height: 24px;
   display: block;
+  overflow: visible;
+  color: inherit;
 }
 .sy-product-brand {
   display: inline-flex;

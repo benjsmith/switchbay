@@ -165,11 +165,18 @@ def _tabs() -> list[dict[str, Any]]:
     return tabs
 
 
+_GLYPH_DIR = pathlib.Path(__file__).resolve().parents[3] / "src" / "switchbay" / "products"
+
+
+def _shipped_glyph(ident: str) -> str:
+    return (_GLYPH_DIR / f"{ident}.svg").read_text(encoding="utf-8")
+
+
 _PRODUCTS = {
     "full": {
         "id": "full", "display_name": "Workbench",
         "color": {"light": "#2f9874", "dark": "#6be8b3"},
-        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><rect x="3.5" y="3.5" width="7.2" height="7.2" rx="1.4" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "glyph_svg": _shipped_glyph("full"),
         "defaults": {"ui_mode": "power", "ui_mode_lock": False, "graph": True, "landing_tab": None},
         "tabs": {"show": ["graph", "overview", "agents"], "hide": []},
         "desks": {"emphasize": [], "hide": []},
@@ -178,7 +185,7 @@ _PRODUCTS = {
     "coding": {
         "id": "coding", "display_name": "Coder",
         "color": {"light": "#2b6f9e", "dark": "#7eb6dc"},
-        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M8.4 7.2 4.2 12l4.2 4.8" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "glyph_svg": _shipped_glyph("coding"),
         "defaults": {"ui_mode": "power", "ui_mode_lock": False, "graph": False, "landing_tab": "agents"},
         "tabs": {"show": ["overview", "live-preview", "projects", "agents"], "hide": ["graph"]},
         "desks": {"emphasize": ["code", "auto"], "hide": []},
@@ -187,21 +194,21 @@ _PRODUCTS = {
     "science": {
         "id": "science", "display_name": "Scientist",
         "color": {"light": "#1f7a72", "dark": "#5ec4bc"},
-        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M9 3.5h6" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "glyph_svg": _shipped_glyph("science"),
         "defaults": {"ui_mode": "power", "graph": True},
         "tabs": {"hide": ["table", "live-preview"]}, "desks": {"hide": ["code"]}, "settings": {"hide": []},
     },
     "engineering": {
         "id": "engineering", "display_name": "Engineer",
         "color": {"light": "#9a6a1f", "dark": "#e0b15a"},
-        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="3.1" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "glyph_svg": _shipped_glyph("engineering"),
         "defaults": {"ui_mode": "power", "graph": True},
         "tabs": {"hide": []}, "desks": {"emphasize": ["rca", "curate", "research", "auto"], "hide": []}, "settings": {"hide": []},
     },
     "helper": {
         "id": "helper", "display_name": "Assistant",
         "color": {"light": "#c4652a", "dark": "#f0a060"},
-        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M4.4 11.2 12 4.6l7.6 6.6" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "glyph_svg": _shipped_glyph("helper"),
         "defaults": {"ui_mode": "zen", "ui_mode_lock": True, "graph": True},
         "tabs": {"show": ["graph", "agents"], "hide": ["table", "spreadsheet", "plot", "sketch", "library", "overview", "live-preview", "projects", "editor"]},
         "desks": {"emphasize": ["projects", "auto", "curate", "deck"], "hide": ["code", "research"]},
