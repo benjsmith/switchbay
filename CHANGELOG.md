@@ -56,6 +56,9 @@ Works with curiosity-engine v1.11.3
 - **Permission card.** A permission card stays up, including its
   deny-reason field, when the pending-permission snapshot returns
   after the card arrived. (#114)
+- A late product or mode response no longer restores default
+  surfaces, so Browser stays in Assistant's Zen menu after a profile
+  change. (#116)
 
 ## 2026-12-29 — v0.46.0
 
