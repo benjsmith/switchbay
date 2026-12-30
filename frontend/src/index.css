@@ -135,9 +135,9 @@ html body {
   min-width: 28px;
 }
 .sy-product-glyph {
-  flex: 0 0 24px;
-  width: 24px;
-  height: 24px;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -145,12 +145,15 @@ html body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  overflow: visible;
 }
 .sy-product-glyph-mark,
 .sy-product-glyph-mark svg {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   display: block;
+  overflow: visible;
+  color: inherit;
 }
 .sy-product-brand {
   display: inline-flex;

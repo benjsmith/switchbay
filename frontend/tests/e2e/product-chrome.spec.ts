@@ -87,7 +87,7 @@ test.afterEach(async () => {
 async function open(page: Page, mode: "power" | "zen", theme: "light" | "dark", width: number) {
   await page.addInitScript(([m, t]) => {
     localStorage.setItem("sy:ui-mode", m as string);
-    localStorage.setItem("sy:theme", t as string);
+    localStorage.setItem("switchbay.theme", t as string);
     document.documentElement.setAttribute("data-theme", t as string);
   }, [mode, theme] as const);
   await page.setViewportSize({ width, height: 800 });
@@ -111,6 +111,33 @@ for (const mode of MODES) {
         await expect(gem.locator("svg")).toBeVisible();
         await expect(page.locator(".sy-gemstone")).toHaveCount(0);
         await expect(page.getByTestId("product-gemstone")).toHaveCount(0);
+        expect(await page.evaluate(() => document.documentElement.getAttribute("data-theme"))).toBe(theme);
+        const svgBox = await gem.locator("svg").boundingBox();
+        expect(svgBox).toBeTruthy();
+        expect(svgBox!.width).toBeGreaterThanOrEqual(20);
+        expect(svgBox!.height).toBeGreaterThanOrEqual(20);
+        const painted = await gem.locator("svg").evaluate((svg) => {
+          const shapes = [...svg.querySelectorAll("path, rect, circle, polygon, line, polyline")];
+          const visible = (value: string) =>
+            Boolean(value) && value !== "none" && value !== "transparent" && !value.endsWith(", 0)");
+          const boxes = shapes.flatMap((node) => {
+            const style = getComputedStyle(node);
+            const strokeOn = visible(style.stroke) && Number.parseFloat(style.strokeWidth) > 0;
+            const fillOn = visible(style.fill);
+            if (!strokeOn && !fillOn) return [];
+            const box = node.getBoundingClientRect();
+            return [{ x: box.x, y: box.y, w: box.width, h: box.height }];
+          });
+          if (!boxes.length) return null;
+          const left = Math.min(...boxes.map((b) => b.x));
+          const top = Math.min(...boxes.map((b) => b.y));
+          const right = Math.max(...boxes.map((b) => b.x + b.w));
+          const bottom = Math.max(...boxes.map((b) => b.y + b.h));
+          return { width: right - left, height: bottom - top };
+        });
+        expect(painted).toBeTruthy();
+        expect(painted!.width).toBeGreaterThanOrEqual(16);
+        expect(painted!.height).toBeGreaterThanOrEqual(16);
         const gemBox = await gem.boundingBox();
         expect(gemBox).toBeTruthy();
         expect(gemBox!.width).toBeGreaterThan(16);
