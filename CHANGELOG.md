@@ -3,31 +3,40 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
-## Unreleased
-
-### Fixed
-
-- A permission card stays up, including its deny-reason field, when the pending-permission snapshot returns after the card arrived.
-
-## 2026-12-30 — workflow regressions
+## 2026-12-30 — v0.47.0
 
 **Migration:** none.
 
-Works with curiosity-engine v1.11.3.
-Switch Bay stays at 0.46.0. Classic Graph depends on curiosity-engine v1.11.3.
+Works with curiosity-engine v1.11.3
+(3c169fd5cc15b923c204564c01958fbe0f3e0dd4), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Product glyph.** The top-left chrome shows the product glyph on
+  its own. The glyph is coloured to match the product name in light
+  and dark, and it still opens the product dropdown. (#111)
+- **Phone layout.** On a phone, Power shows Tabs or Chat at full
+  width, with a bottom pane bar. The Browser stays a drawer. Zen
+  shows Graph or Surface one at a time, and the chat pill stays.
+  Secondary top-bar actions move into a More menu. Settings and
+  profile dialogs open as full-screen sheets. The product name stays
+  fully readable. (#113)
 
 ### Fixed
 
-- The verifier packet stays valid JSON. Findings that do not fit are named and classified in a later verify pass, so a clipped packet no longer starts extra investigation rounds. After the first pass classifies the packed rows, leftover omitted ids still schedule that continuation.
-- After a workspace switch, Graph waits for the viewer stylesheet to arrive as CSS, then loads it again if the first fetch raced the restart. The BROWSER page list keeps its styled layout under every profile, including Assistant's Zen Browser.
-- Classic Graph depends on curiosity-engine v1.11.3 for finite node transforms and a skipped 0×0 viewBox.
-- Figure pages must embed their image. Wiki health flags a figure page that only describes the chart. Evidence and entity pages with the same title reuse the existing page.
-- Large-wiki Atlas work stays off the event loop. Filesystem wikilink edges are collected in one pass, so the sidebar link count is the real edge count.
-- An identical report is written once.
-- Rewriting an open slideshow under the same slug reloads the slide, not only the title.
-- The MLX server allows the wiki-health answer length, records the served model id, and a failed check cools the provider down. An already-running server that still has the old 512-token cap is restarted.
-- `/embed/ce/api/wiki-health` answers the same as `/api/wiki-health`.
-- Stop checks thread ownership off the event loop. The conversations schema is applied once per database file.
+- **Workflow runs.** Verifier packets stay valid JSON, and findings
+  that do not fit are classified in a later pass. After a workspace
+  switch, Graph waits for the viewer stylesheet, and the BROWSER page
+  list keeps its layout. Classic Graph needs curiosity-engine v1.11.3.
+  Figure pages must embed their image. Evidence and entity pages with
+  the same title reuse the existing page. An identical report is
+  written once. A slideshow rewritten under the same slug reloads the
+  slide. Wiki health answers the same on the embed path. The MLX
+  server allows the wiki-health answer length. (#112)
+- **Permission card.** A permission card stays up, including its
+  deny-reason field, when the pending-permission snapshot returns
+  after the card arrived. (#114)
 
 ## 2026-12-29 — v0.46.0
 
