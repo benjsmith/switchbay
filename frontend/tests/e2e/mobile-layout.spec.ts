@@ -121,6 +121,22 @@ async function expectTappable(page: Page, locator: ReturnType<Page["locator"]>, 
   expect(box!.x + box!.width, `${label} right`).toBeLessThanOrEqual(vp.width + 0.5);
 }
 
+function productMark(page: Page) {
+  return page.locator('[data-testid="product-glyph"], [data-testid="product-gemstone"]').first();
+}
+
+async function expectProductNameReadable(page: Page, label: string) {
+  const name = page.locator(".sy-product-name");
+  await expect(name, label).toBeVisible();
+  const metrics = await name.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+    width: el.getBoundingClientRect().width,
+  }));
+  expect(metrics.width, `${label} width`).toBeGreaterThan(0);
+  expect(metrics.scrollWidth, `${label} truncation`).toBeLessThanOrEqual(metrics.clientWidth);
+}
+
 test.describe("phone layout", () => {
   test.setTimeout(90_000);
 
@@ -129,7 +145,10 @@ test.describe("phone layout", () => {
       test(`power ${w}x${h} ${theme}: no overflow, tappable chrome, pane navigation`, async ({ page }) => {
         await openApp(page, "power", w, h, theme);
         expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
-        await expect(page.getByTestId("product-gemstone")).toBeVisible();
+        await expect(productMark(page)).toBeVisible();
+        await expectTappable(page, productMark(page), "Product mark");
+        await expectTappable(page, page.getByTestId("product-brand"), "Product brand");
+        await expectProductNameReadable(page, `Workbench at ${w}px`);
         await expectTappable(page, page.getByRole("button", { name: "Settings", exact: true }), "Settings");
         await expectTappable(page, page.getByRole("button", { name: "More", exact: true }), "More");
         await expectTappable(page, page.getByRole("button", { name: "Browser sidebar", exact: true }), "Browser sidebar");
@@ -141,6 +160,11 @@ test.describe("phone layout", () => {
         await nav.getByRole("button", { name: "Chat" }).click();
         await expect(page.locator(".sy-rail")).toBeVisible();
         await expect(page.locator(".sy-center")).toBeHidden();
+        await expectTappable(page, page.locator(".sy-rail-pickbtn"), "Chat model picker");
+        await expectTappable(page, page.locator(".sy-thread-btn"), "Thread");
+        await expectTappable(page, page.locator(".sy-thread-new").first(), "New thread");
+        const share = page.locator(".sy-share-btn");
+        if (await share.count()) await expectTappable(page, share, "Share");
         const composer = page.locator(".sy-rail-input");
         await expect(composer).toBeVisible();
         const cb = await composer.boundingBox();
@@ -150,6 +174,44 @@ test.describe("phone layout", () => {
         await expect(page.locator(".sy-center")).toBeVisible();
       });
     }
+  }
+
+  for (const [w, h] of [[390, 844], [360, 780]] as const) {
+    test(`power ${w}x${h}: product name stays fully readable`, async ({ page }) => {
+      await openApp(page, "power", w, h);
+      const profiles = [
+        ["full", "Workbench"],
+        ["coding", "Coder"],
+        ["science", "Scientist"],
+        ["engineering", "Engineer"],
+      ] as const;
+      for (const [id, label] of profiles) {
+        const selected = await fetch(`${BASE}/api/product/select`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        expect(selected.ok).toBe(true);
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.locator(".sy-shell").waitFor({ timeout: 15_000 });
+        const name = page.locator(".sy-product-name");
+        await expect(name).toBeVisible();
+        await expect(name).toHaveText(label);
+        const metrics = await name.evaluate((el) => ({
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        }));
+        expect(metrics.scrollWidth, `${label} at ${w}px`).toBeLessThanOrEqual(metrics.clientWidth);
+        expect(metrics.clientWidth, `${label} width`).toBeGreaterThan(0);
+        expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
+      }
+      const reset = await fetch(`${BASE}/api/product/select`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "full" }),
+      });
+      expect(reset.ok).toBe(true);
+    });
   }
 
   test("Settings opens as a sheet that fits 390x844 and keeps Close reachable", async ({ page }) => {
@@ -171,33 +233,50 @@ test.describe("phone layout", () => {
     expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
     await close.click();
     await expect(sheet).toBeHidden();
+    await page.getByTestId("product-brand").click();
+    await page.getByTestId("product-settings").click();
+    const productSheet = page.locator(".sy-product-settings");
+    await expect(productSheet).toBeVisible();
+    await productSheet.evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((anim) => anim.finished.catch(() => undefined)));
+    });
+    await expectTappable(page, productSheet.getByRole("button", { name: "Cancel", exact: true }), "Product Cancel");
+    await expectTappable(page, productSheet.getByRole("button", { name: "Save", exact: true }), "Product Save");
+    await productSheet.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(productSheet).toBeHidden();
   });
 
-  test("zen Assistant 390x844 switches Graph and Surface and keeps the chat pill", async ({ page }) => {
-    await fetch(`${BASE}/api/product/select`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: "helper" }),
+  for (const [w, h] of [[390, 844], [360, 780]] as const) {
+    test(`zen Assistant ${w}x${h} switches Graph and Surface and keeps the chat pill`, async ({ page }) => {
+      await fetch(`${BASE}/api/product/select`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "helper" }),
+      });
+      await openApp(page, "zen", w, h);
+      await expect(page.locator(".sy-zen")).toBeVisible();
+      await expect(page.getByTestId("product-brand")).toContainText("Assistant");
+      await expectProductNameReadable(page, `Assistant at ${w}px`);
+      await expectTappable(page, productMark(page), "Zen product mark");
+      await expectTappable(page, page.getByTestId("product-brand"), "Zen product brand");
+      await expectTappable(page, page.locator(".sy-zen-brand-btn"), "Zen workspace chip");
+      await expect(page.locator(".sy-zen-left")).toBeVisible();
+      await expect(page.locator(".sy-zen-right")).toBeHidden();
+      const nav = page.getByRole("navigation", { name: "Zen panes" });
+      await expectTappable(page, nav.getByRole("button", { name: "Graph" }), "Graph pane");
+      await expectTappable(page, nav.getByRole("button", { name: "Surface" }), "Surface pane");
+      await nav.getByRole("button", { name: "Surface" }).click();
+      await expect(page.locator(".sy-zen-right")).toBeVisible();
+      await expect(page.locator(".sy-zen-left")).toBeHidden();
+      await expect(page.locator(".sy-zen-pill")).toBeVisible();
+      expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
+      await fetch(`${BASE}/api/product/select`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "full" }),
+      });
     });
-    await openApp(page, "zen", 390, 844);
-    await expect(page.locator(".sy-zen")).toBeVisible();
-    await expect(page.getByTestId("product-brand")).toContainText("Assistant");
-    await expect(page.locator(".sy-zen-left")).toBeVisible();
-    await expect(page.locator(".sy-zen-right")).toBeHidden();
-    const nav = page.getByRole("navigation", { name: "Zen panes" });
-    await expectTappable(page, nav.getByRole("button", { name: "Graph" }), "Graph pane");
-    await expectTappable(page, nav.getByRole("button", { name: "Surface" }), "Surface pane");
-    await nav.getByRole("button", { name: "Surface" }).click();
-    await expect(page.locator(".sy-zen-right")).toBeVisible();
-    await expect(page.locator(".sy-zen-left")).toBeHidden();
-    await expect(page.locator(".sy-zen-pill")).toBeVisible();
-    expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
-    await fetch(`${BASE}/api/product/select`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: "full" }),
-    });
-  });
+  }
 });
 
 test.describe("desktop layout guard", () => {
@@ -216,9 +295,9 @@ test.describe("desktop layout guard", () => {
     expect(center!.x).toBeGreaterThanOrEqual(side!.x + side!.width - 0.5);
     expect(rail!.x).toBeGreaterThanOrEqual(center!.x + center!.width - 0.5);
     expect(Math.abs(center!.height - rail!.height)).toBeLessThan(1);
-    const gem = await page.getByTestId("product-gemstone").boundingBox();
-    expect(gem!.width).toBeGreaterThan(16);
-    expect(gem!.width).toBeLessThan(40);
+    const mark = await productMark(page).boundingBox();
+    expect(mark!.width).toBeGreaterThan(16);
+    expect(mark!.width).toBeLessThan(40);
   });
 
   test("zen at 1400x900 keeps side-by-side panes, the divider, and no phone pane bar", async ({ page }) => {

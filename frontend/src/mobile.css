@@ -1,6 +1,7 @@
 /* Phone layout. Every rule lives under the 760px breakpoint so the
  * desktop shell stays pixel-identical. Loaded after index.css. */
 
+/* Desktop default: the phone pane bar stays hidden until the 760px layout. */
 .sy-mobile-nav { display: none; }
 
 @media (max-width: 760px) {
@@ -61,8 +62,8 @@
   }
   .sy-topbar .sy-spacer { display: none; }
   .sy-topbar .sy-ws-wrap {
-    min-width: 72px;
-    flex: 1 1 auto;
+    min-width: 0;
+    flex: 1 1 0;
     max-width: none;
   }
   .sy-topbar .sy-ws-trigger {
@@ -75,46 +76,43 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    min-width: 0;
   }
   .sy-topbar .sy-mode-switcher {
     max-width: 100%;
     width: 100%;
   }
-  .sy-topbar .sy-product-chrome {
-    flex: 0 1 auto;
+  .sy-topbar .sy-product-chrome,
+  .sy-zen .sy-product-chrome {
+    flex: 0 0 auto;
     min-width: 44px;
   }
-  /* Hit area only — the glyph drawing itself is unchanged so a later
-   * chrome rebase can drop the gemstone independently. */
-  .sy-topbar .sy-gemstone,
-  .sy-zen .sy-gemstone {
+  /* Stable hit area for the product mark, whether the chrome still
+   * draws a gemstone or PR 111 has replaced it with a bare glyph. */
+  .sy-topbar .sy-product-chrome > button:first-of-type,
+  .sy-zen .sy-product-chrome > button:first-of-type {
     width: 44px;
     height: 44px;
+    min-width: 44px;
+    min-height: 44px;
     flex: 0 0 44px;
   }
-  .sy-topbar .sy-gemstone-facet,
-  .sy-zen .sy-gemstone-facet {
-    width: 28px;
-    height: 28px;
-    inset: 8px;
-  }
-  .sy-topbar .sy-gemstone-glyph,
-  .sy-zen .sy-gemstone-glyph {
-    inset: 14px;
-  }
-  .sy-topbar .sy-product-brand {
+  .sy-topbar .sy-product-brand,
+  .sy-zen .sy-product-brand {
     display: inline-flex;
-    max-width: 92px;
+    max-width: none;
+    min-width: max-content;
     min-height: 44px;
     align-items: center;
-    overflow: hidden;
-    flex: 0 1 auto;
+    overflow: visible;
+    flex: 0 0 auto;
   }
   .sy-topbar .sy-product-name,
   .sy-zen .sy-product-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow: visible;
+    text-overflow: clip;
     white-space: nowrap;
+    flex: 0 0 auto;
   }
 
   .sy-topbar-more { position: relative; flex: 0 0 auto; }
@@ -141,14 +139,46 @@
     padding: 0 10px;
   }
 
+  .sy-tabstrip-wrap {
+    display: block;
+    position: relative;
+    flex: 0 0 auto;
+  }
   .sy-tabstrip {
     height: 44px;
-    padding: 0 4px;
+    padding: 0 28px 0 4px;
+    scroll-snap-type: x proximity;
   }
   .sy-tabstrip-label { display: none; }
   .sy-tab {
     min-height: 44px;
     padding: 0 12px;
+    scroll-snap-align: start;
+  }
+  .sy-tabstrip[data-overflow-end="true"] {
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent 100%);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent 100%);
+  }
+  .sy-tabstrip-more {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 2;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: linear-gradient(90deg, transparent, var(--bg-soft) 36%);
+    color: var(--text);
+    font: inherit;
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .sy-tabstrip-wrap:has(.sy-tabstrip[data-overflow-end="true"]) .sy-tabstrip-more {
+    display: inline-flex;
   }
   .sy-tab-popout,
   .sy-tab-scope {
@@ -207,9 +237,24 @@
   .sy-perm-menu-btn,
   .sy-rail-pickbtn,
   .sy-rail-reset {
+    min-width: 44px;
     min-height: 44px;
+    height: 44px;
   }
   .sy-perm-menu-btn { height: 44px; padding: 0 10px; }
+  .sy-thread-bar { min-height: 52px; padding: 4px 8px; }
+  .sy-thread-btn {
+    height: 44px;
+    min-height: 44px;
+  }
+  .sy-thread-new,
+  .sy-share-btn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .sy-share-btn { width: auto; padding: 0 12px; }
   .sy-rail-actions-toggle {
     display: flex;
     align-items: center;
@@ -300,8 +345,13 @@
   .sy-settings-jump-btn,
   .sy-confirm-btn,
   .sy-product-foot-btn,
-  .sy-product-item {
+  .sy-product-item,
+  .sy-confirm-actions button,
+  .sy-product-settings .sy-confirm-actions button {
+    min-width: 44px;
     min-height: 44px;
+    height: 44px;
+    padding: 0 14px;
   }
   .sy-settings-fields--pair {
     grid-template-columns: 1fr;
@@ -347,6 +397,33 @@
     min-width: 44px;
     min-height: 44px;
   }
+  .sy-zen-left-cluster {
+    height: 44px;
+    align-items: center;
+  }
+  .sy-zen-left-cluster .sy-product-chrome {
+    flex: 0 0 auto;
+    min-width: 44px;
+  }
+  .sy-zen-left-cluster .sy-product-brand {
+    max-width: none;
+    min-width: max-content;
+    overflow: visible;
+  }
+  .sy-zen-left-cluster .sy-product-name {
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .sy-zen-left-cluster .sy-ws-wrap--zen {
+    flex: 1 1 0;
+    min-width: 44px;
+    height: 44px;
+  }
+  .sy-zen .sy-zen-brand-btn,
+  .sy-zen .sy-ws-trigger {
+    min-height: 44px;
+    height: 44px;
+  }
   .sy-zen-surf-head {
     padding: 56px 12px 8px;
     min-height: 56px;
@@ -379,18 +456,14 @@
   .sy-zen-browse-col + .sy-zen-browse-col { border-left: none; border-top: 1px solid var(--line); }
 }
 
-@media (max-width: 760px) and (min-width: 381px) {
+@media (max-width: 760px) {
   .sy-topbar .sy-product-brand { display: inline-flex; }
 }
 
 @media (max-width: 420px) {
   .sy-topbar .sy-product-brand .sy-product-switchbay,
   .sy-topbar .sy-product-brand .sy-product-sep { display: none; }
-}
-
-@media (max-width: 380px) {
-  .sy-topbar .sy-product-brand { display: none; }
   .sy-topbar .sy-mode-switcher .sy-mode-sep,
   .sy-topbar .sy-mode-switcher span:nth-child(3) { display: none; }
-  .sy-topbar .sy-ws-wrap { min-width: 96px; }
 }
+

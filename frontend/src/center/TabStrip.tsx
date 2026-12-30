@@ -293,6 +293,7 @@ export default function TabStrip({
 
   return (
     <>
+      <div className="sy-tabstrip-wrap">
       <nav className="sy-tabstrip" role="tablist" ref={stripRef}>
         <span className="sy-tabstrip-label">TABS</span>
         {normalTabs.map((t, i) => {
@@ -340,6 +341,17 @@ export default function TabStrip({
           + New…
         </button>
       </nav>
+      <button
+        type="button"
+        className="sy-tabstrip-more"
+        aria-label="More tabs"
+        onClick={() => {
+          stripRef.current?.scrollBy({ left: 140, behavior: "smooth" });
+        }}
+      >
+        ›
+      </button>
+      </div>
       {blockedNotice && (
         <div className="sy-tab-popout-notice" role="status">
           <span>{blockedNotice}</span>
