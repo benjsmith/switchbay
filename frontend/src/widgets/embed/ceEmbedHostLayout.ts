@@ -29,7 +29,7 @@ export function lockCeEmbedHost(doc: Document = document): void {
 
 export function ceEmbedStylesheetPresent(doc: Document = document): boolean {
   try {
-    return !!doc.querySelector(`link[${CE_EMBED_CSS_ATTR}]`);
+    return !!doc.querySelector(`[${CE_EMBED_CSS_ATTR}]`);
   } catch {
     return false;
   }

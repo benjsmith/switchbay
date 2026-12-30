@@ -104,7 +104,7 @@ test.beforeEach(async () => {
 });
 
 test.use({ baseURL: BASE, viewport: { width: 1400, height: 900 } });
-test.setTimeout(60_000);
+test.setTimeout(90_000);
 
 test("selecting a large workspace updates the switcher before hydrate finishes", async ({ page }) => {
   await gotoPower(page);
@@ -190,4 +190,72 @@ test("a failed switch restores the previous workspace and transcript", async ({ 
   await expect(rail).not.toContainText("type a message to begin");
   await page.waitForTimeout(400);
   expect(await rail.innerText()).toBe(before);
+});
+
+const PROFILES = ["full", "coding", "science", "engineering", "helper"] as const;
+
+async function setCeStub(): Promise<void> {
+  const r = await fetch(`${BASE}/api/e2e/ce`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode: "stub", graph_tab: true }),
+  });
+  expect(r.ok).toBe(true);
+}
+
+async function selectProfile(page: Page, name: string): Promise<void> {
+  await page.getByTestId("product-glyph").click();
+  await page.getByRole("option", { name }).click();
+  await expect(page.getByTestId("product-brand")).toContainText(name, { timeout: 8_000 });
+}
+
+async function openZenBrowser(page: Page): Promise<void> {
+  await fetch(`${BASE}/api/product/save`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      scope: "workspace",
+      definition: { zen_surfaces: ["browser", "agents", "chat"] },
+    }),
+  });
+  await page.locator(".sy-zen").waitFor({ timeout: 10_000 });
+  await page.locator(".sy-zen-surf-pickbtn").click();
+  await page.getByRole("menuitem", { name: /Browser/ }).click();
+}
+
+async function assertSidebarStyled(page: Page): Promise<void> {
+  const header = page.locator(".sy-ce-sidebar-root .type-group-header").first();
+  await expect(header).toBeVisible({ timeout: 15_000 });
+  await expect(header).toHaveCSS("display", "flex");
+  const row = page.locator(".sy-ce-sidebar-root .sidebar-row").first();
+  await expect(row).toBeVisible();
+  await expect(row).toHaveCSS("display", "flex");
+  await expect(page.locator(".sy-ce-sidebar-root .group-chev").first()).toBeVisible();
+}
+
+const PROFILE_NAMES: Record<(typeof PROFILES)[number], string> = {
+  full: "Workbench",
+  coding: "Coder",
+  science: "Scientist",
+  engineering: "Engineer",
+  helper: "Assistant",
+};
+
+test("BROWSER sidebar stays styled after a workspace switch under each profile", async ({ page }) => {
+  await setCeStub();
+  await gotoPower(page);
+  for (const profile of PROFILES) {
+    await selectProfile(page, PROFILE_NAMES[profile]);
+    if (profile === "helper") {
+      await openZenBrowser(page);
+    }
+    await pickWorkspace(page, MOCK_WS_B);
+    await expect(page.locator(".sy-ws-trigger")).toContainText("switchbay-e2e-mock-ws-b", { timeout: 8_000 });
+    if (profile === "helper") {
+      await openZenBrowser(page);
+    }
+    await assertSidebarStyled(page);
+    await pickWorkspace(page, MOCK_WS);
+    await expect(page.locator(".sy-ws-trigger")).toContainText("switchbay-e2e-mock-ws", { timeout: 8_000 });
+  }
 });

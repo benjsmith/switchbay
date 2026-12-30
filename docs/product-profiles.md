@@ -6,7 +6,7 @@ defaults a workspace shows. One install serves every profile. Full
 
 ## Choose a profile
 
-The gemstone and the name in the top left open the profile list.
+The product glyph and the name in the top left open the profile list.
 The brand line reads `switchbay | Workbench`, or the current profile
 name. Pick a row to apply that profile to the focused workspace.
 The last profile set becomes the default for a newly created

@@ -36,7 +36,7 @@ and nothing leaves unless you send it.
   **Zen** mode (think *at* the graph). Same data, your choice. Optional
   **VS Code** install (no always-on daemon): [`docs/vscode.md`](docs/vscode.md).
 - **Product profiles** — Workbench, Coder, Scientist, Engineer and
-  Assistant. The gemstone in the top left switches profile and opens
+  Assistant. The product glyph in the top left switches profile and opens
   profile Settings. [`docs/product-profiles.md`](docs/product-profiles.md).
 - **Custom tabs** — describe the view you want and an agent builds it
   just-in-time over your own data. Pin the keepers (globally or per

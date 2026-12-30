@@ -44,6 +44,82 @@ def slugify(name: str) -> str:
     return _SLUG_RE.sub("-", (name or "").strip().lower()).strip("-") or "untitled"
 
 
+def _norm_title(title: str) -> str:
+    return re.sub(r"\s+", " ", (title or "").strip().lower())
+
+
+def find_duplicate_page(
+    workspace: Path, *, kind: str, title: str, body: str = "",
+) -> str | None:
+    """Existing evidence/entity page with the same slug or title, if any."""
+    folder = KIND_FOLDER.get(kind)
+    if not folder:
+        return None
+    root = workspace / "wiki" / folder
+    if not root.is_dir():
+        return None
+    want_slug = slugify(title)
+    want_title = _norm_title(title)
+    for path in sorted(root.glob("*.md")):
+        rel = path.relative_to(workspace).as_posix()
+        if path.stem == want_slug:
+            return rel
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        fm_title = ""
+        if text.startswith("---"):
+            end = text.find("\n---", 3)
+            block = text[3:end] if end != -1 else ""
+            for line in block.splitlines():
+                if line.lower().startswith("title:"):
+                    fm_title = line.split(":", 1)[1].strip().strip("\"'")
+                    break
+        if fm_title and _norm_title(fm_title) == want_title:
+            return rel
+        if body and text.strip() == (body or "").strip():
+            return rel
+    return None
+
+
+def _ensure_figure_embed(kind: str, body: str) -> str:
+    """Figure pages must embed the produced image, not only describe it."""
+    if (kind or "").strip().lower() not in ("figure", "extracted-figure"):
+        # Also catch figure pages proposed under a generic kind.
+        if "type: figure" not in (body or "") and "type:figure" not in (body or "").replace(" ", ""):
+            return body
+    text = body or ""
+    asset = ""
+    if text.startswith("---"):
+        end = text.find("\n---", 3)
+        block = text[3:end] if end != -1 else ""
+        for line in block.splitlines():
+            if line.lower().startswith("asset:"):
+                asset = line.split(":", 1)[1].strip().strip("\"'")
+                break
+        origin = ""
+        for line in block.splitlines():
+            if line.lower().startswith("origin:"):
+                origin = line.split(":", 1)[1].strip().strip("\"'").lower()
+        if origin in ("caption-text", "caption_text"):
+            return body
+    if not asset:
+        return body
+    name = asset.rsplit("/", 1)[-1]
+    if f"![[{name}]]" in text or f"![[figures/_assets/{name}]]" in text:
+        return body
+    if f"]({name})" in text or f"_assets/{name}" in text:
+        return body
+    insert = f"![[figures/_assets/{name}]]\n\n"
+    if text.startswith("---"):
+        end = text.find("\n---", 3)
+        if end != -1:
+            cut = end + 4
+            return text[:cut] + "\n\n" + insert + text[cut:].lstrip("\n")
+    return insert + text
+
+
 def _store(workspace: Path) -> Path:
     return workspace / ".workbench" / "state" / "page_proposals.json"
 
@@ -186,6 +262,11 @@ def add(
             rel = f"wiki/{rel}"
     else:
         rel = target_path(workspace, kind, title).relative_to(workspace).as_posix()
+        if op == "create" and kind in ("evidence", "entity"):
+            existing = find_duplicate_page(workspace, kind=kind, title=title, body=body)
+            if existing:
+                rel = existing
+                op = "edit"
     original: str | None = None
     written = False
     if _writable_rel(rel):
@@ -195,6 +276,7 @@ def add(
             original = dest.read_text(encoding="utf-8")
         except OSError:
             original = None
+        body = _ensure_figure_embed(kind, body)
         dest.write_text((body or "").rstrip() + "\n", encoding="utf-8")
         written = True
     entry = {

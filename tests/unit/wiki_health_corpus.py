@@ -175,6 +175,7 @@ title: "[fig] Not a png"
 type: figure
 asset: fake.png
 ---
+![[fake.png]]
 """
 
 FIG_EMPTY = """---
@@ -182,6 +183,16 @@ title: "[fig] Empty"
 type: figure
 asset: empty.png
 ---
+![[empty.png]]
+"""
+
+FIG_NO_EMBED = """---
+title: "[fig] Described only"
+type: figure
+asset: chart.png
+origin: created
+---
+The chart rises through the quarter. No image is embedded.
 """
 
 TAB_OK = """---
@@ -292,6 +303,7 @@ EXPECTED: list[Label] = [
     ("figure_no_asset", "figures/no-asset.md", "asset", "high"),
     ("figure_asset_unreadable", "figures/not-png.md", "fake.png", "high"),
     ("figure_asset_unreadable", "figures/empty.md", "empty.png", "high"),
+    ("figure_no_embed", "figures/no-embed.md", "chart.png", "high"),
     ("table_rows_missing", "tables/tab-snap-no-rows.md", "tab-snap-no-rows", "high"),
     ("table_missing", "tables/tab-gone.md", "tab-gone", "high"),
     ("table_missing", "tables/tab-fenced.md", "tab-fenced", "high"),
@@ -315,6 +327,7 @@ def build(root: Path) -> list[Label]:
     _w(w, "figures/no-asset.md", FIG_NO_ASSET)
     _w(w, "figures/not-png.md", FIG_TEXT)
     _w(w, "figures/empty.md", FIG_EMPTY)
+    _w(w, "figures/no-embed.md", FIG_NO_EMBED)
     assets = w / "figures" / "_assets"
     assets.mkdir(parents=True, exist_ok=True)
     (assets / "chart.png").write_bytes(tiny_png())

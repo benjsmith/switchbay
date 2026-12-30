@@ -364,6 +364,8 @@ def test_mlx_server_args_are_mlx_lm_not_llama(tmp_path):
     assert argv[argv.index("--prefill-step-size") + 1] == "1024"
     tmpl = json.loads(argv[argv.index("--chat-template-args") + 1])
     assert tmpl.get("enable_thinking") is False
+    # Wiki-health asks for a 700-token answer; the server must allow it.
+    assert int(argv[argv.index("--max-tokens") + 1]) >= 700
 
 
 @pytest.mark.asyncio

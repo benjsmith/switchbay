@@ -48,6 +48,10 @@ STATE: dict[str, Any] = {
     # to the mode so the shell's hide-without-CE rule can be observed.
     "ce": "absent",
     "graph_tab": False,
+    "css_json_left": 0,
+    "css_poison_after_ok": False,
+    "permission_pending": [],
+    "pending_hold": False,
     "show_reviews": False,
     "product_id": "full",
     "product_scope": {WS_A: "global", WS_B: "workspace"},
@@ -165,11 +169,18 @@ def _tabs() -> list[dict[str, Any]]:
     return tabs
 
 
+_GLYPH_DIR = pathlib.Path(__file__).resolve().parents[3] / "src" / "switchbay" / "products"
+
+
+def _shipped_glyph(ident: str) -> str:
+    return (_GLYPH_DIR / f"{ident}.svg").read_text(encoding="utf-8")
+
+
 _PRODUCTS = {
     "full": {
         "id": "full", "display_name": "Workbench",
         "color": {"light": "#2f9874", "dark": "#6be8b3"},
-        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><rect x="3.5" y="3.5" width="7.2" height="7.2" rx="1.4" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "glyph_svg": _shipped_glyph("full"),
         "defaults": {"ui_mode": "power", "ui_mode_lock": False, "graph": True, "landing_tab": None},
         "tabs": {"show": ["graph", "overview", "agents"], "hide": []},
         "desks": {"emphasize": [], "hide": []},
@@ -178,7 +189,7 @@ _PRODUCTS = {
     "coding": {
         "id": "coding", "display_name": "Coder",
         "color": {"light": "#2b6f9e", "dark": "#7eb6dc"},
-        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M8.4 7.2 4.2 12l4.2 4.8" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "glyph_svg": _shipped_glyph("coding"),
         "defaults": {"ui_mode": "power", "ui_mode_lock": False, "graph": False, "landing_tab": "agents"},
         "tabs": {"show": ["overview", "live-preview", "projects", "agents"], "hide": ["graph"]},
         "desks": {"emphasize": ["code", "auto"], "hide": []},
@@ -187,21 +198,21 @@ _PRODUCTS = {
     "science": {
         "id": "science", "display_name": "Scientist",
         "color": {"light": "#1f7a72", "dark": "#5ec4bc"},
-        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M9 3.5h6" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "glyph_svg": _shipped_glyph("science"),
         "defaults": {"ui_mode": "power", "graph": True},
         "tabs": {"hide": ["table", "live-preview"]}, "desks": {"hide": ["code"]}, "settings": {"hide": []},
     },
     "engineering": {
         "id": "engineering", "display_name": "Engineer",
         "color": {"light": "#9a6a1f", "dark": "#e0b15a"},
-        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="3.1" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "glyph_svg": _shipped_glyph("engineering"),
         "defaults": {"ui_mode": "power", "graph": True},
         "tabs": {"hide": []}, "desks": {"emphasize": ["rca", "curate", "research", "auto"], "hide": []}, "settings": {"hide": []},
     },
     "helper": {
         "id": "helper", "display_name": "Assistant",
         "color": {"light": "#c4652a", "dark": "#f0a060"},
-        "glyph_svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M4.4 11.2 12 4.6l7.6 6.6" stroke="currentColor" stroke-width="1.6"/></svg>',
+        "glyph_svg": _shipped_glyph("helper"),
         "defaults": {"ui_mode": "zen", "ui_mode_lock": True, "graph": True},
         "tabs": {"show": ["graph", "agents"], "hide": ["table", "spreadsheet", "plot", "sketch", "library", "overview", "live-preview", "projects", "editor"]},
         "desks": {"emphasize": ["projects", "auto", "curate", "deck"], "hide": ["code", "research"]},
@@ -542,6 +553,9 @@ async def handle_workspaces_switch(request: web.Request) -> web.Response:
     seq = int(STATE["switch_seq"])
     STATE["workspace"] = path
     STATE["policies"].setdefault(path, path == WS_B)
+    # First stylesheet fetch after a switch can race the viewer restart.
+    STATE["css_json_left"] = 1
+    STATE["css_poison_after_ok"] = True
     delay = float((STATE.get("hydrate_delay") or {}).get(path) or 0)
     STATE["hydrating"] = delay > 0
     await _broadcast(_hello())
@@ -736,6 +750,8 @@ async def handle_json(request: web.Request) -> web.Response:
         return web.json_response({"slots": []})
     if path.startswith("/api/action-buttons"):
         return web.json_response({"buttons": []})
+    if path.startswith("/api/permission/pending"):
+        return await handle_permission_pending(request)
     if path.startswith("/api/permission"):
         return web.json_response({
             "pending": [], "muted_origins": [], "patterns": [],
@@ -803,8 +819,6 @@ async def handle_json(request: web.Request) -> web.Response:
         return web.json_response({"desks": []})
     if path.startswith("/api/skills"):
         return web.json_response({"skills": []})
-    if path.startswith("/api/permission/pending"):
-        return web.json_response({"pending": [], "muted_origins": []})
     if path.startswith("/api/proposals"):
         return web.json_response({"proposals": []})
     return web.json_response({})
@@ -833,8 +847,47 @@ async def handle_fail_save(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "fail_save": STATE["fail_save"]})
 
 
+def _permission_pending() -> list[dict[str, Any]]:
+    rows = STATE.setdefault("permission_pending", [])
+    return rows if isinstance(rows, list) else []
+
+
+async def handle_permission_pending(_request: web.Request) -> web.Response:
+    """Hold the snapshot until the spec releases it, then return live cards."""
+    while STATE.get("pending_hold"):
+        await asyncio.sleep(0.02)
+    return web.json_response({
+        "pending": list(_permission_pending()),
+        "muted_origins": [],
+    })
+
+
+async def handle_pending_hold(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        body = {}
+    STATE["pending_hold"] = bool((body or {}).get("hold"))
+    return web.json_response({"ok": True, "hold": STATE["pending_hold"]})
+
+
 async def handle_push(request: web.Request) -> web.Response:
     body = await request.json()
+    if isinstance(body, dict) and body.get("type") == "permission_request":
+        req_id = str(body.get("req_id") or "")
+        rows = _permission_pending()
+        rows[:] = [row for row in rows if row.get("req_id") != req_id]
+        rows.append({
+            "req_id": req_id,
+            "provider": body.get("provider"),
+            "tool": body.get("tool"),
+            "tool_input": body.get("tool_input") or {},
+            "pattern": body.get("pattern"),
+            "run_id": body.get("run_id"),
+            "thread_id": body.get("thread_id"),
+            "origin": body.get("origin"),
+            "origin_path": body.get("origin_path"),
+        })
     if isinstance(body, dict) and body.get("type") == "web_policy":
         ws = str(body.get("workspace") or STATE["workspace"])
         if "enabled" in body:
@@ -850,9 +903,12 @@ async def handle_permission_decide(request: web.Request) -> web.Response:
     body = await request.json()
     STATE.setdefault("permission_decisions", []).append(body if isinstance(body, dict) else {})
     if isinstance(body, dict):
+        req_id = body.get("req_id")
+        rows = _permission_pending()
+        rows[:] = [row for row in rows if row.get("req_id") != req_id]
         await _broadcast({
             "type": "permission_resolved",
-            "req_id": body.get("req_id"),
+            "req_id": req_id,
             "decision": body.get("decision"),
         })
     return web.json_response({"ok": True})
@@ -885,7 +941,16 @@ _CE_EMBED_STUB = """
           getData: function () { return data; },
           mountSidebar: function (el) {
             var list = el.querySelector('#sidebar-list');
-            if (list) list.innerHTML = '<div class="sidebar-row" data-id="p1">Page one</div>';
+            if (list) list.innerHTML = ''
+              + '<div class="type-group" data-type="concept">'
+              + '<button type="button" class="type-group-header">'
+              + '<span class="group-chev">▾</span>'
+              + '<span class="type-group-name">Concepts</span>'
+              + '<span class="type-group-count">1</span>'
+              + '</button>'
+              + '<div class="type-group-body">'
+              + '<div class="sidebar-row" data-id="p1">[con] Page one</div>'
+              + '</div></div>';
           },
           mountCanvas: function (el) {
             live = true;
@@ -919,7 +984,21 @@ async def handle_ce_static(request: web.Request) -> web.Response:
         return web.Response(status=502, text="CE viewer not running")
     name = request.match_info.get("name", "")
     if name.endswith(".css"):
-        return web.Response(text="/* stub */", content_type="text/css")
+        left = int(STATE.get("css_json_left") or 0)
+        if left > 0:
+            STATE["css_json_left"] = left - 1
+            return web.json_response(
+                {"error": "embed upstream unreachable"}, status=502,
+            )
+        if STATE.get("css_poison_after_ok"):
+            STATE["css_poison_after_ok"] = False
+            STATE["css_json_left"] = 1
+        css = (
+            ".type-group-header{display:flex;align-items:center;gap:8px;width:100%;}"
+            ".sidebar-row{display:flex;align-items:center;}"
+            ".group-chev{display:inline-flex;width:10px;}"
+        )
+        return web.Response(text=css, content_type="text/css")
     body = _CE_EMBED_STUB if name == "embed.js" else "/* stub */"
     return web.Response(text=body, content_type="application/javascript")
 
@@ -1070,9 +1149,15 @@ async def handle_e2e_seed(request: web.Request) -> web.Response:
         if isinstance(body.get("slideshow"), dict):
             _write_slideshow(body["slideshow"])
             STATE["show_slideshow"] = True
+        if "css_json_left" in body:
+            STATE["css_json_left"] = int(body.get("css_json_left") or 0)
+        if "css_poison_after_ok" in body:
+            STATE["css_poison_after_ok"] = bool(body.get("css_poison_after_ok"))
         if body.get("reset_workspace"):
             STATE["workspace"] = WS_A
             STATE["hydrating"] = False
+            STATE["css_json_left"] = 0
+            STATE["css_poison_after_ok"] = False
             STATE["hydrate_delay"] = {}
             STATE["graph_delay"] = {}
             STATE["rail_events_by_ws"] = {}
@@ -1433,6 +1518,8 @@ def build_app(dist: pathlib.Path) -> web.Application:
     app.router.add_post("/api/e2e/push", handle_push)
     app.router.add_post("/api/e2e/ce", handle_ce_mode)
     app.router.add_post("/api/permission/decide", handle_permission_decide)
+    app.router.add_get("/api/permission/pending", handle_permission_pending)
+    app.router.add_post("/api/e2e/pending-hold", handle_pending_hold)
     app.router.add_get("/api/e2e/permission-decisions", handle_permission_decisions)
     app.router.add_get("/embed/ce/data.json", handle_ce_data)
     app.router.add_get("/embed/ce/static/{name:.*}", handle_ce_static)

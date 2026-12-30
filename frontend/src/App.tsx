@@ -52,6 +52,7 @@ import "./palette.css";    // theme vars + wiki-type palette + shared markdown v
 import { refreshEmbedSettings, useCeGraph } from "./widgets/embed/useProxiedSkillEmbeds";
 import { dropWikiHealthEntries, shouldFetchWikiHealthPending, wikiIsOff } from "./lib/wikiMode";
 import { defaultLandingTabId, landingTabOnProfileSwitch } from "./lib/overview";
+import { mergePendingPermissions } from "./lib/pendingPermissions";
 import { FULL_PRODUCT, graphAllowed } from "./product/productTheme";
 import { applyTypePalette } from "./product/applyTypePalette";
 import { applyMetaOntologyChrome } from "./widgets/embed/metaOntologyChrome";
@@ -223,6 +224,12 @@ export default function App() {
   const [otherPerms, setOtherPerms] = useState<
     Extract<RailEntry, { source: "permission" }>[]
   >([]);
+  // Generation clock for permission cards. A pending snapshot taken at
+  // `startedGen` must not drop a card that arrived later, and must not
+  // put back a card that settled later.
+  const permGenRef = useRef(0);
+  const permArrivedRef = useRef(new Map<string, number>());
+  const permResolvedRef = useRef(new Map<string, number>());
   const [graphData, setGraphData] = useState<GraphData | null>(null);
   const [graphError, setGraphError] = useState<string | null>(null);
   // Bumped by the Graph tab's Retry affordance to re-run the fetch effect.
@@ -1775,12 +1782,16 @@ export default function App() {
           protected: Boolean(msg.protected),
           state: "pending" as const,
         };
+        permGenRef.current += 1;
+        permArrivedRef.current.set(String(msg.req_id), permGenRef.current);
         if (msg.thread_id && msg.thread_id === focusedThreadRef.current) {
           setEntries((prev) => [...prev, perm]);
         } else {
           setOtherPerms((prev) => [...prev, perm]);
         }
       } else if (msg.type === "permission_resolved") {
+        permGenRef.current += 1;
+        permResolvedRef.current.set(String(msg.req_id), permGenRef.current);
         // "skip" = a muted source's card was cleared — drop it silently
         // (no approved/denied flash; the user didn't judge it).
         if (msg.decision === "skip") {
@@ -2019,11 +2030,11 @@ export default function App() {
       } else if (msg.type === "thread.revived") {
         window.dispatchEvent(new CustomEvent("sy:threads-changed"));
       } else if (msg.type === "open_html_deck") {
-        const m = msg as { slug?: string; title?: string };
+        const m = msg as { slug?: string; title?: string; revision?: string };
         if (m.slug) {
           // Stash + event so the lazy HtmlDeckTab still picks up the
           // show if it mounts after this message (first package click).
-          notifyHtmlDeckOpen(m.slug, m.title || m.slug);
+          notifyHtmlDeckOpen(m.slug, m.title || m.slug, m.revision);
           if ((msg as { background?: boolean }).background || uiModeRef.current === "zen") {
             pushToast({
               text: "slideshow ready: " + (m.title || m.slug),
@@ -2610,6 +2621,9 @@ export default function App() {
    *  cards re-land in the transcript, the rest refresh the pinned
    *  "outside this thread" strip. */
   const refreshPendingPerms = useCallback((tid: string | null, seq: number) => {
+    const startedGen = permGenRef.current;
+    const arrivedGen = (reqId: string) => permArrivedRef.current.get(reqId) ?? 0;
+    const resolvedGen = (reqId: string) => permResolvedRef.current.get(reqId) ?? 0;
     void fetch("/api/permission/pending")
       .then((r) => (r.ok ? r.json() : null))
       .then((b: {
@@ -2636,17 +2650,25 @@ export default function App() {
         });
         const mine = tid ? b.pending.filter((p) => p.thread_id === tid) : [];
         const others = b.pending.filter((p) => !tid || p.thread_id !== tid);
-        setOtherPerms(others.map(toEntry));
-        if (mine.length) {
-          setEntries((prev) => [
-            ...prev,
-            ...mine
-              .filter((p) => !prev.some(
-                (e) => e.source === "permission" && e.req_id === p.req_id,
-              ))
-              .map(toEntry),
-          ]);
-        }
+        setOtherPerms((prev) => mergePendingPermissions(
+          prev, others.map(toEntry), startedGen, arrivedGen, resolvedGen,
+        ));
+        setEntries((prev) => {
+          const local = prev.filter(
+            (e): e is Extract<RailEntry, { source: "permission" }> => e.source === "permission",
+          );
+          const merged = mergePendingPermissions(
+            local, mine.map(toEntry), startedGen, arrivedGen, resolvedGen,
+          );
+          const mergedIds = new Set(merged.map((e) => e.req_id));
+          const kept = prev.filter((e) => e.source !== "permission" || mergedIds.has(e.req_id));
+          const present = new Set(
+            kept
+              .filter((e) => e.source === "permission")
+              .map((e) => (e as Extract<RailEntry, { source: "permission" }>).req_id),
+          );
+          return [...kept, ...merged.filter((e) => !present.has(e.req_id))];
+        });
       })
       .catch(() => { /* older daemon — nothing to re-offer */ });
   }, []);
@@ -2658,7 +2680,9 @@ export default function App() {
   const hydrateThread = useCallback((tid: string | null) => {
     const seq = ++hydrateSeqRef.current;
     const epoch = railEpochRef.current;
-    setEntries([]);
+    // Keep permission cards already on screen. A pending snapshot that
+    // returns later re-offers anything this hydrate has not seen yet.
+    setEntries((prev) => prev.filter((e) => e.source === "permission"));
     setOldestEventId(null);
     setRunStrip(reduceStrip(EMPTY_STRIP, { type: "hydrate", threadId: tid, snap: null, steers: [] }));
     if (!tid) {
@@ -2688,7 +2712,11 @@ export default function App() {
             status: s.status,
           });
         }
-        setEntries([...hydrated, ...steerEntries]);
+        setEntries((prev) => [
+          ...hydrated,
+          ...steerEntries,
+          ...prev.filter((e) => e.source === "permission"),
+        ]);
         setRunStrip((prev) => reduceStrip(prev, {
           type: "hydrate",
           threadId: tid,
@@ -2794,12 +2822,12 @@ export default function App() {
       .catch((e: Error) => {
         if (seq !== hydrateSeqRef.current || epoch !== railEpochRef.current) return;
         setHasMoreHistory(false);
-        setEntries([{
+        setEntries((prev) => [{
           id: ++idRef.current,
           source: "notice",
           kind: null,
           text: `Couldn't load thread history: ${e.message}. Live messages will still appear.`,
-        }]);
+        }, ...prev.filter((e) => e.source === "permission")]);
       });
   }, [refreshPendingPerms]);
   // Ref for the once-mounted socket handler (thread_focused arrives
@@ -3026,7 +3054,7 @@ export default function App() {
     const helloTid = focusedThreadRef.current;
     if (helloTid) hydrateThread(helloTid); // paint fast; kind resolves below
     else {
-      setEntries([]);
+      setEntries((prev) => prev.filter((e) => e.source === "permission"));
       setOldestEventId(null);
       setHasMoreHistory(false);
     }

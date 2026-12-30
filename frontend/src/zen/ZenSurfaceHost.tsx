@@ -46,6 +46,7 @@ type Props = {
   /** Counter bumped on `files_changed` — drives the Browser surface's
    *  file tree refresh, same as the Power sidebar's. */
   filesVersion: number;
+  workspace?: string;
   termWs: TerminalWsApi | null;
   /** Non-pty runs currently executing (faint count dot, top-right). */
   runningCount: number;
@@ -60,7 +61,7 @@ type Props = {
 export default function ZenSurfaceHost({
   tabs, syntheticAllow = null, surface, setSurface, artifact, onJumpArtifact,
   graphData, graphError, filesVersion, termWs, runningCount,
-  promotedPty, onReturnPty, chatSurface,
+  promotedPty, onReturnPty, chatSurface, workspace,
 }: Props) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -116,9 +117,11 @@ export default function ZenSurfaceHost({
     if (activeSynthetic === "browser") {
       return (
         <ZenBrowserTab
+          key={workspace || "browser"}
           data={graphData}
           error={graphError}
           filesVersion={filesVersion}
+          workspace={workspace}
         />
       );
     }

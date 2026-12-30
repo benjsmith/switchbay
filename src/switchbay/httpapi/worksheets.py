@@ -13,6 +13,7 @@ from pathlib import Path
 import asyncio
 import json
 import logging
+import time
 from aiohttp import web
 from switchbay import protocol
 from switchbay import slideshow_from_md
@@ -191,6 +192,7 @@ async def _open_html_deck_tab(
             "type": "open_html_deck",
             "slug": slug,
             "title": title,
+            "revision": str(time.time()),
             "background": background,
         }))
     except Exception:  # noqa: BLE001
