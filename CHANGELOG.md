@@ -3,6 +3,12 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## Unreleased
+
+### Fixed
+
+- A permission card stays up, including its deny-reason field, when the pending-permission snapshot returns after the card arrived.
+
 ## 2026-12-30 — workflow regressions
 
 **Migration:** none.

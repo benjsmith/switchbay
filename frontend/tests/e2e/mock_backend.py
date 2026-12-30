@@ -50,6 +50,8 @@ STATE: dict[str, Any] = {
     "graph_tab": False,
     "css_json_left": 0,
     "css_poison_after_ok": False,
+    "permission_pending": [],
+    "pending_hold": False,
     "show_reviews": False,
     "product_id": "full",
     "product_scope": {WS_A: "global", WS_B: "workspace"},
@@ -748,6 +750,8 @@ async def handle_json(request: web.Request) -> web.Response:
         return web.json_response({"slots": []})
     if path.startswith("/api/action-buttons"):
         return web.json_response({"buttons": []})
+    if path.startswith("/api/permission/pending"):
+        return await handle_permission_pending(request)
     if path.startswith("/api/permission"):
         return web.json_response({
             "pending": [], "muted_origins": [], "patterns": [],
@@ -815,8 +819,6 @@ async def handle_json(request: web.Request) -> web.Response:
         return web.json_response({"desks": []})
     if path.startswith("/api/skills"):
         return web.json_response({"skills": []})
-    if path.startswith("/api/permission/pending"):
-        return web.json_response({"pending": [], "muted_origins": []})
     if path.startswith("/api/proposals"):
         return web.json_response({"proposals": []})
     return web.json_response({})
@@ -845,8 +847,47 @@ async def handle_fail_save(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "fail_save": STATE["fail_save"]})
 
 
+def _permission_pending() -> list[dict[str, Any]]:
+    rows = STATE.setdefault("permission_pending", [])
+    return rows if isinstance(rows, list) else []
+
+
+async def handle_permission_pending(_request: web.Request) -> web.Response:
+    """Hold the snapshot until the spec releases it, then return live cards."""
+    while STATE.get("pending_hold"):
+        await asyncio.sleep(0.02)
+    return web.json_response({
+        "pending": list(_permission_pending()),
+        "muted_origins": [],
+    })
+
+
+async def handle_pending_hold(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        body = {}
+    STATE["pending_hold"] = bool((body or {}).get("hold"))
+    return web.json_response({"ok": True, "hold": STATE["pending_hold"]})
+
+
 async def handle_push(request: web.Request) -> web.Response:
     body = await request.json()
+    if isinstance(body, dict) and body.get("type") == "permission_request":
+        req_id = str(body.get("req_id") or "")
+        rows = _permission_pending()
+        rows[:] = [row for row in rows if row.get("req_id") != req_id]
+        rows.append({
+            "req_id": req_id,
+            "provider": body.get("provider"),
+            "tool": body.get("tool"),
+            "tool_input": body.get("tool_input") or {},
+            "pattern": body.get("pattern"),
+            "run_id": body.get("run_id"),
+            "thread_id": body.get("thread_id"),
+            "origin": body.get("origin"),
+            "origin_path": body.get("origin_path"),
+        })
     if isinstance(body, dict) and body.get("type") == "web_policy":
         ws = str(body.get("workspace") or STATE["workspace"])
         if "enabled" in body:
@@ -862,9 +903,12 @@ async def handle_permission_decide(request: web.Request) -> web.Response:
     body = await request.json()
     STATE.setdefault("permission_decisions", []).append(body if isinstance(body, dict) else {})
     if isinstance(body, dict):
+        req_id = body.get("req_id")
+        rows = _permission_pending()
+        rows[:] = [row for row in rows if row.get("req_id") != req_id]
         await _broadcast({
             "type": "permission_resolved",
-            "req_id": body.get("req_id"),
+            "req_id": req_id,
             "decision": body.get("decision"),
         })
     return web.json_response({"ok": True})
@@ -1474,6 +1518,8 @@ def build_app(dist: pathlib.Path) -> web.Application:
     app.router.add_post("/api/e2e/push", handle_push)
     app.router.add_post("/api/e2e/ce", handle_ce_mode)
     app.router.add_post("/api/permission/decide", handle_permission_decide)
+    app.router.add_get("/api/permission/pending", handle_permission_pending)
+    app.router.add_post("/api/e2e/pending-hold", handle_pending_hold)
     app.router.add_get("/api/e2e/permission-decisions", handle_permission_decisions)
     app.router.add_get("/embed/ce/data.json", handle_ce_data)
     app.router.add_get("/embed/ce/static/{name:.*}", handle_ce_static)

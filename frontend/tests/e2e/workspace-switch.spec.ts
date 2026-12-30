@@ -204,7 +204,7 @@ async function setCeStub(): Promise<void> {
 }
 
 async function selectProfile(page: Page, name: string): Promise<void> {
-  await page.getByTestId("product-gemstone").click();
+  await page.getByTestId("product-glyph").click();
   await page.getByRole("option", { name }).click();
   await expect(page.getByTestId("product-brand")).toContainText(name, { timeout: 8_000 });
 }
