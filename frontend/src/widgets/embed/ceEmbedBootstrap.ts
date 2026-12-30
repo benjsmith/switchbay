@@ -148,11 +148,46 @@ export function loadCss(href: string): HTMLLinkElement {
   link.rel = "stylesheet";
   link.href = href;
   link.dataset.syCeEmbedCss = href;
+  link.addEventListener("error", () => {
+    link?.remove();
+  });
   document.head.appendChild(link);
   // CE main.css applies body { display:flex } as soon as it loads.
   // Lock the host immediately — do not wait for data.json.
   lockCeEmbedHost();
   return link;
+}
+
+/** Drop a stylesheet so the next boot fetches it again. */
+export function unloadCss(href: string): void {
+  document.querySelector(`[data-sy-ce-embed-css="${href}"]`)?.remove();
+}
+
+/** Fetch the viewer stylesheet and attach it only when the body is CSS.
+ *
+ * The validated text is injected as a style element. A second request
+ * through `<link href>` can race a workspace switch and come back as
+ * JSON, which leaves the BROWSER sidebar unstyled.
+ */
+export async function loadCssWhenReady(href: string): Promise<HTMLStyleElement> {
+  const existing = document.querySelector<HTMLStyleElement>(
+    `style[data-sy-ce-embed-css="${href}"]`,
+  );
+  if (existing && existing.dataset.syCeEmbedCssOk === "1") return existing;
+  document.querySelector(`[data-sy-ce-embed-css="${href}"]`)?.remove();
+  const resp = await fetch(href, { cache: "no-store" });
+  const ctype = (resp.headers.get("content-type") || "").toLowerCase();
+  const text = await resp.text();
+  if (!resp.ok || ctype.includes("json") || text.trimStart().startsWith("{")) {
+    throw new Error(`stylesheet ${href} was not CSS`);
+  }
+  const style = document.createElement("style");
+  style.dataset.syCeEmbedCss = href;
+  style.dataset.syCeEmbedCssOk = "1";
+  style.textContent = text;
+  document.head.appendChild(style);
+  lockCeEmbedHost();
+  return style;
 }
 
 function installPublicBase(publicBase: string): void {
@@ -195,7 +230,7 @@ async function installFetchShim(publicBase: string): Promise<() => void> {
 
 export async function loadCeModules(publicBase: string): Promise<void> {
   const base = publicBase.replace(/\/$/, "") || "";
-  loadCss(`${base}/static/main.css`);
+  await loadCssWhenReady(`${base}/static/main.css`);
   try {
     await loadOrdered(base);
   } finally {

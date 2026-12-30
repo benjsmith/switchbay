@@ -109,18 +109,22 @@ async function waitForCeHealthy(timeoutMs = 60_000): Promise<void> {
   while (Date.now() < until) {
     try {
       const r = await fetch("/api/core-skills/status", { cache: "no-store" });
-      if (!r.ok) return;
+      if (!r.ok) {
+        await sleep(1000);
+        continue;
+      }
       const s = (await r.json()) as { ce?: { state?: string } };
       const st = s?.ce?.state;
-      if (!st || st === "healthy") return;
+      if (st === "healthy") return;
+      if (!st) return;
     } catch {
-      return;
+      /* keep waiting: a workspace switch briefly drops the status route */
     }
     await sleep(1000);
   }
 }
 
-const BOOT_ATTEMPTS = 3;
+const BOOT_ATTEMPTS = 6;
 
 function injectSidebarHtml(el: HTMLElement, html: string, data: unknown): void {
   el.innerHTML = renderSidebarShell(html, data);
@@ -272,13 +276,19 @@ class CeEmbedSession {
         // Reuse bootstrap loader (CSS/scripts + fetch shim + public base).
         // mountCeAtlas with a throwaway off-DOM node is heavy; load via
         // a dedicated path: import bootstrap internals.
-        const { prepareSession, loadCss } = await import("./ceEmbedBootstrap.ts");
-        loadCss("/embed/ce/static/main.css");
+        const { prepareSession, loadCssWhenReady } = await import("./ceEmbedBootstrap.ts");
         lockCeEmbedHost();
         let prepared: Awaited<ReturnType<typeof prepareSession>> | null = null;
         for (let attempt = 1; !prepared; attempt++) {
           await waitForCeHealthy();
           lockCeEmbedHost();
+          try {
+            await loadCssWhenReady("/embed/ce/static/main.css");
+          } catch (e) {
+            if (attempt >= BOOT_ATTEMPTS) throw e;
+            await sleep(2000);
+            continue;
+          }
           try {
             prepared = await prepareSession({
               embed: true,
@@ -632,5 +642,10 @@ export function getCeEmbedSession(): CeEmbedSession {
 export function resetCeEmbedSession(): void {
   singleton?.destroy();
   singleton = null;
+  try {
+    document.querySelector('[data-sy-ce-embed-css="/embed/ce/static/main.css"]')?.remove();
+  } catch {
+    /* ignore */
+  }
 }
 

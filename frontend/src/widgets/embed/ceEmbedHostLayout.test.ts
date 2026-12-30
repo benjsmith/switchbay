@@ -42,7 +42,7 @@ function fakeDoc(opts: { css?: boolean } = {}): Document {
     documentElement: html,
     body,
     querySelector: (sel: string) => {
-      if (opts.css && sel === `link[${CE_EMBED_CSS_ATTR}]`) return {};
+      if (opts.css && (sel === `[${CE_EMBED_CSS_ATTR}]` || sel === `link[${CE_EMBED_CSS_ATTR}]`)) return {};
       return null;
     },
   } as unknown as Document;

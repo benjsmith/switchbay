@@ -48,6 +48,8 @@ STATE: dict[str, Any] = {
     # to the mode so the shell's hide-without-CE rule can be observed.
     "ce": "absent",
     "graph_tab": False,
+    "css_json_left": 0,
+    "css_poison_after_ok": False,
     "show_reviews": False,
     "product_id": "full",
     "product_scope": {WS_A: "global", WS_B: "workspace"},
@@ -549,6 +551,9 @@ async def handle_workspaces_switch(request: web.Request) -> web.Response:
     seq = int(STATE["switch_seq"])
     STATE["workspace"] = path
     STATE["policies"].setdefault(path, path == WS_B)
+    # First stylesheet fetch after a switch can race the viewer restart.
+    STATE["css_json_left"] = 1
+    STATE["css_poison_after_ok"] = True
     delay = float((STATE.get("hydrate_delay") or {}).get(path) or 0)
     STATE["hydrating"] = delay > 0
     await _broadcast(_hello())
@@ -892,7 +897,16 @@ _CE_EMBED_STUB = """
           getData: function () { return data; },
           mountSidebar: function (el) {
             var list = el.querySelector('#sidebar-list');
-            if (list) list.innerHTML = '<div class="sidebar-row" data-id="p1">Page one</div>';
+            if (list) list.innerHTML = ''
+              + '<div class="type-group" data-type="concept">'
+              + '<button type="button" class="type-group-header">'
+              + '<span class="group-chev">▾</span>'
+              + '<span class="type-group-name">Concepts</span>'
+              + '<span class="type-group-count">1</span>'
+              + '</button>'
+              + '<div class="type-group-body">'
+              + '<div class="sidebar-row" data-id="p1">[con] Page one</div>'
+              + '</div></div>';
           },
           mountCanvas: function (el) {
             live = true;
@@ -926,7 +940,21 @@ async def handle_ce_static(request: web.Request) -> web.Response:
         return web.Response(status=502, text="CE viewer not running")
     name = request.match_info.get("name", "")
     if name.endswith(".css"):
-        return web.Response(text="/* stub */", content_type="text/css")
+        left = int(STATE.get("css_json_left") or 0)
+        if left > 0:
+            STATE["css_json_left"] = left - 1
+            return web.json_response(
+                {"error": "embed upstream unreachable"}, status=502,
+            )
+        if STATE.get("css_poison_after_ok"):
+            STATE["css_poison_after_ok"] = False
+            STATE["css_json_left"] = 1
+        css = (
+            ".type-group-header{display:flex;align-items:center;gap:8px;width:100%;}"
+            ".sidebar-row{display:flex;align-items:center;}"
+            ".group-chev{display:inline-flex;width:10px;}"
+        )
+        return web.Response(text=css, content_type="text/css")
     body = _CE_EMBED_STUB if name == "embed.js" else "/* stub */"
     return web.Response(text=body, content_type="application/javascript")
 
@@ -1077,9 +1105,15 @@ async def handle_e2e_seed(request: web.Request) -> web.Response:
         if isinstance(body.get("slideshow"), dict):
             _write_slideshow(body["slideshow"])
             STATE["show_slideshow"] = True
+        if "css_json_left" in body:
+            STATE["css_json_left"] = int(body.get("css_json_left") or 0)
+        if "css_poison_after_ok" in body:
+            STATE["css_poison_after_ok"] = bool(body.get("css_poison_after_ok"))
         if body.get("reset_workspace"):
             STATE["workspace"] = WS_A
             STATE["hydrating"] = False
+            STATE["css_json_left"] = 0
+            STATE["css_poison_after_ok"] = False
             STATE["hydrate_delay"] = {}
             STATE["graph_delay"] = {}
             STATE["rail_events_by_ws"] = {}

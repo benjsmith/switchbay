@@ -106,6 +106,7 @@ KIND_LABELS = {
     "figure_no_asset": "figure pages with no asset field",
     "figure_asset_missing": "figure pages whose image is missing",
     "figure_asset_unreadable": "figure images that are empty or not a PNG",
+    "figure_no_embed": "figure pages that do not embed their image",
     "table_missing": "extracted table pages with no table",
     "table_rows_missing": "snapshot table pages whose full rows are not in tables.db",
 }
@@ -119,6 +120,21 @@ def norm_stem(s: str) -> str:
 def _norm_title(s: str) -> str:
     s = s.strip().strip("\"'").strip()
     return re.sub(r"\s+", " ", s).lower()
+
+
+def _figure_body_embeds(page: Page, asset: str) -> bool:
+    """True when the figure page embeds its asset (wikilink, markdown, or img)."""
+    name = asset.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    stem_path = f"figures/_assets/{name}"
+    for link in page.links:
+        raw = (link.raw or "").lower()
+        target = (link.target or "").lower()
+        if link.kind in ("embed", "image", "file", "html"):
+            if name in raw or name in target or stem_path in raw or stem_path in target:
+                return True
+        if name in raw and ("![[" in raw or "![" in raw or "<img" in raw or "<svg" in raw):
+            return True
+    return False
 
 
 def anchor_key(s: str) -> str:
@@ -1066,16 +1082,29 @@ class WikiIndex:
             else:
                 add("figure_asset_missing", asset, 1, "high", f"no file at wiki/figures/_assets/{asset}")
             return
-        if not asset.lower().endswith(".png"):
+        if not _figure_body_embeds(page, asset):
+            add("figure_no_embed", asset, 1, "high",
+                "the figure page does not embed its image")
+        suffix = asset.lower().rsplit(".", 1)[-1] if "." in asset else ""
+        if suffix == "svg":
+            try:
+                head = (self.wiki / real).read_text(encoding="utf-8", errors="replace")[:200].lstrip()
+            except OSError:
+                head = ""
+            if "<svg" not in head.lower():
+                add("figure_asset_unreadable", asset, 1, "high",
+                    "the image file is empty" if not head else "the image file is not an SVG")
+            return
+        if suffix != "png":
             return
         try:
             with open(self.wiki / real, "rb") as fh:
-                head = fh.read(8)
+                head_b = fh.read(8)
         except OSError:
-            head = b""
-        if head != _PNG_MAGIC:
+            head_b = b""
+        if head_b != _PNG_MAGIC:
             add("figure_asset_unreadable", asset, 1, "high",
-                "the image file is empty" if not head else "the image file is not a PNG")
+                "the image file is empty" if not head_b else "the image file is not a PNG")
 
     def _check_table(self, page: Page, add: AddFn) -> None:
         if not _is_table_page(page):

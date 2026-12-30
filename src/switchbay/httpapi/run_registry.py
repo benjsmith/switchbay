@@ -292,11 +292,11 @@ def _workspace_of(request: web.Request) -> Path | None:
     return Path(ws) if ws else None
 
 
-def _thread_owned(request: web.Request, thread_id: str) -> bool:
+async def _thread_owned(request: web.Request, thread_id: str) -> bool:
     workspace = _workspace_of(request)
     if workspace is None or not thread_id:
         return False
-    return conversations.thread_exists(workspace, thread_id)
+    return await asyncio.to_thread(conversations.thread_exists, workspace, thread_id)
 
 
 def _run_owned(rec: dict[str, Any], thread_id: str, workspace: Path | None) -> bool:
@@ -318,7 +318,7 @@ async def handle_thread_run_stop(request: web.Request) -> web.Response:
     thread_id = _thread_id_from_request(request)
     if not thread_id:
         return web.json_response({"error": "thread_id required"}, status=400)
-    if not _thread_owned(request, thread_id):
+    if not await _thread_owned(request, thread_id):
         return web.json_response({"error": "thread not in this workspace"}, status=409)
     rec = run_progress.active_run_for_thread(request.app, thread_id)
     if rec is None or not _run_owned(rec, thread_id, _workspace_of(request)):
@@ -337,7 +337,7 @@ async def handle_thread_run_steer(request: web.Request) -> web.Response:
     thread_id = _thread_id_from_request(request)
     if not thread_id:
         return web.json_response({"error": "thread_id required"}, status=400)
-    if not _thread_owned(request, thread_id):
+    if not await _thread_owned(request, thread_id):
         return web.json_response({"error": "thread not in this workspace"}, status=409)
     try:
         body = await request.json()

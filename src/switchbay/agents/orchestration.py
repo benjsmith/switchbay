@@ -2525,6 +2525,13 @@ def _system_for(
     return body
 
 
+def _verify_packet(blackboard: evidence.Blackboard) -> str:
+    """Build the verify packet and remember the ids it omitted."""
+    packet = blackboard.compact_for_prompt(role="verify", max_chars=12_000)
+    blackboard.last_verify_omitted = evidence.omitted_finding_ids(packet)
+    return packet
+
+
 def _user_prompt(
     node: PlanNode,
     blackboard: evidence.Blackboard,
@@ -2555,7 +2562,7 @@ def _user_prompt(
             f"Objective: {node.objective}\n\n"
             "Candidate findings to classify (structured; no worker "
             "transcripts; no sibling conclusions):\n"
-            + blackboard.compact_for_prompt(role="verify", max_chars=8_000)
+            + _verify_packet(blackboard)
         )
         return body + (("\n\n" + interrupt) if interrupt else "")
     if node.kind == "reduce":
@@ -3568,6 +3575,49 @@ def _add_expansion_nodes(
     return new_nodes
 
 
+def _add_verify_continuation(
+    plan: OrchestrationPlan,
+    *,
+    default_provider: str | None,
+    default_model: str | None,
+    workspace: Path | None = None,
+    available: list[tuple[str, str]] | None = None,
+) -> list[PlanNode]:
+    """Schedule another verifier over findings the last packet omitted.
+
+    This is not an expansion: no new investigators, and the verifier
+    still classifies every remaining candidate.
+    """
+    existing = {n.node_id for n in plan.nodes} | set(plan.archived_ids or [])
+    prev_verify = next((n for n in reversed(plan.nodes) if n.kind == "verify"), None)
+    vid = alloc_node_id(plan, "verify-p", existing)
+    fallback = (default_provider, default_model)
+    v_pid, v_model = _critic_pair(
+        workspace=workspace, fallback=fallback, available=available,
+    )
+    verify = PlanNode(
+        node_id=vid,
+        kind="verify",
+        objective="Classify remaining candidate findings",
+        dependencies=[prev_verify.node_id] if prev_verify else [],
+        role="verifier",
+        difficulty="hard",
+        ladder_hint="hard",
+        tools=list(narrow_tools(list(READ_ONLY_TOOLS))),
+        graph_access="read",
+        independence="high",
+        output_contract="verification",
+        provider=v_pid,
+        model=v_model,
+    )
+    for n in plan.nodes:
+        if n.kind == "synthesize":
+            n.dependencies = [vid]
+    plan.nodes.append(verify)
+    repair_plan(plan)
+    return [verify]
+
+
 def _max_id_seq(ids: Any) -> int:
     best = 0
     for nid in ids or []:
@@ -4038,6 +4088,7 @@ async def execute(
     results_by_id: dict[str, dict[str, Any]] = {}
     expansions = 0
     continuations = 0
+    verify_continuations = 0
     cancelled = False
     error: str | None = None
     max_conc_seen = 0
@@ -4248,6 +4299,10 @@ async def execute(
             "ollama" if backend == "ollama" else "llamacpp"
         )
         if await localllm.server_healthy(port=port):
+            if backend == "mlx" and localllm.mlx_needs_token_restart(int(port or localllm.PORT)):
+                await localllm.ensure_mlx_token_budget(app, cfg)
+                if not await localllm.wait_healthy(port=port):
+                    return False
             health.note_success(local_pid)
             return True
         if local_start_asked:
@@ -5256,8 +5311,40 @@ async def execute(
                             me.cancel()
                 raise
 
-            # Adaptive expansion after a verify wave, before synthesize.
+            # If the verify packet omitted findings, classify those next.
+            # Do not treat a clipped worklist as an evidence gap.
             just_verified = [n for n in batch if n.kind == "verify"]
+            if just_verified:
+                leftover = [
+                    f for f in bb.unclassified_candidates()
+                    if f.node_id not in bb.replaced_nodes
+                ]
+                omitted = list(bb.last_verify_omitted)
+                if (
+                    leftover
+                    and evidence.verify_continuation_needed(bb, omitted)
+                    and verify_continuations < 8
+                ):
+                    verify_continuations += 1
+                    added = _add_verify_continuation(
+                        plan,
+                        default_provider=getattr(default_provider, "ID", None),
+                        default_model=default_model,
+                        workspace=workspace,
+                        available=_pairs(),
+                    )
+                    persist_plan(workspace, plan)
+                    if parent is not None:
+                        parent["step"] = "verify remaining findings"
+                    log.info(
+                        "orchestration %s verify continuation +%d (%d findings left)",
+                        parent_run_id, len(added), len(leftover),
+                    )
+                    _flush_board(running=set())
+                    if cancelled or stop_reason:
+                        break
+                    continue
+            # Adaptive expansion after a verify wave, before synthesize.
             if just_verified and plan.allow_expand:
                 v = bb.latest_verification()
                 feat = (plan.features or {}) if isinstance(plan.features, dict) else {}

@@ -16,7 +16,8 @@ an image.
   target page.
 - **Vault citations** (`(vault:paper.pdf)`) name a file in `vault/`.
 - **Figure pages** (`type: figure`) have their image in
-  `wiki/figures/_assets/`, and it is a PNG that is not empty.
+  `wiki/figures/_assets/`, embed that image in the page body, and a PNG
+  or SVG there is a real image that is not empty.
 - **Extracted-table pages** (`type: extracted-table`) have their table, and a
   snapshot page has its rows in `.curator/tables.db`.
 

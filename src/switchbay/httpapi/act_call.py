@@ -41,7 +41,7 @@ async def handle_act_call(request: web.Request) -> web.Response:
     thread_id = str(turn.get("thread_id") or "")
     if thread_id:
         from switchbay import conversations
-        if not conversations.thread_exists(workspace, thread_id):
+        if not await asyncio.to_thread(conversations.thread_exists, workspace, thread_id):
             return web.json_response(
                 {"ok": False, "error": "thread does not exist"}, status=400,
             )

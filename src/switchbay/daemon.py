@@ -1646,6 +1646,12 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     app.router.add_get("/api/wiki-health/pending", handle_wiki_health_pending)
     app.router.add_post("/api/wiki-health/check", handle_wiki_health_check)
     app.router.add_post("/api/wiki-health/decide", handle_wiki_health_decide)
+    # Graph fetch shims and direct embed URLs must see the same wiki-health
+    # API as /api/wiki-health. Register before the /embed/ce proxy catch-all.
+    app.router.add_get("/embed/ce/api/wiki-health", handle_wiki_health_get)
+    app.router.add_get("/embed/ce/api/wiki-health/pending", handle_wiki_health_pending)
+    app.router.add_post("/embed/ce/api/wiki-health/check", handle_wiki_health_check)
+    app.router.add_post("/embed/ce/api/wiki-health/decide", handle_wiki_health_decide)
     project_kg_health.register_routes(app)
     from switchbay import curate_usage as _cu
     app.router.add_get("/api/curate-usage", _cu.handle_curate_usage)

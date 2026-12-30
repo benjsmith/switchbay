@@ -286,6 +286,7 @@ export default function ZenShell({
           graphData={graphData}
           graphError={graphError}
           filesVersion={filesVersion}
+          workspace={workspace}
           termWs={termWs}
           runningCount={runningCount}
           promotedPty={

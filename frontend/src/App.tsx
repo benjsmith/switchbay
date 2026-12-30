@@ -2019,11 +2019,11 @@ export default function App() {
       } else if (msg.type === "thread.revived") {
         window.dispatchEvent(new CustomEvent("sy:threads-changed"));
       } else if (msg.type === "open_html_deck") {
-        const m = msg as { slug?: string; title?: string };
+        const m = msg as { slug?: string; title?: string; revision?: string };
         if (m.slug) {
           // Stash + event so the lazy HtmlDeckTab still picks up the
           // show if it mounts after this message (first package click).
-          notifyHtmlDeckOpen(m.slug, m.title || m.slug);
+          notifyHtmlDeckOpen(m.slug, m.title || m.slug, m.revision);
           if ((msg as { background?: boolean }).background || uiModeRef.current === "zen") {
             pushToast({
               text: "slideshow ready: " + (m.title || m.slug),

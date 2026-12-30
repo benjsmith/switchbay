@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import {
   clearHtmlDeckOpen,
   getLastHtmlDeckOpen,
+  htmlDeckFrameKey,
+  htmlDeckSrc,
   type HtmlDeckShow,
 } from "./htmlDeckOpen";
 
@@ -42,9 +44,13 @@ export default function HtmlDeckTab() {
     if (pending) setShow(pending);
 
     const onOpen = (ev: Event) => {
-      const d = (ev as CustomEvent).detail as { slug?: string; title?: string };
+      const d = (ev as CustomEvent).detail as { slug?: string; title?: string; revision?: string };
       if (d?.slug) {
-        setShow({ slug: d.slug, title: d.title || d.slug });
+        setShow({
+          slug: d.slug,
+          title: d.title || d.slug,
+          revision: d.revision || String(Date.now()),
+        });
       }
     };
     window.addEventListener("sy:open-html-deck", onOpen);
@@ -106,7 +112,7 @@ export default function HtmlDeckTab() {
     );
   }
 
-  const src = `/api/slideshows/${encodeURIComponent(show.slug)}/index.html`;
+  const src = htmlDeckSrc(show);
 
   const savePdf = async (confirm?: string) => {
     if (encrypt && !purview && !secret.trim()) {
@@ -278,6 +284,7 @@ export default function HtmlDeckTab() {
         className="sy-report-frame"
         title={show.title}
         sandbox="allow-scripts"
+        key={htmlDeckFrameKey(show)}
         src={src}
       />
     </div>
