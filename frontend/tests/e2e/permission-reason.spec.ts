@@ -21,6 +21,16 @@ const dist = path.join(repo, "frontend/dist");
 
 let mockProc: ChildProcess | null = null;
 let startedHere = false;
+const pendingSnapshot = new WeakMap<Page, Promise<unknown>>();
+
+async function holdPending(hold: boolean): Promise<void> {
+  const r = await fetch(BASE + "/api/e2e/pending-hold", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ hold }),
+  });
+  expect(r.ok).toBe(true);
+}
 
 async function waitHealth(url: string, timeoutMs = 20_000): Promise<void> {
   const t0 = Date.now();
@@ -72,9 +82,23 @@ test.afterAll(async () => {
   if (startedHere && mockProc && mockProc.pid) mockProc.kill("SIGTERM");
 });
 
+test.afterEach(async () => {
+  await holdPending(false);
+});
+
 async function open(page: Page): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.addInitScript(() => localStorage.setItem("sy:ui-mode", "power"));
+  // Hold the hydrate snapshot until the card is on screen, so a late
+  // empty response cannot race past the assertions unnoticed.
+  await holdPending(true);
+  pendingSnapshot.set(
+    page,
+    page.waitForResponse(
+      (r) => r.url().includes("/api/permission/pending") && r.ok(),
+      { timeout: 15_000 },
+    ),
+  );
   const resp = await page.goto(BASE + "/", { waitUntil: "domcontentloaded" });
   expect(resp?.ok()).toBe(true);
   await page.locator(".sy-shell").waitFor({ timeout: 15_000 });
@@ -102,6 +126,9 @@ async function pushCard(page: Page, reqId: string): Promise<void> {
     await expect(page.locator(".sy-rail-permission").first()).toBeVisible({ timeout: 1500 });
     await expect(page.getByRole("textbox", { name: "Reason for denying (optional)" })).toBeVisible({ timeout: 1500 });
   }).toPass({ timeout: 15_000 });
+  await holdPending(false);
+  await pendingSnapshot.get(page);
+  await expect(page.getByRole("textbox", { name: "Reason for denying (optional)" })).toBeVisible();
 }
 
 async function decisions(page: Page): Promise<Record<string, unknown>[]> {
