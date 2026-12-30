@@ -448,6 +448,7 @@ export type OpenHtmlDeck = {
   type: "open_html_deck";
   slug: string;
   title?: string;
+  revision?: string;
   background?: boolean;
 };
 

@@ -37,7 +37,9 @@ async def handle_deck_file(request: web.Request) -> web.StreamResponse:
     path = await asyncio.to_thread(html_decks.resolve_file, workspace, slug, rel)
     if path is None:
         return web.json_response({"error": "not found"}, status=404)
-    return web.FileResponse(path=path)
+    resp = web.FileResponse(path=path)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 async def handle_deck_open(request: web.Request) -> web.Response:
     """Open a deck in the HtmlDeck tab. Body: {slug}."""

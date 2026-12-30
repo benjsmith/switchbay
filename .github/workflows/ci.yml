@@ -90,7 +90,7 @@ jobs:
               )
           print("htmlExtraction: 6/6 (no skips)")
           PY
-      - name: CE embed + VS Code graph bridge Node tests (35)
+      - name: CE embed + VS Code graph bridge Node tests (40)
         working-directory: frontend
         run: |
           set -euo pipefail
@@ -100,7 +100,8 @@ jobs:
             src/widgets/embed/embedMount.test.ts \
             src/widgets/embed/vscodeGraphBridge.test.ts \
             src/widgets/embed/ceEmbedHostLayout.test.ts \
-            src/widgets/embed/classicGraphSize.test.ts > "${RUNNER_TEMP}/ce-embed.tap"
+            src/widgets/embed/classicGraphSize.test.ts \
+            src/widgets/embed/ceEmbedCss.test.ts > "${RUNNER_TEMP}/ce-embed.tap"
           cat "${RUNNER_TEMP}/ce-embed.tap"
           python3 - "${RUNNER_TEMP}/ce-embed.tap" <<'PY'
           from pathlib import Path
@@ -112,9 +113,9 @@ jobs:
                   if ln.startswith(f"# {key} "):
                       meta[key] = int(ln.split()[-1])
           bad = any(meta.get(k, 0) for k in ("fail", "skipped", "todo", "cancelled"))
-          if bad or meta.get("pass") != 38 or "1..38" not in lines:
-              raise SystemExit(f"expected 38 passing CE embed tests, no skips: {meta}")
-          print("ce embed: 38/38 (no skips)")
+          if bad or meta.get("pass") != 40 or "1..40" not in lines:
+              raise SystemExit(f"expected 40 passing CE embed tests, no skips: {meta}")
+          print("ce embed: 40/40 (no skips)")
           PY
       - name: Meta-ontology legend Node tests
         working-directory: frontend
@@ -981,7 +982,7 @@ jobs:
           pnpm exec playwright test tests/e2e/workspace-switch.spec.ts \
             --reporter=list --forbid-only --workers=1 \
             | tee "${RUNNER_TEMP}/pw-workspace-switch.txt"
-          python3 - "${RUNNER_TEMP}/pw-workspace-switch.txt" 3 workspace-switch <<'PY'
+          python3 - "${RUNNER_TEMP}/pw-workspace-switch.txt" 4 workspace-switch <<'PY'
           from pathlib import Path
           import re, sys
           plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", Path(sys.argv[1]).read_text(errors="replace"))

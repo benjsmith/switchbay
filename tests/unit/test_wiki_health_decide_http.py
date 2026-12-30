@@ -88,6 +88,10 @@ def test_daemon_registers_wiki_health_http_routes(tmp_path):
     assert ("GET", "/api/wiki-health/pending") in routes
     assert ("POST", "/api/wiki-health/check") in routes
     assert ("POST", "/api/wiki-health/decide") in routes
+    assert ("GET", "/embed/ce/api/wiki-health") in routes
+    assert ("GET", "/embed/ce/api/wiki-health/pending") in routes
+    assert ("POST", "/embed/ce/api/wiki-health/check") in routes
+    assert ("POST", "/embed/ce/api/wiki-health/decide") in routes
 
 
 async def test_approve_after_scan_starts_background_fix(daemon_env):

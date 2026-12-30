@@ -73,6 +73,9 @@ def _path(workspace: Path) -> Path:
     )
 
 
+_SCHEMA_READY: set[str] = set()
+
+
 @contextmanager
 def _connect(workspace: Path) -> Iterator[sqlite3.Connection]:
     p = _path(workspace)
@@ -87,7 +90,16 @@ def _connect(workspace: Path) -> Iterator[sqlite3.Connection]:
     # the DB roams on a cloud-sync service (see statedir.py).
     conn.execute("PRAGMA busy_timeout=5000")
     try:
-        _ensure_schema(conn, p)
+        key = str(p.resolve())
+        need_schema = key not in _SCHEMA_READY
+        if not need_schema:
+            try:
+                need_schema = p.stat().st_size == 0
+            except OSError:
+                need_schema = True
+        if need_schema:
+            _ensure_schema(conn, p)
+            _SCHEMA_READY.add(key)
         yield conn
         conn.commit()
     finally:

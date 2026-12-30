@@ -438,9 +438,68 @@ class Blackboard:
             keep.extend(dropped[-(max(2, len(dropped) // 3)):])
         payload = _payload(180, 2, keep)
         text = json.dumps(payload, ensure_ascii=False, indent=2)
-        if len(text) > max_chars:
-            text = text[: max_chars - 20] + "\n…[clipped]\n"
+        if len(text) <= max_chars:
+            return text
+        # Never slice JSON mid-packet. Drop whole finding rows and name
+        # the omitted ids so a later verify pass can classify them.
+        return _pack_whole_findings(
+            keep, max_chars=max_chars, payload_fn=_payload,
+        )
+
+
+def _pack_whole_findings(
+    rows: list[Finding],
+    *,
+    max_chars: int,
+    payload_fn: Any,
+) -> str:
+    """Fit as many complete finding rows as the budget allows.
+
+    The returned text is always valid JSON. Remaining ids go in
+    ``omitted_finding_ids`` so the verifier is never asked to classify
+    a clipped packet.
+    """
+    packed: list[Finding] = []
+    omitted: list[Finding] = []
+    for i, finding in enumerate(rows):
+        trial = packed + [finding]
+        rest = rows[i + 1 :]
+        payload = payload_fn(180, 2, trial)
+        if rest:
+            payload["omitted_finding_ids"] = [f.finding_id for f in rest]
+            payload["truncated"] = True
+        text = json.dumps(payload, ensure_ascii=False, indent=2)
+        if len(text) <= max_chars:
+            packed = trial
+        else:
+            omitted = [finding, *rest]
+            break
+    payload = payload_fn(120, 1, packed)
+    if omitted:
+        payload["omitted_finding_ids"] = [f.finding_id for f in omitted]
+        payload["truncated"] = True
+    text = json.dumps(payload, ensure_ascii=False, indent=2)
+    if len(text) <= max_chars or not packed:
         return text
+    # Last resort: keep shrinking excerpts, still whole rows, still JSON.
+    while packed and len(text) > max_chars:
+        omitted.insert(0, packed.pop())
+        payload = payload_fn(80, 1, packed)
+        payload["omitted_finding_ids"] = [f.finding_id for f in omitted]
+        payload["truncated"] = True
+        text = json.dumps(payload, ensure_ascii=False, indent=2)
+    return text
+
+
+def omitted_finding_ids(packet: str) -> list[str]:
+    """Finding ids a verify packet left for a later pass."""
+    data = parse_json_object(packet)
+    if not isinstance(data, dict):
+        return []
+    raw = data.get("omitted_finding_ids") or []
+    if not isinstance(raw, list):
+        return []
+    return [str(x) for x in raw if str(x).strip()]
 
 
 def _strip_fence(raw: str) -> str:

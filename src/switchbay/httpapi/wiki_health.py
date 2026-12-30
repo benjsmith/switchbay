@@ -144,6 +144,10 @@ async def _wiki_health_model_complete(workspace: Path, prompt: str) -> str | Non
         await asyncio.wait_for(_run(), timeout=VERIFY_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001
         log.info("wiki health model check failed on %s: %s", pid, exc)
+        try:
+            orch_health.note_failure(pid, str(exc))
+        except Exception:  # noqa: BLE001
+            pass
         return None
     return out
 
@@ -290,6 +294,10 @@ class HealthService:
             return
         if now - float(state.get("last_verify_at") or 0.0) < whw.verify_interval(state):
             return
+        if whw.model_check_unavailable(state):
+            # Keep the unavailable status; retry only on the capped interval.
+            if now - float(state.get("last_verify_at") or 0.0) < whw.VERIFY_MAX_INTERVAL_S:
+                return
         if not self.monitor.ready:
             return
         prompt = whw.build_verify_prompt(self.workspace, asked, changed)

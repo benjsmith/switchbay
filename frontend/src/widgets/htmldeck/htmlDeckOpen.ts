@@ -7,17 +7,21 @@
  * window event for subsequent opens while already mounted.
  */
 
-export type HtmlDeckShow = { slug: string; title: string };
+export type HtmlDeckShow = { slug: string; title: string; revision?: string };
 
 let last: HtmlDeckShow | null = null;
 
-export function notifyHtmlDeckOpen(slug: string, title?: string): void {
+export function notifyHtmlDeckOpen(slug: string, title?: string, revision?: string): void {
   const s = (slug || "").trim();
   if (!s) return;
-  last = { slug: s, title: (title || s).trim() || s };
+  last = {
+    slug: s,
+    title: (title || s).trim() || s,
+    revision: (revision || String(Date.now())).trim(),
+  };
   window.dispatchEvent(
     new CustomEvent("sy:open-html-deck", {
-      detail: { slug: last.slug, title: last.title },
+      detail: { slug: last.slug, title: last.title, revision: last.revision },
     }),
   );
 }

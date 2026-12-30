@@ -3,6 +3,22 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-30 — workflow regressions
+
+**Migration:** none.
+
+### Fixed
+
+- The verifier packet stays valid JSON. Findings that do not fit are named and classified in a later verify pass, so a clipped packet no longer starts extra investigation rounds.
+- After a workspace switch, Graph waits for the viewer stylesheet to arrive as CSS, then loads it again if the first fetch raced the restart. The BROWSER page list keeps its styled layout under every profile, including Assistant's Zen Browser.
+- Figure pages must embed their image. Wiki health flags a figure page that only describes the chart. Evidence and entity pages with the same title reuse the existing page.
+- Large-wiki Atlas work stays off the event loop. Filesystem wikilink edges are collected in one pass, so the sidebar link count is the real edge count.
+- An identical report is written once.
+- Rewriting an open slideshow under the same slug reloads the slide, not only the title.
+- The MLX server allows the wiki-health answer length, records the served model id, and a failed check cools the provider down.
+- `/embed/ce/api/wiki-health` answers the same as `/api/wiki-health`.
+- Stop checks thread ownership off the event loop. The conversations schema is applied once per database file.
+
 ## 2026-12-29 — v0.46.0
 
 **Migration:** none.

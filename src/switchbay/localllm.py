@@ -575,7 +575,7 @@ def server_args(binp: str, cfg: dict[str, Any]) -> list[str]:
             "--prompt-concurrency", "1",
             "--decode-concurrency", "1",
             "--prefill-step-size", "1024",
-            "--max-tokens", str(int(cfg.get("max_tokens") or 512)),
+            "--max-tokens", str(int(cfg.get("max_tokens") or 1024)),
             "--chat-template-args", json.dumps({"enable_thinking": False}),
         ]
     return [
@@ -873,6 +873,17 @@ async def spawn_server(app: dict, cfg: dict[str, Any]) -> None:
         label, key, proc.pid, port, cfg.get("ctx"),
         cfg.get("backend") or "llamacpp",
     )
+    if str(cfg.get("backend") or "") == "mlx":
+        asyncio.create_task(_remember_mlx_when_ready(dict(cfg)))
+
+
+async def _remember_mlx_when_ready(cfg: dict[str, Any]) -> None:
+    """Record the id MLX actually serves once the port answers."""
+    try:
+        if await wait_healthy(port=int(cfg.get("port") or PORT)):
+            await remember_mlx_served_model(cfg)
+    except Exception:  # noqa: BLE001
+        log.debug("could not record MLX served model", exc_info=True)
 
 
 async def stop_server(

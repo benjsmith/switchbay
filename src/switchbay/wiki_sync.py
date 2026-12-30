@@ -288,6 +288,12 @@ def inject_on_disk_pages(workspace: Path, data: dict[str, Any]) -> int:
 
     changed = 0
     wiki = _wiki_dir(workspace)
+    existing = {
+        (str(e.get("source") or ""), str(e.get("target") or ""),
+         str(e.get("type") or "wikilink"))
+        for e in edges
+        if isinstance(e, dict)
+    }
     for rec in catalog(workspace):
         pid = rec["id"]
         md = wiki / rec["path"]
@@ -333,12 +339,6 @@ def inject_on_disk_pages(workspace: Path, data: dict[str, Any]) -> int:
 
         if not text:
             continue
-        existing = {
-            (str(e.get("source") or ""), str(e.get("target") or ""),
-             str(e.get("type") or "wikilink"))
-            for e in edges
-            if isinstance(e, dict)
-        }
         for raw in _wikilink_targets(text):
             key = raw.casefold().removesuffix(".md").strip()
             target = (

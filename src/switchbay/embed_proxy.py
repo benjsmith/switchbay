@@ -14,8 +14,10 @@ headers so CE/okstratr can enter hosted mode:
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import ipaddress
+import json
 import logging
 import os
 from typing import Mapping
@@ -313,6 +315,18 @@ def filter_response_headers(headers: Mapping[str, str]) -> dict[str, str]:
     return out
 
 
+def _embed_error_response(rest: str, body: dict) -> web.Response:
+    """Keep stylesheet failures as CSS, not JSON the browser cannot apply."""
+    path = (rest or "").split("?", 1)[0].lower()
+    if path.endswith(".css"):
+        return web.Response(
+            status=503,
+            text="/* embed upstream unavailable */\n",
+            content_type="text/css",
+        )
+    return web.json_response(body, status=502)
+
+
 def _is_viewer_data(rest: str) -> bool:
     path = (rest or "").split("?", 1)[0].rstrip("/")
     return path == "/data.json" or path.endswith("/data.json")
@@ -331,6 +345,30 @@ def _overlay_meta_ontology(payload: bytes, request: web.Request) -> bytes:
     if not isinstance(workspace, Path):
         return payload
     return meta_ontology.patch_graph_json(payload, workspace)
+
+
+def _prepare_viewer_data(payload: bytes, request: web.Request) -> bytes:
+    """Fill missing edges and apply the meta-ontology off the event loop."""
+    from pathlib import Path
+
+    from . import wiki_sync
+
+    payload = _overlay_meta_ontology(payload, request)
+    workspace = request.app.get("workspace")
+    if not isinstance(workspace, Path):
+        return payload
+    try:
+        data = json.loads(payload)
+    except json.JSONDecodeError:
+        return payload
+    if not isinstance(data, dict):
+        return payload
+    edges = data.get("edges")
+    nodes = data.get("nodes")
+    if isinstance(nodes, list) and nodes and (not isinstance(edges, list) or not edges):
+        wiki_sync.inject_on_disk_pages(workspace, data)
+        return json.dumps(data, ensure_ascii=False).encode("utf-8")
+    return payload
 
 
 async def _proxy_http(request: web.Request) -> web.StreamResponse:
@@ -384,10 +422,13 @@ async def _proxy_http(request: web.Request) -> web.StreamResponse:
                 and prefix == PREFIX_CE
                 and _is_viewer_data(rest)
             ):
-                payload = _overlay_meta_ontology(payload, request)
+                payload = await asyncio.to_thread(
+                    _prepare_viewer_data, payload, request,
+                )
             # Compress large JSON/static for browsers even when CE serves plain.
             if request.method.upper() != "HEAD":
-                payload, resp_headers = maybe_gzip_body(
+                payload, resp_headers = await asyncio.to_thread(
+                    maybe_gzip_body,
                     payload,
                     resp_headers,
                     accept_gzip=client_accepts_gzip(request.headers),
@@ -400,20 +441,19 @@ async def _proxy_http(request: web.Request) -> web.StreamResponse:
             )
     except OSError as e:
         log.warning("embed upstream unreachable %s: %s", upstream_url, e)
-        return web.json_response(
+        return _embed_error_response(
+            rest,
             {
                 "error": "embed upstream unreachable",
                 "upstream": meta["upstream"],
                 "prefix": prefix,
                 "detail": str(e),
             },
-            status=502,
         )
     except Exception as e:  # noqa: BLE001
         log.exception("embed proxy failed for %s", upstream_url)
-        return web.json_response(
-            {"error": "embed proxy failed", "detail": str(e)},
-            status=502,
+        return _embed_error_response(
+            rest, {"error": "embed proxy failed", "detail": str(e)},
         )
     finally:
         if owns_session and session is not None:

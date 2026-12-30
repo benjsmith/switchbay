@@ -546,7 +546,7 @@ export function embedHostShimScript(rootSelector: string): EmbedScript {
     "  }",
     "  window.__syEmbedReleaseHost = function() {",
     "    try {",
-    "      if (!document.querySelector('link[data-sy-ce-embed-css]')) {",
+    "      if (!document.querySelector('[data-sy-ce-embed-css]')) {",
     "        document.body.classList.remove('sy-embed-hosting');",
     "        document.body.classList.remove('hosted');",
     "      }",

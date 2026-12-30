@@ -976,7 +976,9 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                         continue
                     thread_id = thread_id.strip()
                     workspace = request.app.get("workspace")
-                    if workspace is None or not _conversations.thread_exists(workspace, thread_id):
+                    if workspace is None or not await asyncio.to_thread(
+                        _conversations.thread_exists, workspace, thread_id,
+                    ):
                         await ws.send_json(protocol.notice(
                             "thread not in this workspace", kind="chat",
                         ))
@@ -1007,7 +1009,9 @@ async def handle_ws(request: web.Request) -> web.WebSocketResponse:
                         continue
                     thread_id = thread_id.strip()
                     workspace = request.app.get("workspace")
-                    if workspace is None or not _conversations.thread_exists(workspace, thread_id):
+                    if workspace is None or not await asyncio.to_thread(
+                        _conversations.thread_exists, workspace, thread_id,
+                    ):
                         await ws.send_json(protocol.notice(
                             "thread not in this workspace", kind="chat",
                         ))

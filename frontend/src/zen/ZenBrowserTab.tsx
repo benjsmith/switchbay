@@ -21,9 +21,11 @@ type Props = {
   error: string | null;
   /** Counter bumped by App on `files_changed` WS broadcasts. */
   filesVersion: number;
+  /** Remount the CE page list when the workspace changes. */
+  workspace?: string;
 };
 
-export default function ZenBrowserTab({ error, filesVersion }: Props) {
+export default function ZenBrowserTab({ error, filesVersion, workspace }: Props) {
   const { uploading, dragOver, dropProps } = useIngestDrop();
   const ce = useCeGraph();
   const showWiki = !!ce?.installed && ce.hasWiki;
@@ -52,7 +54,7 @@ export default function ZenBrowserTab({ error, filesVersion }: Props) {
           </div>
         ) : (
           <div className="sy-zen-browse-pages">
-            <CeSidebarSlot />
+            <CeSidebarSlot key={workspace || "wiki"} />
           </div>
         )}
       </div>}

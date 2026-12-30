@@ -13,6 +13,7 @@ service — same rationale as fan-out run output. Each report is
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 import uuid
@@ -34,8 +35,42 @@ def _meta_path(workspace: Path, report_id: str) -> Path:
     return reports_dir(workspace) / f"{report_id}.json"
 
 
+def _content_key(title: str, html: str) -> str:
+    blob = (title or "").strip() + "\n" + (html or "")
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def find_identical(workspace: Path, *, title: str, html: str) -> dict[str, Any] | None:
+    """Return an existing report with the same title and HTML, if any."""
+    want = _content_key(title, html)
+    d = reports_dir(workspace)
+    if not d.is_dir():
+        return None
+    for meta_path in d.glob("report-*.json"):
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(meta, dict):
+            continue
+        rid = str(meta.get("id") or meta_path.stem)
+        existing_html = html_of(workspace, rid)
+        if existing_html is None:
+            continue
+        if _content_key(str(meta.get("title") or ""), existing_html) == want:
+            return meta
+    return None
+
+
 def save(workspace: Path, *, title: str, summary: str, html: str) -> dict[str, Any]:
-    """Persist a report; return its meta ({id, title, summary, created})."""
+    """Persist a report; return its meta ({id, title, summary, created}).
+
+    An identical title+HTML pair already on disk is reused so a retry
+    cannot open two copies of the same report.
+    """
+    existing = find_identical(workspace, title=title, html=html)
+    if existing is not None:
+        return existing
     rid = f"report-{uuid.uuid4().hex[:10]}"
     d = reports_dir(workspace)
     d.mkdir(parents=True, exist_ok=True)
