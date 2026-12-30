@@ -210,7 +210,7 @@ async function selectProfile(page: Page, name: string): Promise<void> {
 }
 
 async function openZenBrowser(page: Page): Promise<void> {
-  await fetch(`${BASE}/api/product/save`, {
+  const saved = await fetch(`${BASE}/api/product/save`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -218,9 +218,12 @@ async function openZenBrowser(page: Page): Promise<void> {
       definition: { zen_surfaces: ["browser", "agents", "chat"] },
     }),
   });
+  expect(saved.ok).toBe(true);
   await page.locator(".sy-zen").waitFor({ timeout: 10_000 });
   await page.locator(".sy-zen-surf-pickbtn").click();
-  await page.getByRole("menuitem", { name: /Browser/ }).click();
+  const browserItem = page.getByRole("menuitem", { name: /Browser/ });
+  await expect(browserItem).toBeVisible();
+  await browserItem.click();
 }
 
 async function assertSidebarStyled(page: Page): Promise<void> {

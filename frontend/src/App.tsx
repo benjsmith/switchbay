@@ -263,6 +263,14 @@ export default function App() {
   // the toggle. ModeToggle announces flips via `sy:ui-mode`.
   const [uiMode, setUiMode] = useState<UiMode>(readUiMode);
   const [product, setProduct] = useState<ProductView>(FULL_PRODUCT);
+  // Bumped whenever a newer product snapshot is applied. An in-flight
+  // /api/product response that started earlier must not overwrite it:
+  // that stale body can drop a just-saved Zen surface such as Browser.
+  const productEpochRef = useRef(0);
+  const applyProduct = useCallback((next: ProductView) => {
+    productEpochRef.current += 1;
+    setProduct(next);
+  }, []);
   const uiModeRef = useRef(uiMode);
   useEffect(() => { uiModeRef.current = uiMode; }, [uiMode]);
   useEffect(() => {
@@ -298,10 +306,14 @@ export default function App() {
     }
   }, [product]);
   useEffect(() => {
+    const epoch = productEpochRef.current;
+    let cancelled = false;
     void fetch("/api/product").then((r) => r.ok ? r.json() : null).then((body) => {
-      if (body && body.id) setProduct(body as ProductView);
+      if (cancelled || epoch !== productEpochRef.current) return;
+      if (body && body.id) applyProduct(body as ProductView);
     }).catch(() => { /* mock or older daemon */ });
-  }, [workspace]);
+    return () => { cancelled = true; };
+  }, [workspace, applyProduct]);
   // Zen right-pane surface: a tab id or "agents" (null = first tab).
   const [zenSurface, setZenSurface] = useState<string | null>(null);
   // Zen pending-artifact marker: set when an agent produces/updates a
@@ -905,6 +917,7 @@ export default function App() {
   // before the socket connects.
   useEffect(() => {
     let cancelled = false;
+    const productEpoch = productEpochRef.current;
     const headers = { "Content-Type": "application/json" };
     void Promise.allSettled([
       fetch("/api/workspaces", { headers })
@@ -935,7 +948,9 @@ export default function App() {
           // /api/mode shape may differ from Mode — check before setting.
           if (b.tabs && Array.isArray(b.tabs)) {
             setMode(b as Mode);
-            if ((b as Mode).product) setProduct((b as Mode).product as ProductView);
+            if ((b as Mode).product && productEpoch === productEpochRef.current) {
+              applyProduct((b as Mode).product as ProductView);
+            }
             const boundTab = popoutBindRef.current?.tabId;
             setActiveTab((cur) => boundTab ?? cur ?? defaultLandingTabId(b as Mode) ?? null);
           }
@@ -1029,8 +1044,8 @@ export default function App() {
           }
         }
         setMode(msg.mode);
-        if (msg.product) setProduct(msg.product);
-        else if (msg.mode.product) setProduct(msg.mode.product);
+        if (msg.product) applyProduct(msg.product);
+        else if (msg.mode.product) applyProduct(msg.mode.product);
         setModeWorkspace(msg.workspace);
         void refreshEmbedSettings();
         setWorkspacesState(msg.workspaces);
@@ -3302,7 +3317,7 @@ export default function App() {
             workspace={workspace}
             workspaces={workspacesState}
             product={product}
-            onProduct={setProduct}
+            onProduct={applyProduct}
             graphVisible={product.graph !== false && product.defaults?.graph !== false}
             workspaceHydrating={workspaceHydrating}
             graphData={graphData}
@@ -3369,7 +3384,7 @@ export default function App() {
               modeName={mode.name}
               hydrating={workspaceHydrating}
               product={product}
-              onProduct={setProduct}
+              onProduct={applyProduct}
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenHelp={() => setHelpOpen(true)}
             />
