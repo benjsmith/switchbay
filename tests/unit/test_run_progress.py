@@ -27,10 +27,10 @@ _WRITE_PID = (
     "import os,sys\n"
     "path=sys.argv[1]\n"
     "tmp=path+'.tmp'\n"
-    "fd=os.open(tmp, os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o644)\n"
-    "os.write(fd, str(os.getpid()).encode())\n"
-    "os.fsync(fd)\n"
-    "os.close(fd)\n"
+    "handle=os.open(tmp, os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o644)\n"
+    "os.write(handle, str(os.getpid()).encode())\n"
+    "os.fsync(handle)\n"
+    "os.close(handle)\n"
     "os.replace(tmp, path)\n"
 )
 _GRANDCHILD = (
