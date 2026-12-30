@@ -251,12 +251,13 @@ jobs:
               raise SystemExit(f"expected 15 passing local voice tests, no skips: {meta}")
           print("local voice: 15/15 (no skips)")
           PY
-      - name: Product profile Node tests (4)
+      - name: Product profile Node tests (7)
         working-directory: frontend
         run: |
           set -euo pipefail
           node --experimental-strip-types --test --test-reporter tap \
             src/product/productTheme.test.ts src/product/applyTypePalette.test.ts \
+            src/product/productSettingsModel.test.ts \
             > "${RUNNER_TEMP}/product-theme.tap"
           cat "${RUNNER_TEMP}/product-theme.tap"
           python3 - "${RUNNER_TEMP}/product-theme.tap" <<'PY'
@@ -269,9 +270,9 @@ jobs:
                   if ln.startswith(f"# {key} "):
                       meta[key] = int(ln.split()[-1])
           bad = any(meta.get(k, 0) for k in ("fail", "skipped", "todo", "cancelled"))
-          if bad or meta.get("pass") != 4 or "1..4" not in lines:
-              raise SystemExit(f"expected 4 passing product profile tests, no skips: {meta}")
-          print("product profile: 4/4 (no skips)")
+          if bad or meta.get("pass") != 7 or "1..7" not in lines:
+              raise SystemExit(f"expected 7 passing product profile tests, no skips: {meta}")
+          print("product profile: 7/7 (no skips)")
           PY
 
       - name: Custom tab target Node tests (12)
@@ -1046,7 +1047,7 @@ jobs:
           pnpm exec playwright test tests/e2e/product-chrome.spec.ts \
             --reporter=list --forbid-only --workers=1 \
             | tee "${RUNNER_TEMP}/pw-product-chrome.txt"
-          python3 - "${RUNNER_TEMP}/pw-product-chrome.txt" 27 product-chrome <<'PY'
+          python3 - "${RUNNER_TEMP}/pw-product-chrome.txt" 32 product-chrome <<'PY'
           from pathlib import Path
           import re, sys
           plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", Path(sys.argv[1]).read_text(errors="replace"))

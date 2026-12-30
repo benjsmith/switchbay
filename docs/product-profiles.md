@@ -28,19 +28,36 @@ every profile.
 
 ## Customize
 
-**Settings** in the profile list opens the profile defaults: tabs,
-desks, cockpit, graph, landing tab, colours and curator guidance.
+**Settings** in the profile list opens the profile catalog. The left
+side lists the five presets, any custom profiles, and **New custom
+profile**. The right side edits the selected profile: identity,
+surfaces, defaults, and wiki and ontology.
+
+Changes save as you make them. Text fields wait briefly after you
+stop typing. There is no Save button. **Close** dismisses the catalog.
+**Undo** reverses the last change.
 
 - **Workspace** saves the edits for this workspace only.
 - **Global** saves them for every workspace on this profile, except
   workspaces already set to Workspace.
 
-Saving Global asks Yes or No when one or more of those workspaces
-are Workspace-scoped. Yes moves them to the Global customization.
-No leaves them as they are.
+The first switch to Global in a Settings visit asks Yes or No when
+one or more of those workspaces are Workspace-scoped, and lists
+those workspace paths. Yes lets later edits apply globally. No
+returns to Workspace. Global is not written until Yes.
 
-**+** asks for a name and creates a profile that starts from
-Workbench.
+**Restore defaults** is always visible in the edit pane. For a preset
+it restores the built-in preset. For a custom profile it restores the
+settings stored when that profile was created. Restore uses the
+current Workspace or Global scope, and the same Global confirm
+applies. Restore is unavailable when the profile already matches
+those defaults, or when an admin lock is on.
+
+**Delete** removes a custom profile after a confirmation. Presets
+cannot be deleted.
+
+**+** and **New custom profile** ask for a name in the catalog, then
+an optional glyph. A blank glyph uses the Workbench mark.
 
 ## Where the files live
 

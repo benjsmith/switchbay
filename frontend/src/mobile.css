@@ -307,6 +307,7 @@
   }
   .sy-confirm,
   .sy-confirm.sy-settings,
+  .sy-confirm.sy-product-settings,
   .sy-product-settings,
   .sy-help {
     width: 100%;
@@ -347,7 +348,12 @@
   .sy-product-foot-btn,
   .sy-product-item,
   .sy-confirm-actions button,
-  .sy-product-settings .sy-confirm-actions button {
+  .sy-product-settings .sy-confirm-actions button,
+  .sy-ps-restore-row button,
+  .sy-ps-phone-picker,
+  .sy-ps-list-item,
+  .sy-ps-create-btn,
+  .sy-ps-scope button {
     min-width: 44px;
     min-height: 44px;
     height: 44px;

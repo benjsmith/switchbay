@@ -425,3 +425,114 @@ async def test_corrupt_definition_file_does_not_break_product_get(iso):
             assert resp.status == 200
             body = await resp.json()
             assert body["id"] == "full"
+
+
+@pytest.mark.asyncio
+async def test_create_stores_baseline_and_restore_returns_to_it(iso, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    from switchbay import daemon
+
+    ws = _ws(iso)
+    monkeypatch.setattr(workspaces, "is_within_home", lambda _p: True)
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            created = await client.post("/api/product/create", json={"name": "Lab"})
+            assert created.status == 200
+            body = await created.json()
+            assert body["id"] == "lab"
+            assert body["at_defaults"] is True
+            saved = await client.post("/api/product/save", json={
+                "scope": "workspace",
+                "definition": {
+                    "display_name": "Lab edited",
+                    "defaults": {"graph": False},
+                    "tabs": {"hide": ["graph"]},
+                },
+            })
+            assert saved.status == 200
+            edited = await saved.json()
+            assert edited["display_name"] == "Lab edited"
+            assert edited["at_defaults"] is False
+            restored = await client.post("/api/product/restore", json={"scope": "workspace"})
+            assert restored.status == 200
+            back = await restored.json()
+            assert back["display_name"] == "Lab"
+            assert back["at_defaults"] is True
+            folder = iso["config"] / "products"
+            assert (folder / "lab.created.json").is_file()
+
+
+@pytest.mark.asyncio
+async def test_preset_restore_clears_global_overlay(iso, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    from switchbay import daemon
+
+    ws = _ws(iso)
+    product_select.select_for_workspace(ws, "coding")
+    monkeypatch.setattr(workspaces, "is_within_home", lambda _p: True)
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            saved = await client.post("/api/product/save", json={
+                "scope": "global",
+                "definition": {
+                    "display_name": "Coder edited",
+                    "defaults": {"graph": True, "landing_tab": "agents"},
+                    "tabs": {"hide": []},
+                },
+            })
+            assert saved.status == 200
+            edited = await saved.json()
+            assert edited["display_name"] == "Coder edited"
+            restored = await client.post("/api/product/restore", json={"scope": "global"})
+            assert restored.status == 200
+            back = await restored.json()
+            assert back["display_name"] == "Coder"
+            assert back["defaults"]["graph"] is False
+            assert back["at_defaults"] is True
+
+
+@pytest.mark.asyncio
+async def test_delete_custom_profile_returns_to_workbench(iso, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    from switchbay import daemon
+
+    ws = _ws(iso)
+    monkeypatch.setattr(workspaces, "is_within_home", lambda _p: True)
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            created = await client.post("/api/product/create", json={"name": "Scratch"})
+            assert created.status == 200
+            gone = await client.post("/api/product/delete", json={"id": "scratch"})
+            assert gone.status == 200
+            body = await gone.json()
+            assert body["id"] == "full"
+            preset = await client.post("/api/product/delete", json={"id": "coding"})
+            assert preset.status == 400
+
+
+@pytest.mark.asyncio
+async def test_admin_lock_blocks_restore_and_delete(iso, tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    from switchbay import daemon
+
+    ws = _ws(iso)
+    admin = tmp_path / "admin.json"
+    admin.write_text(json.dumps({
+        "product": {"lock": True, "definition": "coding", "allow": ["coding"]},
+    }))
+    monkeypatch.setenv("SWITCHBAY_ADMIN_POLICY", str(admin))
+    admin_policy.reset_cache()
+    app = daemon.build_app(ws)
+    app.on_startup.clear()
+    async with TestServer(app) as server:
+        async with TestClient(server) as client:
+            restore = await client.post("/api/product/restore", json={"scope": "workspace"})
+            assert restore.status == 403
+            delete = await client.post("/api/product/delete", json={"id": "lab"})
+            assert delete.status == 403

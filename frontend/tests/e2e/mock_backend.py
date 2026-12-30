@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import copy
 import errno
 import json
 import os
@@ -56,6 +57,8 @@ STATE: dict[str, Any] = {
     "product_id": "full",
     "product_scope": {WS_A: "global", WS_B: "workspace"},
     "product_defs": {},
+    "product_created": {},
+    "product_locked": False,
     "session_label": "public",
     "exclusion_rules": [],
     "class_items": [],
@@ -222,6 +225,50 @@ _PRODUCTS = {
 }
 
 
+_PRESET_IDS = ("full", "coding", "science", "engineering", "helper")
+_SHIPPED_PRODUCTS = {key: dict(value) for key, value in _PRODUCTS.items()}
+
+
+def _restore_defaults(ident: str) -> dict[str, Any]:
+    if ident in _PRESET_IDS:
+        return dict(_SHIPPED_PRODUCTS[ident])
+    created = (STATE.get("product_created") or {}).get(ident)
+    if created:
+        return dict(created)
+    return dict(_PRODUCTS.get(ident) or _SHIPPED_PRODUCTS["full"])
+
+
+def _at_defaults(base: dict[str, Any], ident: str) -> bool:
+    baseline = _restore_defaults(ident)
+    def norm(row: dict[str, Any]) -> dict[str, Any]:
+        defaults = dict(row.get("defaults") or {})
+        return {
+            "display_name": row.get("display_name"),
+            "color": row.get("color"),
+            "tabs_hide": sorted((row.get("tabs") or {}).get("hide") or []),
+            "desks_hide": sorted((row.get("desks") or {}).get("hide") or []),
+            "settings_hide": sorted((row.get("settings") or {}).get("hide") or []),
+            "ui_mode": defaults.get("ui_mode") or "power",
+            "graph": defaults.get("graph", True) is not False,
+            "landing_tab": defaults.get("landing_tab") or None,
+            "wiki": defaults.get("wiki"),
+            "ui_mode_lock": bool(defaults.get("ui_mode_lock")),
+            "sharing_emphasis": bool(defaults.get("sharing_emphasis")),
+            "curator_guidance": row.get("curator_guidance") or "",
+        }
+    return norm(base) == norm(baseline)
+
+
+def _apply_overlay(ident: str, definition: dict[str, Any]) -> None:
+    current = dict(_PRODUCTS.get(ident) or _SHIPPED_PRODUCTS["full"])
+    if isinstance(definition, dict):
+        for key in ("display_name", "color", "tabs", "desks", "settings", "defaults", "curator_guidance"):
+            if key in definition:
+                current[key] = definition[key]
+    _PRODUCTS[ident] = current
+    STATE.setdefault("product_defs", {})[ident] = definition
+
+
 def _product_payload() -> dict[str, Any]:
     ident = str(STATE.get("product_id") or "full")
     base = dict(_PRODUCTS.get(ident) or _PRODUCTS["full"])
@@ -236,25 +283,31 @@ def _product_payload() -> dict[str, Any]:
             "display_name": row["display_name"],
             "color": row["color"],
             "glyph_svg": row["glyph_svg"],
-            "preset": True,
+            "preset": row["id"] in _PRESET_IDS,
         })
     scoped = [
         path for path, scope in (STATE.get("product_scope") or {}).items()
         if scope == "workspace"
     ]
     defaults = dict(base.get("defaults") or {})
+    hide = list((base.get("tabs") or {}).get("hide") or [])
+    graph_on = defaults.get("graph", True) is not False and "graph" not in hide
     return {
         **base,
         "scope": (STATE.get("product_scope") or {}).get(ws, "global"),
-        "locked": False,
+        "locked": bool(STATE.get("product_locked")),
         "catalog": catalog,
         "workspace_scoped": scoped if ident == "coding" else [],
-        "graph": defaults.get("graph", True),
+        "graph": graph_on,
         "landing_tab": defaults.get("landing_tab"),
         "ui_mode_lock": bool(defaults.get("ui_mode_lock")),
         "settings_hide": list((base.get("settings") or {}).get("hide") or []),
         "definition": base,
         "last_definition": ident,
+        "preset": ident in _PRESET_IDS,
+        "restore_defaults": _restore_defaults(ident),
+        "at_defaults": _at_defaults(base, ident),
+        "curator_guidance": base.get("curator_guidance") or "",
     }
 
 
@@ -577,6 +630,8 @@ async def handle_product_select(request: web.Request) -> web.Response:
         body = await request.json()
     except json.JSONDecodeError:
         body = {}
+    if STATE.get("product_locked"):
+        return web.json_response({"error": "the organisation set the product profile"}, status=403)
     ident = str((body or {}).get("id") or "full")
     if ident not in _PRODUCTS:
         return web.json_response({"error": "unknown"}, status=400)
@@ -590,6 +645,8 @@ async def handle_product_save(request: web.Request) -> web.Response:
         body = await request.json()
     except json.JSONDecodeError:
         body = {}
+    if STATE.get("product_locked"):
+        return web.json_response({"error": "the organisation set the product profile"}, status=403)
     ident = str(STATE.get("product_id") or "full")
     scope = str((body or {}).get("scope") or "workspace")
     definition = (body or {}).get("definition") or {}
@@ -597,7 +654,7 @@ async def handle_product_save(request: web.Request) -> web.Response:
         peers = [
             path for path, sc in (STATE.get("product_scope") or {}).items()
             if sc == "workspace"
-        ]
+        ] if ident == "coding" else []
         if peers and "move_workspace_scoped" not in (body or {}):
             return web.json_response({
                 "warning": "workspace_scoped",
@@ -606,16 +663,10 @@ async def handle_product_save(request: web.Request) -> web.Response:
         if (body or {}).get("move_workspace_scoped") is True:
             for path in peers:
                 STATE["product_scope"][path] = "global"
-        STATE.setdefault("product_defs", {})[ident] = definition
         STATE["product_scope"][STATE["workspace"]] = "global"
     else:
         STATE["product_scope"][STATE["workspace"]] = "workspace"
-        STATE.setdefault("product_defs", {})[ident] = definition
-    defaults = definition.get("defaults") if isinstance(definition, dict) else None
-    if isinstance(defaults, dict) and ident in _PRODUCTS:
-        _PRODUCTS[ident]["defaults"] = {**_PRODUCTS[ident].get("defaults", {}), **defaults}
-        if "graph" in defaults:
-            _PRODUCTS[ident]["defaults"]["graph"] = bool(defaults.get("graph"))
+    _apply_overlay(ident, definition if isinstance(definition, dict) else {})
     await _broadcast(_hello())
     return web.json_response(_product_payload())
 
@@ -625,14 +676,70 @@ async def handle_product_create(request: web.Request) -> web.Response:
         body = await request.json()
     except json.JSONDecodeError:
         body = {}
+    if STATE.get("product_locked"):
+        return web.json_response({"error": "the organisation set the product profile"}, status=403)
     name = str((body or {}).get("name") or "Custom").strip() or "Custom"
     ident = "custom"
-    _PRODUCTS[ident] = {
-        **_PRODUCTS["full"],
+    created = {
+        **_SHIPPED_PRODUCTS["full"],
         "id": ident,
         "display_name": name,
+        "curator_guidance": "",
     }
+    _PRODUCTS[ident] = dict(created)
+    STATE.setdefault("product_created", {})[ident] = dict(created)
     STATE["product_id"] = ident
+    await _broadcast(_hello())
+    return web.json_response(_product_payload())
+
+
+async def handle_product_restore(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        body = {}
+    if STATE.get("product_locked"):
+        return web.json_response({"error": "the organisation set the product profile"}, status=403)
+    ident = str(STATE.get("product_id") or "full")
+    scope = str((body or {}).get("scope") or "workspace")
+    if scope == "global":
+        peers = [
+            path for path, sc in (STATE.get("product_scope") or {}).items()
+            if sc == "workspace"
+        ] if ident == "coding" else []
+        if peers and "move_workspace_scoped" not in (body or {}):
+            return web.json_response({
+                "warning": "workspace_scoped",
+                "workspaces": peers,
+            })
+        if (body or {}).get("move_workspace_scoped") is True:
+            for path in peers:
+                STATE["product_scope"][path] = "global"
+        STATE["product_scope"][STATE["workspace"]] = "global"
+    else:
+        STATE["product_scope"][STATE["workspace"]] = "workspace"
+    baseline = _restore_defaults(ident)
+    _PRODUCTS[ident] = copy.deepcopy(baseline)
+    STATE.setdefault("product_defs", {}).pop(ident, None)
+    await _broadcast(_hello())
+    return web.json_response(_product_payload())
+
+
+async def handle_product_delete(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        body = {}
+    if STATE.get("product_locked"):
+        return web.json_response({"error": "the organisation set the product profile"}, status=403)
+    ident = str((body or {}).get("id") or "")
+    if ident in _PRESET_IDS:
+        return web.json_response({"error": "preset profiles cannot be deleted"}, status=400)
+    _PRODUCTS.pop(ident, None)
+    STATE.setdefault("product_defs", {}).pop(ident, None)
+    STATE.setdefault("product_created", {}).pop(ident, None)
+    if STATE.get("product_id") == ident:
+        STATE["product_id"] = "full"
     await _broadcast(_hello())
     return web.json_response(_product_payload())
 
@@ -1153,6 +1260,19 @@ async def handle_e2e_seed(request: web.Request) -> web.Response:
             STATE["css_json_left"] = int(body.get("css_json_left") or 0)
         if "css_poison_after_ok" in body:
             STATE["css_poison_after_ok"] = bool(body.get("css_poison_after_ok"))
+        if "product_locked" in body:
+            STATE["product_locked"] = bool(body.get("product_locked"))
+        if body.get("reset_product"):
+            STATE["product_id"] = "full"
+            STATE["product_defs"] = {}
+            STATE["product_created"] = {}
+            STATE["product_locked"] = False
+            STATE["product_scope"] = {WS_A: "global", WS_B: "workspace"}
+            for key in list(_PRODUCTS):
+                if key not in _PRESET_IDS:
+                    _PRODUCTS.pop(key, None)
+            for key, value in _SHIPPED_PRODUCTS.items():
+                _PRODUCTS[key] = dict(value)
         if body.get("reset_workspace"):
             STATE["workspace"] = WS_A
             STATE["hydrating"] = False
@@ -1511,6 +1631,8 @@ def build_app(dist: pathlib.Path) -> web.Application:
     app.router.add_post("/api/product/select", handle_product_select)
     app.router.add_post("/api/product/save", handle_product_save)
     app.router.add_post("/api/product/create", handle_product_create)
+    app.router.add_post("/api/product/restore", handle_product_restore)
+    app.router.add_post("/api/product/delete", handle_product_delete)
     app.router.add_post("/api/product/glyph", handle_product_glyph)
     app.router.add_get("/api/threads", handle_threads)
     app.router.add_get("/api/graph/data", handle_graph)

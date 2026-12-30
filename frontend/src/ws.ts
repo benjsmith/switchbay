@@ -79,6 +79,9 @@ export type ProductView = {
   graph?: boolean;
   landing_tab?: string | null;
   ui_mode_lock?: boolean;
+  preset?: boolean;
+  restore_defaults?: Record<string, unknown>;
+  at_defaults?: boolean;
 };
 export type Mode = {
   name: string;

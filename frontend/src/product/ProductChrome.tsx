@@ -13,6 +13,7 @@ type Props = {
 export default function ProductChrome({ product, variant = "power", onChanged }: Props) {
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
   const [theme, setTheme] = useState(readTheme);
   const wrapRef = useRef<HTMLDivElement>(null);
   const color = productColor(product.color, theme);
@@ -53,31 +54,11 @@ export default function ProductChrome({ product, variant = "power", onChanged }:
     setOpen(false);
   };
 
-  const create = async () => {
+  const create = () => {
     if (product.locked) return;
-    const name = window.prompt("Name this profile");
-    if (!name || !name.trim()) return;
-    let glyphSvg: string | undefined;
-    const draw = window.prompt("Describe a glyph, or leave blank for the Workbench mark");
-    if (draw && draw.trim()) {
-      const gen = await fetch("/api/product/glyph", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: draw.trim() }),
-      });
-      if (gen.ok) {
-        const body = await gen.json() as { svg?: string };
-        if (body.svg && window.confirm("Use this generated glyph?")) glyphSvg = body.svg;
-      }
-    }
-    const resp = await fetch("/api/product/create", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: name.trim(), glyph_svg: glyphSvg }),
-    });
-    if (!resp.ok) return;
-    onChanged(await resp.json() as ProductView);
     setOpen(false);
+    setCreateOpen(true);
+    setSettingsOpen(true);
   };
 
   const catalog = product.catalog ?? [];
@@ -131,7 +112,7 @@ export default function ProductChrome({ product, variant = "power", onChanged }:
               type="button"
               className="sy-product-foot-btn"
               data-testid="product-settings"
-              onClick={() => { setOpen(false); setSettingsOpen(true); }}
+              onClick={() => { setOpen(false); setCreateOpen(false); setSettingsOpen(true); }}
             >
               Settings
             </button>
@@ -140,7 +121,7 @@ export default function ProductChrome({ product, variant = "power", onChanged }:
               className="sy-product-foot-btn"
               data-testid="product-add"
               disabled={Boolean(product.locked)}
-              onClick={() => void create()}
+              onClick={() => create()}
             >
               +
             </button>
@@ -150,8 +131,9 @@ export default function ProductChrome({ product, variant = "power", onChanged }:
       <ProductSettingsModal
         open={settingsOpen}
         product={product}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => { setSettingsOpen(false); setCreateOpen(false); }}
         onSaved={onChanged}
+        startCreate={createOpen}
       />
     </div>
   );

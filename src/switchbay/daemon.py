@@ -188,6 +188,8 @@ from .httpapi.products import (
     handle_product_select,
     handle_product_save,
     handle_product_create,
+    handle_product_restore,
+    handle_product_delete,
     handle_product_glyph,
     public_product,
     public_product as _public_product,
@@ -1393,6 +1395,8 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     app.router.add_post("/api/product/select", handle_product_select)
     app.router.add_post("/api/product/save", handle_product_save)
     app.router.add_post("/api/product/create", handle_product_create)
+    app.router.add_post("/api/product/restore", handle_product_restore)
+    app.router.add_post("/api/product/delete", handle_product_delete)
     app.router.add_post("/api/product/glyph", handle_product_glyph)
     app.router.add_get("/api/graph/data", handle_graph_data)
     app.router.add_post("/api/graph/refresh", handle_graph_refresh)

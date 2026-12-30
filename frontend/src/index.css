@@ -232,18 +232,19 @@ html body {
 .sy-product-settings {
   display: flex;
   flex-direction: column;
-  width: min(640px, calc(100vw - 24px));
-  max-width: min(640px, calc(100vw - 24px));
-  max-height: calc(100vh - 32px);
+  width: min(920px, calc(100vw - 48px));
+  max-width: min(920px, calc(100vw - 48px));
+  max-height: calc(100vh - 40px);
   overflow: hidden;
   opacity: 1;
-  padding: 16px 18px 12px;
+  padding: 0;
 }
 .sy-product-settings-body {
   overflow: auto;
+  overflow-x: hidden;
   min-height: 0;
+  min-width: 0;
   flex: 1 1 auto;
-  padding-right: 4px;
 }
 .sy-product-settings .sy-confirm-actions {
   flex: 0 0 auto;
@@ -2445,6 +2446,10 @@ a.sy-source-cite { color: var(--accent-text); }
   max-width: 920px;
   width: calc(100vw - 80px);
   max-height: 80vh;
+}
+.sy-confirm.sy-product-settings {
+  width: min(920px, calc(100vw - 48px));
+  max-width: min(920px, calc(100vw - 48px));
 }
 @media (max-width: 720px) {
   .sy-confirm.sy-settings {
