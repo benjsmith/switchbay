@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ProductView } from "../ws";
+import { readProductSettingsLayout } from "./productSettingsLayout";
+import ProductSettingsLayouts from "./ProductSettingsLayouts";
 
 type Props = {
   open: boolean;
@@ -64,6 +66,29 @@ function draftFrom(product: ProductView): Draft {
 }
 
 export default function ProductSettingsModal({ open, product, onClose, onSaved }: Props) {
+  const layout = readProductSettingsLayout();
+  if (layout !== "current") {
+    return (
+      <ProductSettingsLayouts
+        open={open}
+        product={product}
+        onClose={onClose}
+        onSaved={onSaved}
+        layout={layout}
+      />
+    );
+  }
+  return (
+    <CurrentProductSettingsModal
+      open={open}
+      product={product}
+      onClose={onClose}
+      onSaved={onSaved}
+    />
+  );
+}
+
+function CurrentProductSettingsModal({ open, product, onClose, onSaved }: Props) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(product));
   const [scope, setScope] = useState<"workspace" | "global">(
     product.scope === "workspace" ? "workspace" : "global",

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ProductCatalogRow, ProductView } from "../ws";
 import Gemstone from "./Gemstone";
+import { readProductSettingsLayout } from "./productSettingsLayout";
 import { productColor, readTheme } from "./productTheme";
 import ProductSettingsModal from "./ProductSettingsModal";
+import "./productSettingsLayouts.css";
 
 type Props = {
   product: ProductView;
@@ -16,6 +18,7 @@ export default function ProductChrome({ product, variant = "power", onChanged }:
   const [theme, setTheme] = useState(readTheme);
   const wrapRef = useRef<HTMLDivElement>(null);
   const color = productColor(product.color, theme);
+  const layoutPreview = readProductSettingsLayout() !== "current";
 
   useEffect(() => {
     const obs = new MutationObserver(() => setTheme(readTheme()));
@@ -87,12 +90,30 @@ export default function ProductChrome({ product, variant = "power", onChanged }:
       className={"sy-product-chrome" + (variant === "zen" ? " sy-product-chrome--zen" : "")}
       ref={wrapRef}
     >
-      <Gemstone
-        svg={product.glyph_svg}
-        color={color}
-        title={`${product.display_name} profile`}
-        onClick={toggle}
-      />
+      {layoutPreview ? (
+        <button
+          type="button"
+          className="sy-product-glyph-btn"
+          style={{ color }}
+          title={`${product.display_name} profile`}
+          aria-label={`${product.display_name} profile`}
+          aria-haspopup="listbox"
+          data-testid="product-gemstone"
+          onClick={toggle}
+        >
+          <span
+            aria-hidden="true"
+            dangerouslySetInnerHTML={{ __html: product.glyph_svg || "" }}
+          />
+        </button>
+      ) : (
+        <Gemstone
+          svg={product.glyph_svg}
+          color={color}
+          title={`${product.display_name} profile`}
+          onClick={toggle}
+        />
+      )}
       <button
         type="button"
         className="sy-product-brand"
