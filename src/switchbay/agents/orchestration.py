@@ -2525,6 +2525,13 @@ def _system_for(
     return body
 
 
+def _verify_packet(blackboard: evidence.Blackboard) -> str:
+    """Build the verify packet and remember the ids it omitted."""
+    packet = blackboard.compact_for_prompt(role="verify", max_chars=12_000)
+    blackboard.last_verify_omitted = evidence.omitted_finding_ids(packet)
+    return packet
+
+
 def _user_prompt(
     node: PlanNode,
     blackboard: evidence.Blackboard,
@@ -2555,7 +2562,7 @@ def _user_prompt(
             f"Objective: {node.objective}\n\n"
             "Candidate findings to classify (structured; no worker "
             "transcripts; no sibling conclusions):\n"
-            + blackboard.compact_for_prompt(role="verify", max_chars=12_000)
+            + _verify_packet(blackboard)
         )
         return body + (("\n\n" + interrupt) if interrupt else "")
     if node.kind == "reduce":
@@ -4292,6 +4299,10 @@ async def execute(
             "ollama" if backend == "ollama" else "llamacpp"
         )
         if await localllm.server_healthy(port=port):
+            if backend == "mlx" and localllm.mlx_needs_token_restart(int(port or localllm.PORT)):
+                await localllm.ensure_mlx_token_budget(app, cfg)
+                if not await localllm.wait_healthy(port=port):
+                    return False
             health.note_success(local_pid)
             return True
         if local_start_asked:
@@ -5308,10 +5319,12 @@ async def execute(
                     f for f in bb.unclassified_candidates()
                     if f.node_id not in bb.replaced_nodes
                 ]
-                omitted = evidence.omitted_finding_ids(
-                    bb.compact_for_prompt(role="verify", max_chars=12_000),
-                )
-                if leftover and omitted and verify_continuations < 8:
+                omitted = list(bb.last_verify_omitted)
+                if (
+                    leftover
+                    and evidence.verify_continuation_needed(bb, omitted)
+                    and verify_continuations < 8
+                ):
                     verify_continuations += 1
                     added = _add_verify_continuation(
                         plan,

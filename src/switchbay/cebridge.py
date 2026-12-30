@@ -1054,13 +1054,22 @@ async def build(
         log.warning("viewer.sh build succeeded but no data.json at %s", data_path)
         return None
     try:
-        data = json.loads(data_path.read_text(encoding="utf-8"))
+        data = await asyncio.to_thread(_load_and_enrich_built, workspace, data_path)
     except (OSError, json.JSONDecodeError) as e:
         log.warning("could not parse %s: %s", data_path, e)
         return None
+    return data
+
+
+def _load_and_enrich_built(workspace: Path, data_path: Path) -> dict[str, Any]:
+    """Parse a freshly built data.json and run the disk-truth walk.
+
+    Called through ``asyncio.to_thread`` so a large wiki cannot pin
+    the event loop on ``read_text``, ``json.loads``, or
+    ``enrich_from_disk``.
+    """
+    data = json.loads(data_path.read_text(encoding="utf-8"))
     _backfill_unclassified_types(data)
-    # Post-build disk-truth pass — same stages as enrich_from_disk.
-    # Build is already the slow path, so running them here is fine.
     enrich_from_disk(workspace, data)
     return data
 

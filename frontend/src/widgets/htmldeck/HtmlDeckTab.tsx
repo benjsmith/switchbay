@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import {
   clearHtmlDeckOpen,
   getLastHtmlDeckOpen,
+  htmlDeckFrameKey,
+  htmlDeckSrc,
   type HtmlDeckShow,
 } from "./htmlDeckOpen";
 
@@ -110,7 +112,7 @@ export default function HtmlDeckTab() {
     );
   }
 
-  const src = `/api/slideshows/${encodeURIComponent(show.slug)}/index.html?v=${encodeURIComponent(show.revision || "0")}`;
+  const src = htmlDeckSrc(show);
 
   const savePdf = async (confirm?: string) => {
     if (encrypt && !purview && !secret.trim()) {
@@ -282,7 +284,7 @@ export default function HtmlDeckTab() {
         className="sy-report-frame"
         title={show.title}
         sandbox="allow-scripts"
-        key={`${show.slug}:${show.revision || "0"}`}
+        key={htmlDeckFrameKey(show)}
         src={src}
       />
     </div>

@@ -26,6 +26,18 @@ export function notifyHtmlDeckOpen(slug: string, title?: string, revision?: stri
   );
 }
 
+/** Iframe URL for an open deck. The revision query busts a same-slug rewrite. */
+export function htmlDeckSrc(show: HtmlDeckShow): string {
+  const slug = encodeURIComponent(show.slug);
+  const rev = encodeURIComponent(show.revision || "0");
+  return `/api/slideshows/${slug}/index.html?v=${rev}`;
+}
+
+/** React key so a same-slug rewrite remounts the iframe. */
+export function htmlDeckFrameKey(show: HtmlDeckShow): string {
+  return `${show.slug}:${show.revision || "0"}`;
+}
+
 /** Most recent open request (survives the first-mount race). */
 export function getLastHtmlDeckOpen(): HtmlDeckShow | null {
   return last;

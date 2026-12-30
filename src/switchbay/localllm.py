@@ -53,6 +53,7 @@ log = logging.getLogger(__name__)
 
 PORT = 8878
 SERVER_URL = f"http://127.0.0.1:{PORT}"
+MLX_MAX_TOKENS = 1024
 # Ports reserved for managed llama-server instances (multi-active).
 PORT_POOL = list(range(8878, 8888))  # up to 10 concurrent GGUF servers
 
@@ -575,7 +576,7 @@ def server_args(binp: str, cfg: dict[str, Any]) -> list[str]:
             "--prompt-concurrency", "1",
             "--decode-concurrency", "1",
             "--prefill-step-size", "1024",
-            "--max-tokens", str(int(cfg.get("max_tokens") or 1024)),
+            "--max-tokens", str(int(cfg.get("max_tokens") or MLX_MAX_TOKENS)),
             "--chat-template-args", json.dumps({"enable_thinking": False}),
         ]
     return [
@@ -643,6 +644,40 @@ def _ps_pid_args() -> list[tuple[int, str]]:
 def _cmd_targets_port(cmd: str, port: int) -> bool:
     token = str(int(port))
     return f"--port {token}" in cmd or f"--port={token}" in cmd
+
+
+def mlx_cmd_max_tokens(cmd: str) -> int | None:
+    """``--max-tokens`` from an mlx_lm.server command line, if present."""
+    m = re.search(r"--max-tokens(?:=|\s+)(\d+)", cmd or "")
+    if not m:
+        return None
+    try:
+        return int(m.group(1))
+    except ValueError:
+        return None
+
+
+def mlx_running_max_tokens(port: int) -> int | None:
+    """Token cap of the mlx_lm.server currently aimed at ``port``."""
+    for _pid, cmd in _ps_pid_args():
+        if "mlx_lm.server" not in cmd:
+            continue
+        if not _cmd_targets_port(cmd, port):
+            continue
+        return mlx_cmd_max_tokens(cmd)
+    return None
+
+
+def mlx_needs_token_restart(port: int, *, want: int = MLX_MAX_TOKENS) -> bool:
+    """True when a live MLX server is capped below the wiki-health budget."""
+    cap = mlx_running_max_tokens(port)
+    if cap is None:
+        # An older server with no --max-tokens flag used the 512 default.
+        for _pid, cmd in _ps_pid_args():
+            if "mlx_lm.server" in cmd and _cmd_targets_port(cmd, port):
+                return True
+        return False
+    return cap < int(want)
 
 
 def _port_from_cmd(cmd: str) -> int | None:
@@ -817,6 +852,27 @@ async def _stop_slot(app: dict, key: str) -> None:
     if app.get("localllm_proc") is proc:
         app["localllm_proc"] = None
         app["localllm_logf"] = None
+
+
+async def ensure_mlx_token_budget(app: dict, cfg: dict[str, Any]) -> bool:
+    """Restart a live MLX server whose ``--max-tokens`` is still the old 512 cap.
+
+    Wiki-health asks for 700 tokens. A server left running from before
+    the 1024 default answers ``/v1/models`` and looks healthy, then
+    truncates the check. Returns True when a restart was started.
+    """
+    if str(cfg.get("backend") or "") != "mlx":
+        return False
+    port = int(cfg.get("port") or PORT)
+    want = int(cfg.get("max_tokens") or MLX_MAX_TOKENS)
+    if not mlx_needs_token_restart(port, want=want):
+        return False
+    log.info(
+        "mlx server on port %s is capped below %s tokens; restarting",
+        port, want,
+    )
+    await spawn_server(app, cfg)
+    return True
 
 
 async def spawn_server(app: dict, cfg: dict[str, Any]) -> None:

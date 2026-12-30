@@ -160,6 +160,10 @@ class Blackboard:
         self.verifications: list[VerificationRecord] = []
         self.replaced_nodes: set[str] = set()
         self.created_at = time.time()
+        # Omitted ids from the verify packet that was actually sent.
+        # After that pass classifies the packed rows, leftovers that
+        # still include these ids need another verify continuation.
+        self.last_verify_omitted: list[str] = []
 
     def mark_replaced(self, node_ids: list[str] | None) -> None:
         """After a reducer runs, its inputs are no longer frontier."""
@@ -489,6 +493,29 @@ def _pack_whole_findings(
         payload["truncated"] = True
         text = json.dumps(payload, ensure_ascii=False, indent=2)
     return text
+
+
+def verify_continuation_needed(
+    blackboard: Blackboard,
+    omitted_ids: list[str] | None = None,
+) -> bool:
+    """True when leftover unclassified findings include ids the last
+    verify packet omitted. A fresh compact of those leftovers can fit
+    in the budget, so the omitted list must come from the packet that
+    was sent, not from packing the leftovers again.
+    """
+    omitted = {
+        str(x) for x in (omitted_ids if omitted_ids is not None else blackboard.last_verify_omitted)
+        if str(x).strip()
+    }
+    if not omitted:
+        return False
+    leftover = {
+        f.finding_id
+        for f in blackboard.unclassified_candidates()
+        if f.node_id not in blackboard.replaced_nodes
+    }
+    return bool(leftover & omitted)
 
 
 def omitted_finding_ids(packet: str) -> list[str]:

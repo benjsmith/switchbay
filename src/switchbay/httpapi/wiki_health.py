@@ -120,10 +120,21 @@ async def _wiki_health_model_complete(workspace: Path, prompt: str) -> str | Non
         raise ModelCheckSkipped("no allowed provider is available")
     pid, model = picked
     provider = llmgateway.get(pid)
+    max_tokens = whw.VERIFY_MAX_TOKENS
+    if pid == "mlx":
+        from switchbay import localllm
+        cfg = localllm.load_config() or {}
+        port = int(cfg.get("port") or localllm.PORT)
+        if localllm.mlx_needs_token_restart(port, want=max_tokens):
+            await localllm.ensure_mlx_token_budget({}, cfg)
+            await localllm.wait_healthy(timeout_s=30, port=port)
+        cap = localllm.mlx_running_max_tokens(port)
+        if cap is not None and cap < max_tokens:
+            max_tokens = cap
     req = llmgateway.ChatRequest(
         messages=[{"role": "user", "content": prompt}],
         model=model or provider.PROVIDER.get("default_model"),
-        max_tokens=whw.VERIFY_MAX_TOKENS,
+        max_tokens=max_tokens,
         reasoning_effort=_daemon_ns._effort_for(pid, model, "background"),
         temperature=0.0,
         workspace=str(workspace),
