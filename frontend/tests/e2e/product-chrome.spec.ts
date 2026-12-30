@@ -1,5 +1,5 @@
 /**
- * Product gemstone chrome, dropdown, settings modal, and Global Yes/No.
+ * Product glyph chrome, dropdown, settings modal, and Global Yes/No.
  * Runs against the isolated mocked backend (E2E_MOCK=1).
  */
 import { test, expect, type Page } from "@playwright/test";
@@ -94,7 +94,7 @@ async function open(page: Page, mode: "power" | "zen", theme: "light" | "dark", 
   const resp = await page.goto(BASE + "/", { waitUntil: "domcontentloaded" });
   expect(resp?.ok()).toBe(true);
   await page.locator(mode === "zen" ? ".sy-zen" : ".sy-shell").waitFor({ timeout: 15_000 });
-  await page.getByTestId("product-gemstone").waitFor({ timeout: 15_000 });
+  await page.getByTestId("product-glyph").waitFor({ timeout: 15_000 });
 }
 
 const WIDTHS = [320, 420, 768, 1280];
@@ -104,10 +104,13 @@ const THEMES: Array<"light" | "dark"> = ["light", "dark"];
 for (const mode of MODES) {
   for (const theme of THEMES) {
     for (const width of WIDTHS) {
-      test(`gemstone chrome ${mode} ${theme} ${width}px`, async ({ page }) => {
+      test(`glyph chrome ${mode} ${theme} ${width}px`, async ({ page }) => {
         await open(page, mode, theme, width);
-        const gem = page.getByTestId("product-gemstone");
+        const gem = page.getByTestId("product-glyph");
         await expect(gem).toBeVisible();
+        await expect(gem.locator("svg")).toBeVisible();
+        await expect(page.locator(".sy-gemstone")).toHaveCount(0);
+        await expect(page.getByTestId("product-gemstone")).toHaveCount(0);
         const gemBox = await gem.boundingBox();
         expect(gemBox).toBeTruthy();
         expect(gemBox!.width).toBeGreaterThan(16);
@@ -134,7 +137,7 @@ for (const mode of MODES) {
 
 test("dropdown lists profiles and Settings and +", async ({ page }) => {
   await open(page, "power", "dark", 1280);
-  await page.getByTestId("product-gemstone").click();
+  await page.getByTestId("product-glyph").click();
   const menu = page.getByTestId("product-dropdown");
   await expect(menu).toBeVisible();
   await expect(menu).toContainText("Workbench");
@@ -173,7 +176,7 @@ test("settings modal opens over profile defaults", async ({ page }) => {
 test("settings actions stay inside a 1440x900 viewport", async ({ page }) => {
   await open(page, "power", "light", 1440);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByTestId("product-gemstone").click();
+  await page.getByTestId("product-glyph").click();
   await page.getByTestId("product-settings").click();
   await expect(page.getByTestId("product-settings-modal")).toBeVisible();
   await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible();
@@ -191,7 +194,7 @@ test("switching to Coder opens that profile landing tab", async ({ page }) => {
     body: JSON.stringify({ id: "full" }),
   });
   await open(page, "power", "light", 1280);
-  await page.getByTestId("product-gemstone").click();
+  await page.getByTestId("product-glyph").click();
   await page.getByRole("option", { name: "Coder" }).click();
   await expect(page.getByTestId("product-brand")).toContainText("Coder");
   await expect(page.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "true");
@@ -199,10 +202,10 @@ test("switching to Coder opens that profile landing tab", async ({ page }) => {
 
 test("global save warns Yes/No when a workspace is Workspace-scoped", async ({ page }) => {
   await open(page, "power", "dark", 1280);
-  await page.getByTestId("product-gemstone").click();
+  await page.getByTestId("product-glyph").click();
   await page.getByRole("option", { name: "Coder" }).click();
   await expect(page.getByTestId("product-brand")).toContainText("Coder");
-  await page.getByTestId("product-gemstone").click();
+  await page.getByTestId("product-glyph").click();
   await page.getByTestId("product-settings").click();
   await page.getByTestId("product-scope-global").click();
   await page.getByTestId("product-settings-save").click();
@@ -239,7 +242,7 @@ test("Engineer profile settings list the RCA desk", async ({ page }) => {
   });
   await open(page, "power", "dark", 1280);
   await expect(page.getByTestId("product-brand")).toContainText("Engineer");
-  await page.getByTestId("product-gemstone").click();
+  await page.getByTestId("product-glyph").click();
   await page.getByTestId("product-settings").click();
   const modal = page.getByTestId("product-settings-modal");
   await expect(modal).toBeVisible();

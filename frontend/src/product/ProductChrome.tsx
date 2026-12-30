@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ProductCatalogRow, ProductView } from "../ws";
-import Gemstone from "./Gemstone";
+import ProductGlyph from "./ProductGlyph";
 import { productColor, readTheme } from "./productTheme";
 import ProductSettingsModal from "./ProductSettingsModal";
 
@@ -87,7 +87,7 @@ export default function ProductChrome({ product, variant = "power", onChanged }:
       className={"sy-product-chrome" + (variant === "zen" ? " sy-product-chrome--zen" : "")}
       ref={wrapRef}
     >
-      <Gemstone
+      <ProductGlyph
         svg={product.glyph_svg}
         color={color}
         title={`${product.display_name} profile`}
