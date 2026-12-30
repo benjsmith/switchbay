@@ -8,6 +8,8 @@ Human-curated release notes. Earlier 0.9.x notes also live on the
 ### Fixed
 
 - A permission card stays up, including its deny-reason field, when the pending-permission snapshot returns after the card arrived.
+- A late product fetch no longer replaces a newer profile, so Assistant's Browser surface stays in the Zen menu after it is enabled.
+- The grandchild pid file is published only after the pid is written, so a reader never sees an empty file.
 
 ## 2026-12-30 — workflow regressions
 
