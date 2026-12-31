@@ -3,6 +3,28 @@
 Human-curated release notes. Earlier 0.9.x notes also live on the
 [GitHub releases](https://github.com/benjsmith/switchbay/releases) page.
 
+## 2026-12-31 — v0.48.0
+
+**Migration:** none.
+
+Works with curiosity-engine v1.11.3
+(3c169fd5cc15b923c204564c01958fbe0f3e0dd4), curiosity-merge v0.9.0
+(b18ec5ca59d355e4df5975c3262be0b266744cc9), and okstratr 0.5.0.
+
+### Added
+
+- **Product profile Settings.** Settings is a catalog. The left side
+  lists the five presets, custom profiles, and New custom profile.
+  The right side edits identity, surfaces, defaults, and wiki and
+  ontology. Changes save as they are made. There is no Save button.
+  Undo reverses the last change. Restore defaults is always visible:
+  a preset restores the built-in profile, and a custom profile
+  restores the settings stored when it was created. Workspace and
+  Global sit in the header. The first switch to Global asks Yes or
+  No when Workspace-scoped peers exist, and lists those paths. On a
+  phone the catalog opens as a full-screen sheet with a compact
+  profile picker. (#117)
+
 ## 2026-12-30 — v0.47.0
 
 **Migration:** none.
