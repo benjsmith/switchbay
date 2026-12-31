@@ -374,16 +374,20 @@ test("Assistant Settings hides packs, MCP, Pi, wiki health, and comms", async ({
   await openAssistant(page);
   await page.getByRole("button", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { name: "LLM providers" })).toBeVisible();
+  await page.getByTestId("settings-section-agents").click();
   await expect(page.getByRole("heading", { name: "Extension packs" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "MCP servers" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Optional rail harness · Pi" })).toHaveCount(0);
+  await page.getByTestId("settings-section-workspace").click();
   await expect(page.getByRole("heading", { name: "Wiki health" })).toHaveCount(0);
+  await page.getByTestId("settings-section-sharing").click();
   await expect(page.getByRole("heading", { name: "Comms streams" })).toHaveCount(0);
 });
 
 test("Assistant keeps Sharing available", async ({ page }) => {
   await openAssistant(page);
   await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByTestId("settings-section-sharing").click();
   await expect(page.getByRole("heading", { name: "Sharing and history" })).toBeVisible();
 });
 
@@ -479,6 +483,57 @@ test("custom create, edit, restore, undo, and delete stay inside the modal", asy
   await page.getByTestId("product-delete-custom").click();
   await page.getByTestId("product-delete-yes").click();
   await expect(page.getByTestId("product-brand")).toContainText("Workbench");
+});
+
+test("main Settings catalog lists the top-level sections", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const modal = page.locator(".sy-confirm.sy-settings");
+  await expect(modal).toBeVisible();
+  await expect(modal.getByTestId("settings-catalog")).toBeVisible();
+  await expect(modal.getByTestId("settings-section-models")).toHaveText("Models");
+  await expect(modal.getByTestId("settings-section-voice")).toHaveText("Voice");
+  await expect(modal.getByTestId("settings-section-agents")).toHaveText("Agents and tools");
+  await expect(modal.getByTestId("settings-section-workspace")).toHaveText("Workspace");
+  await expect(modal.getByTestId("settings-section-sharing")).toHaveText("Sharing and history");
+  await expect(modal.getByRole("heading", { name: "LLM providers" })).toBeVisible();
+  await modal.getByTestId("settings-section-agents").click();
+  await expect(modal.getByRole("heading", { name: "Permissions" })).toBeVisible();
+  await expect(modal.getByRole("heading", { name: "LLM providers" })).toBeHidden();
+  const metrics = await modal.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(metrics.scrollWidth).toBe(metrics.clientWidth);
+  const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(pageOverflow).toBeLessThanOrEqual(0);
+});
+
+test("main Settings shows Saved after an immediate change", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const modal = page.locator(".sy-confirm.sy-settings");
+  await modal.getByTestId("settings-section-agents").click();
+  const web = modal.locator(".sy-web-policy").first();
+  await web.getByRole("button", { name: "on", exact: true }).click();
+  await expect(modal.getByTestId("settings-save-status")).toHaveText("Saved");
+});
+
+test("phone Settings catalog keeps the section list off the first screen", async ({ page }) => {
+  await open(page, "power", "light", 390);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const modal = page.locator(".sy-confirm.sy-settings");
+  await expect(modal).toBeVisible();
+  await expect(modal.getByTestId("settings-phone-picker")).toBeVisible();
+  await expect(modal.getByTestId("settings-catalog")).toBeHidden();
+  await expect(modal.getByRole("heading", { name: "LLM providers" })).toBeVisible();
+  await modal.getByTestId("settings-phone-picker").click();
+  await expect(modal.getByTestId("settings-catalog")).toBeVisible();
+  await modal.getByTestId("settings-section-voice").click();
+  await expect(modal.getByRole("heading", { name: "Local voice" })).toBeVisible();
+  await expect(modal.getByRole("button", { name: "Close", exact: true })).toBeVisible();
 });
 
 test("phone catalog uses a compact picker and keeps Restore defaults visible", async ({ page }) => {

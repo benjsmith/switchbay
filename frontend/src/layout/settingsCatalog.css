@@ -1,0 +1,91 @@
+.sy-confirm.sy-settings.sy-settings-catalog {
+  display: flex;
+  flex-direction: column;
+  width: min(920px, calc(100vw - 48px));
+  max-width: min(920px, calc(100vw - 48px));
+  max-height: calc(100vh - 40px);
+  overflow: hidden;
+  padding: 0;
+}
+.sy-settings-catalog-head {
+  padding: 20px 22px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.sy-settings-catalog-head .sy-confirm-title { margin-bottom: 8px; }
+.sy-settings-catalog-head .sy-settings-lead { margin-bottom: 0; }
+.sy-settings-split {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.sy-settings-catalog-list {
+  border-right: 1px solid var(--line);
+  padding: 14px 10px;
+  overflow: auto;
+  background: color-mix(in srgb, var(--bg-elev) 70%, transparent);
+}
+.sy-settings-catalog-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  padding: 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+}
+.sy-settings-catalog-item--on {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.sy-settings-catalog .sy-settings-body {
+  min-width: 0;
+  padding: 8px 22px 12px;
+}
+.sy-settings-phone-picker { display: none; }
+.sy-settings-save-status {
+  margin: 0;
+  min-width: 3.5em;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.sy-settings-catalog .sy-settings-footer {
+  margin-top: 0;
+  padding: 12px 22px 14px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+}
+.sy-settings-catalog .sy-settings-group { margin-top: 8px; }
+
+@media (max-width: 760px) {
+  .sy-confirm.sy-settings.sy-settings-catalog {
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    height: 100%;
+  }
+  .sy-settings-split { grid-template-columns: 1fr; }
+  .sy-settings-catalog-list { display: none; border-right: 0; }
+  .sy-settings-split--list .sy-settings-catalog-list { display: block; }
+  .sy-settings-split--list .sy-settings-detail { display: none; }
+  .sy-settings-phone-picker {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 8px 0 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg-elev);
+    color: var(--text);
+    font: inherit;
+  }
+  .sy-settings-catalog-head { padding: 16px 16px 10px; }
+  .sy-settings-catalog .sy-settings-body { padding: 4px 16px 12px; }
+}

@@ -8,6 +8,7 @@ import { ExclusionRules, PresidioSetting } from "./LeakageControls";
 import LocalVoicePanel from "./LocalVoicePanel";
 import ThreadSyncSettings from "./ThreadSyncSettings";
 import SettingsMoreInfo from "./SettingsMoreInfo";
+import "./settingsCatalog.css";
 import OrchModelAllowlist from "../widgets/agents/OrchModelAllowlist";
 import { refreshEmbedSettings } from "../widgets/embed/useProxiedSkillEmbeds";
 import { wikiEnabled, wikiToggleBody } from "../lib/wikiMode";
@@ -111,14 +112,31 @@ type Props = {
    *  restart. App owns the POST + toast; we own the confirm. */
   onUpdate: () => void;
   hiddenGroups?: string[];
+  /** Open straight onto a subsection, such as Permissions from the rail. */
+  focusSection?: string | null;
 };
 
-export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpdate, hiddenGroups = [] }: Props) {
+type SettingsSectionId = "models" | "voice" | "agents" | "workspace" | "sharing";
+
+const SETTINGS_SECTIONS: { id: SettingsSectionId; label: string; hideKey?: string }[] = [
+  { id: "models", label: "Models" },
+  { id: "voice", label: "Voice", hideKey: "voice" },
+  { id: "agents", label: "Agents and tools", hideKey: "agents" },
+  { id: "workspace", label: "Workspace", hideKey: "workspace" },
+  { id: "sharing", label: "Sharing and history", hideKey: "sharing" },
+];
+
+export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpdate, hiddenGroups = [], focusSection = null }: Props) {
   const hide = new Set(hiddenGroups);
   const [info, setInfo] = useState<ProvidersBody | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<Record<string, { ok: boolean; msg: string } | null>>({});
+  const [section, setSection] = useState<SettingsSectionId>("models");
+  const [phoneList, setPhoneList] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const sections = SETTINGS_SECTIONS.filter((row) => !row.hideKey || !hide.has(row.hideKey));
+  const sectionLabel = sections.find((row) => row.id === section)?.label ?? "Models";
 
   useEffect(() => {
     if (!open) return;
@@ -138,12 +156,69 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
 
   useEffect(() => {
     if (!open) return;
+    setSection(focusSection === "permissions" ? "agents" : "models");
+    setPhoneList(false);
+    setSaveState("idle");
     loadProviders<ProvidersBody>()
       .then((b) => {
         const providers = Array.isArray(b?.providers) ? b.providers : [];
         setInfo({ ...b, providers });
       })
       .catch(() => { /* keychain endpoint missing on older daemons */ });
+  }, [open, focusSection]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!sections.some((row) => row.id === section)) setSection("models");
+  }, [open, section, hiddenGroups.join("|")]);
+
+  useEffect(() => {
+    if (!open || focusSection !== "permissions") return;
+    setSection("agents");
+    setPhoneList(false);
+    window.setTimeout(() => {
+      document.getElementById("sy-permissions")?.scrollIntoView({ block: "start" });
+    }, 60);
+  }, [open, focusSection]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onOpen = (ev: Event) => {
+      const next = (ev as CustomEvent<{ section?: string }>).detail?.section;
+      if (next !== "permissions") return;
+      setSection("agents");
+      setPhoneList(false);
+      window.setTimeout(() => {
+        document.getElementById("sy-permissions")?.scrollIntoView({ block: "start" });
+      }, 60);
+    };
+    window.addEventListener("sy:open-settings", onOpen);
+    return () => window.removeEventListener("sy:open-settings", onOpen);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const orig = window.fetch.bind(window);
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const track = method !== "GET" && method !== "HEAD"
+        && url.includes("/api/")
+        && !url.includes("/api/llm/providers/refresh")
+        && !url.includes("/api/llm/test");
+      if (track) setSaveState("saving");
+      try {
+        const res = await orig(input, init);
+        if (track) setSaveState(res.ok ? "saved" : "idle");
+        return res;
+      } catch (err) {
+        if (track) setSaveState("idle");
+        throw err;
+      }
+    };
+    return () => {
+      window.fetch = orig;
+    };
   }, [open]);
 
   if (!open) return null;
@@ -251,38 +326,18 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
       }}
     >
       <div
-        className="sy-confirm sy-settings"
+        className="sy-confirm sy-settings sy-settings-catalog"
         role="dialog"
         aria-labelledby="sy-settings-title"
         onClick={(e) => e.stopPropagation()}
       >
-        <div id="sy-settings-title" className="sy-confirm-title">Settings</div>
-        <p className="sy-settings-lead">
-          Models, voice, agents, and this workspace. Jump to a group, or
-          scroll. Admin policy still hides or locks panels your organisation
-          turned off.
-        </p>
-        <nav className="sy-settings-jump" aria-label="Settings groups">
-          {[
-            ["sy-settings-models", "Models"],
-            ["sy-settings-voice", "Voice"],
-            ["sy-settings-agents", "Agents"],
-            ["sy-settings-workspace", "Workspace"],
-            ["sy-settings-sharing", "Sharing"],
-          ].filter(([, label]) => !hide.has(label.toLowerCase())).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className="sy-settings-jump-btn"
-              onClick={() => {
-                document.getElementById(id)?.scrollIntoView({ block: "start" });
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
-        <div className="sy-confirm-body sy-settings-body">
+        <div className="sy-settings-catalog-head">
+          <div id="sy-settings-title" className="sy-confirm-title">Settings</div>
+          <p className="sy-settings-lead">
+            Models, voice, agents, and this workspace. Jump to a group, or
+            scroll. Admin policy still hides or locks panels your organisation
+            turned off.
+          </p>
           {!info && <p>Loading…</p>}
           {info && !info.keychain_available && (
             <p style={{ color: "var(--type-fact)" }}>
@@ -304,6 +359,36 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
               {info.policy.source ? <> (<code>{info.policy.source}</code>)</> : null}.
             </p>
           )}
+        </div>
+        <div className={"sy-settings-split" + (phoneList ? " sy-settings-split--list" : "")}>
+          <nav className="sy-settings-catalog-list" aria-label="Settings groups" data-testid="settings-catalog">
+            {sections.map((row) => (
+              <button
+                key={row.id}
+                type="button"
+                className={"sy-settings-catalog-item" + (section === row.id ? " sy-settings-catalog-item--on" : "")}
+                aria-current={section === row.id ? "page" : undefined}
+                data-testid={`settings-section-${row.id}`}
+                onClick={() => {
+                  setSection(row.id);
+                  setPhoneList(false);
+                }}
+              >
+                {row.label}
+              </button>
+            ))}
+          </nav>
+        <div className="sy-confirm-body sy-settings-body sy-settings-detail">
+          <button
+            type="button"
+            className="sy-settings-phone-picker"
+            data-testid="settings-phone-picker"
+            onClick={() => setPhoneList(true)}
+          >
+            <span>{sectionLabel}</span>
+            <span>Sections</span>
+          </button>
+          <div hidden={section !== "models"}>
           <h2 className="sy-settings-group" id="sy-settings-models">Models</h2>
           <h3 className="sy-settings-h3">LLM providers</h3>
           <p className="sy-settings-blurb">
@@ -491,12 +576,13 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
             <MediaPanel open={open} />
           )}
           <SettingsMoreInfo section="models" onClose={onClose} />
-          {!hide.has("voice") && <>
+          </div>
+          {!hide.has("voice") && <div hidden={section !== "voice"}>
           <h2 className="sy-settings-group" id="sy-settings-voice">Voice</h2>
           <LocalVoicePanel open={open} downloadAllowed={feat(info, "local_voice_download")} />
           <SettingsMoreInfo section="voice" onClose={onClose} />
-          </>}
-          {!hide.has("agents") && <>
+          </div>}
+          {!hide.has("agents") && <div hidden={section !== "agents"}>
           <h2 className="sy-settings-group" id="sy-settings-agents">Agents and tools</h2>
           {!hide.has("pi") && (
           <PiHarnessPanel
@@ -524,8 +610,8 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           <OrchestrationPolicyPanel open={open} />
           <AutoModelAllowlistPanel open={open} />
           <SettingsMoreInfo section="agents" onClose={onClose} />
-          </>}
-          {!hide.has("workspace") && <>
+          </div>}
+          {!hide.has("workspace") && <div hidden={section !== "workspace"}>
           <h2 className="sy-settings-group" id="sy-settings-workspace">Workspace</h2>
           <WorkspacesHomePanel open={open} />
           <CuratorPanel open={open} />
@@ -537,8 +623,8 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
             <WatchFoldersPanel open={open} />
           )}
           <SettingsMoreInfo section="workspace" onClose={onClose} />
-          </>}
-          {!hide.has("sharing") && <>
+          </div>}
+          {!hide.has("sharing") && <div hidden={section !== "sharing"}>
           <h2 className="sy-settings-group" id="sy-settings-sharing">Sharing and history</h2>
           <ThreadSyncSettings open={open} onClose={onClose} />
           {!hide.has("comms") && feat(info, "comms_streams") && (
@@ -546,7 +632,8 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           )}
           <HistoryPanel open={open} />
           <ThrustersEgg open={open} onClose={onClose} />
-          </>}
+          </div>}
+        </div>
         </div>
         <div className="sy-confirm-actions sy-settings-footer">
           <div className="sy-settings-power">
@@ -626,6 +713,9 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
               ⏻ Quit Switch Bay…
             </button>
           </div>
+          <p className="sy-settings-save-status" data-testid="settings-save-status">
+            {saveState === "saving" ? "Saving" : saveState === "saved" ? "Saved" : ""}
+          </p>
           <button type="button" className="sy-confirm-btn" onClick={onClose}>Close</button>
         </div>
       </div>

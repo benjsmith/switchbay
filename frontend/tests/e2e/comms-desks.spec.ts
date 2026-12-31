@@ -92,6 +92,7 @@ test("live cap control is in Settings", async ({ page }) => {
   await openPower(page);
   const settings = page.getByRole("button", { name: /settings/i }).or(page.locator("[title*='Settings']"));
   await settings.first().click();
+  await page.getByTestId("settings-section-agents").click();
   await expect(page.getByText(/Live workers per desk/i)).toBeVisible({ timeout: 8000 });
   const input = page.locator("#sy-desk-live-cap");
   await expect(input).toBeVisible();
@@ -106,7 +107,7 @@ test("speech model dropdown lists catalog options", async ({ page }) => {
   await openPower(page);
   const settings = page.getByRole("button", { name: /settings/i }).or(page.locator("[title*='Settings']"));
   await settings.first().click();
-  await page.getByRole("button", { name: "Voice", exact: true }).click();
+  await page.getByTestId("settings-section-voice").click();
   const select = page.locator("#sy-voice-speech-model");
   await expect(select).toBeVisible({ timeout: 8000 });
   await expect(select.locator("option")).toHaveCount(3);

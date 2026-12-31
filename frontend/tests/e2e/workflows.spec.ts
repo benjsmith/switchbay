@@ -142,24 +142,28 @@ test("settings shows task models", async ({ page }) => {
 test("settings shows mcp servers", async ({ page }) => {
   await ready(page);
   await openSettings(page);
+  await page.getByTestId("settings-section-agents").click();
   await expect(page.getByRole("heading", { name: "MCP servers" })).toBeVisible();
 });
 
 test("settings shows extension packs", async ({ page }) => {
   await ready(page);
   await openSettings(page);
+  await page.getByTestId("settings-section-agents").click();
   await expect(page.getByRole("heading", { name: "Extension packs" })).toBeVisible();
 });
 
 test("settings shows user tabs", async ({ page }) => {
   await ready(page);
   await openSettings(page);
+  await page.getByTestId("settings-section-agents").click();
   await expect(page.getByRole("heading", { name: "User tabs" })).toBeVisible();
 });
 
 test("settings shows the local browser control", async ({ page }) => {
   await ready(page);
   await openSettings(page);
+  await page.getByTestId("settings-section-agents").click();
   const heading = page.getByRole("heading", { name: "Local browser" });
   await heading.scrollIntoViewIfNeeded();
   await expect(heading).toBeVisible();
@@ -169,6 +173,7 @@ test("settings shows the local browser control", async ({ page }) => {
 test("local browser pill toggles and restores", async ({ page }) => {
   await ready(page);
   await openSettings(page);
+  await page.getByTestId("settings-section-agents").click();
   const section = page.locator("section", {
     has: page.getByRole("heading", { name: "Local browser" }),
   });
@@ -189,6 +194,7 @@ test("local browser pill toggles and restores", async ({ page }) => {
 test("settings shows permissions", async ({ page }) => {
   await ready(page);
   await openSettings(page);
+  await page.getByTestId("settings-section-agents").click();
   const heading = page.getByRole("heading", { name: "Permissions" });
   await heading.scrollIntoViewIfNeeded();
   await expect(heading).toBeVisible();
@@ -197,6 +203,7 @@ test("settings shows permissions", async ({ page }) => {
 test("settings shows the curator profile", async ({ page }) => {
   await ready(page);
   await openSettings(page);
+  await page.getByTestId("settings-section-workspace").click();
   const heading = page.getByRole("heading", { name: /Curator profile/ });
   await heading.scrollIntoViewIfNeeded();
   await expect(heading).toBeVisible();
@@ -205,6 +212,7 @@ test("settings shows the curator profile", async ({ page }) => {
 test("settings shows workspaces home", async ({ page }) => {
   await ready(page);
   await openSettings(page);
+  await page.getByTestId("settings-section-workspace").click();
   const heading = page.getByRole("heading", { name: "Workspaces home" });
   await heading.scrollIntoViewIfNeeded();
   await expect(heading).toBeVisible();
@@ -213,6 +221,7 @@ test("settings shows workspaces home", async ({ page }) => {
 test("settings shows storage", async ({ page }) => {
   await ready(page);
   await openSettings(page);
+  await page.getByTestId("settings-section-workspace").click();
   const heading = page.getByRole("heading", { name: "Storage" });
   await heading.scrollIntoViewIfNeeded();
   await expect(heading).toBeVisible();
@@ -495,6 +504,7 @@ test("sort control flips the file order label", async ({ page }) => {
 test("settings includes the thrusters control", async ({ page }) => {
   await ready(page);
   await openSettings(page);
+  await page.getByTestId("settings-section-sharing").click();
   const egg = page.getByRole("switch", { name: "fire thrusters?" });
   await egg.scrollIntoViewIfNeeded();
   await expect(egg).toBeVisible();
@@ -565,6 +575,7 @@ test("session badge shows the confidential floor", async ({ page }) => {
 test("settings stores an exclusion rule and removes it", async ({ page }) => {
   await ready(page);
   await openSettings(page);
+  await page.getByTestId("settings-section-agents").click();
   const panel = page.locator("[data-testid='exclusion-rules']");
   await panel.scrollIntoViewIfNeeded();
   for (const decision of ["allow", "ask", "deny"] as const) {
@@ -584,6 +595,7 @@ test("settings stores an exclusion rule and removes it", async ({ page }) => {
 test("presidio setting turns off and back on", async ({ page }) => {
   await ready(page);
   await openSettings(page);
+  await page.getByTestId("settings-section-agents").click();
   const setting = page.locator("[data-testid='presidio-setting']");
   await setting.scrollIntoViewIfNeeded();
   await setting.getByRole("button", { name: "Turn off" }).click();
@@ -624,6 +636,7 @@ test("public write always-allow can be narrowed to this workspace", async ({ pag
   await dialog.getByRole("button", { name: "Always allow" }).click();
   await expect(dialog).toHaveCount(0);
   await openSettings(page);
+  await page.getByTestId("settings-section-agents").click();
   const setting = page.locator("[data-testid='presidio-setting']");
   await setting.scrollIntoViewIfNeeded();
   const rule = setting.locator("[data-scope='global']");

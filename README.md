@@ -38,6 +38,9 @@ and nothing leaves unless you send it.
 - **Product profiles** — Workbench, Coder, Scientist, Engineer and
   Assistant. The product glyph in the top left switches profile and opens
   profile Settings. [`docs/product-profiles.md`](docs/product-profiles.md).
+  The main Settings dialog lists Models, Voice, Agents and tools,
+  Workspace, and Sharing and history on the left, and shows the
+  chosen section on the right. A profile can still hide a section.
 - **Custom tabs** — describe the view you want and an agent builds it
   just-in-time over your own data. Pin the keepers (globally or per
   workspace); throw the rest away.

@@ -236,14 +236,12 @@ export default function App() {
   const [graphReloadTick, setGraphReloadTick] = useState(0);
   const [selection, setSelectionLocal] = useState<Selection | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsFocus, setSettingsFocus] = useState<string | null>(null);
   useEffect(() => {
     const onOpen = (ev: Event) => {
       setSettingsOpen(true);
-      const section = (ev as CustomEvent<{ section?: string }>).detail?.section;
-      if (section !== "permissions") return;
-      window.setTimeout(() => {
-        document.getElementById("sy-permissions")?.scrollIntoView({ block: "start" });
-      }, 60);
+      const section = (ev as CustomEvent<{ section?: string }>).detail?.section ?? null;
+      setSettingsFocus(section);
     };
     window.addEventListener("sy:open-settings", onOpen);
     return () => window.removeEventListener("sy:open-settings", onOpen);
@@ -3483,7 +3481,8 @@ export default function App() {
         )}
         <SettingsModal
           open={settingsOpen}
-          onClose={() => setSettingsOpen(false)}
+          focusSection={settingsFocus}
+          onClose={() => { setSettingsOpen(false); setSettingsFocus(null); }}
           onQuit={requestQuit}
           onRestart={requestRestart}
           onUpdate={requestUpdate}
