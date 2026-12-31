@@ -653,9 +653,6 @@ export default function ProductSettingsModal({
                 />
               </label>
             </section>
-            <p className="sy-ps-status" data-testid="product-save-status">
-              {status === "saving" ? "Saving…" : status === "saved" ? "Saved" : ""}
-            </p>
           </div>
         </div>
         <div className="sy-ps-foot sy-confirm-actions">
@@ -667,6 +664,9 @@ export default function ProductSettingsModal({
           >
             Undo
           </button>
+          <p className="sy-ps-status" data-testid="product-save-status">
+            {status === "saving" ? "Saving…" : status === "saved" ? "Saved" : ""}
+          </p>
           <div className="sy-ps-foot-right">
             {warnPeers ? (
               <>

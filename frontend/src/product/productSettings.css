@@ -46,7 +46,13 @@
 }
 .sy-ps-lock, .sy-ps-warn { border: 1px solid var(--line); background: var(--bg-elev); }
 .sy-ps-error { color: var(--err); padding-left: 0; }
-.sy-ps-status { color: var(--text-muted); font-size: 12px; padding: 0; margin-top: 8px; }
+.sy-ps-status {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin: 0;
+  padding: 0;
+  min-width: 3.5em;
+}
 .sy-ps-split {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
@@ -116,12 +122,16 @@
 .sy-ps-restore-reason { color: var(--text-muted); font-size: 12px; }
 .sy-ps-foot {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   padding: 12px 22px 14px;
   border-top: 1px solid var(--line);
   background: var(--bg-modal);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
 }
 .sy-ps-foot-right { display: flex; gap: 8px; margin-left: auto; }
 .sy-ps-primary {

@@ -250,10 +250,13 @@ html body {
   flex: 0 0 auto;
   position: sticky;
   bottom: 0;
-  margin: 8px -18px -12px;
-  padding: 10px 18px 12px;
+  margin: 0;
+  padding: 12px 22px 14px;
   background: var(--bg-modal);
   border-top: 1px solid var(--line);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
 }
 .sy-product-field, .sy-product-check { display: flex; flex-direction: column; gap: 2px; margin: 4px 0; }
 .sy-product-check { flex-direction: row; align-items: center; gap: 8px; }

@@ -225,6 +225,41 @@ test("settings actions stay inside a 1440x900 viewport", async ({ page }) => {
   expect(box!.width).toBeLessThanOrEqual(920);
 });
 
+test("open catalog does not overflow horizontally at 1440x900", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openSettings(page);
+  const metrics = await page.getByTestId("product-settings-modal").evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(metrics.scrollWidth).toBe(metrics.clientWidth);
+  const foot = await page.locator(".sy-ps-foot").evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+    width: el.getBoundingClientRect().width,
+  }));
+  expect(foot.scrollWidth).toBeLessThanOrEqual(foot.clientWidth);
+  expect(foot.width).toBeLessThanOrEqual(metrics.clientWidth + 0.5);
+});
+
+test("Saved stays inside the modal after a live Display name edit", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openSettings(page);
+  await page.getByTestId("product-display-name").fill("Bench");
+  const status = page.getByTestId("product-save-status");
+  await expect(status).toHaveText("Saved");
+  const modal = await page.getByTestId("product-settings-modal").boundingBox();
+  const saved = await status.boundingBox();
+  expect(modal).toBeTruthy();
+  expect(saved).toBeTruthy();
+  expect(saved!.y).toBeGreaterThanOrEqual(modal!.y - 0.5);
+  expect(saved!.y + saved!.height).toBeLessThanOrEqual(modal!.y + modal!.height + 0.5);
+  expect(saved!.x).toBeGreaterThanOrEqual(modal!.x - 0.5);
+  expect(saved!.x + saved!.width).toBeLessThanOrEqual(modal!.x + modal!.width + 0.5);
+});
+
 test("switching to Coder opens that profile landing tab", async ({ page }) => {
   await fetch(`${BASE}/api/product/select`, {
     method: "POST",
@@ -235,7 +270,7 @@ test("switching to Coder opens that profile landing tab", async ({ page }) => {
   await page.getByTestId("product-glyph").click();
   await page.getByRole("option", { name: "Coder" }).click();
   await expect(page.getByTestId("product-brand")).toContainText("Coder");
-  await expect(page.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Live Preview" })).toHaveAttribute("aria-selected", "true");
 });
 
 test("global save warns Yes/No when a workspace is Workspace-scoped", async ({ page }) => {

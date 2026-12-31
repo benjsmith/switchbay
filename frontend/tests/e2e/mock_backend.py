@@ -193,10 +193,17 @@ _PRODUCTS = {
         "id": "coding", "display_name": "Coder",
         "color": {"light": "#2b6f9e", "dark": "#7eb6dc"},
         "glyph_svg": _shipped_glyph("coding"),
-        "defaults": {"ui_mode": "power", "ui_mode_lock": False, "graph": False, "landing_tab": "agents"},
-        "tabs": {"show": ["overview", "live-preview", "projects", "agents"], "hide": ["graph"]},
-        "desks": {"emphasize": ["code", "auto"], "hide": []},
+        "defaults": {
+            "ui_mode": "power", "ui_mode_lock": False, "wiki": False,
+            "graph": False, "landing_tab": "live-preview", "sharing_emphasis": True,
+        },
+        "tabs": {
+            "show": ["overview", "live-preview", "projects", "agents", "editor"],
+            "hide": ["graph", "table", "spreadsheet", "plot", "sketch", "library"],
+        },
+        "desks": {"emphasize": ["code", "auto", "research"], "hide": []},
         "settings": {"hide": []},
+        "curator_guidance": "This workspace is a coding session. A companion project wiki, when enabled, holds the institutional why rather than commit metrics.",
     },
     "science": {
         "id": "science", "display_name": "Scientist",
