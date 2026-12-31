@@ -23,6 +23,7 @@ from switchbay import (
     meta_ontology_seed,
     modestore,
     product_files,
+    workspaces,
     product_load,
     product_resolve,
     product_schema,
@@ -63,6 +64,9 @@ def public_product(workspace: Path) -> dict[str, Any]:
         and "graph" not in ((resolved.get("tabs") or {}).get("hide") or []),
         "landing_tab": (resolved.get("defaults") or {}).get("landing_tab"),
         "ui_mode_lock": bool((resolved.get("defaults") or {}).get("ui_mode_lock")),
+        "preset": ident in product_schema.PRESET_IDS,
+        "restore_defaults": _editable_definition(product_schema.fill_defaults(_defaults_definition(ident))),
+        "at_defaults": _matches_defaults(resolved, ident),
     }
 
 
@@ -118,25 +122,11 @@ async def handle_product_save(request: web.Request) -> web.Response:
     except ValueError as exc:
         return web.json_response({"error": str(exc)}, status=400)
     parsed.pop("id", None)
-    if scope == "workspace":
-        product_select.write_workspace_selection(
-            workspace, ident, scope="workspace", overrides=parsed,
-        )
-        await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
-        return web.json_response(public_product(workspace))
-
-    peers = product_select.workspace_scoped_peers(ident)
-    confirm = body.get("move_workspace_scoped")
-    if peers and confirm is None:
-        return web.json_response({
-            "warning": "workspace_scoped",
-            "workspaces": peers,
-            "product": public_product(workspace),
-        })
-    _write_global_overlay(ident, parsed)
-    if peers and confirm is True:
-        product_select.move_peers_to_global(ident)
-    product_select.write_workspace_selection(workspace, ident, scope="global")
+    warning = _apply_definition(workspace, ident, scope, parsed, body.get("move_workspace_scoped"))
+    if warning is not None:
+        return web.json_response(warning)
+    if (parsed.get("defaults") or {}).get("wiki") is True:
+        meta_ontology_seed.offer_after_explicit_action(workspace)
     await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
     return web.json_response(public_product(workspace))
 
@@ -196,6 +186,9 @@ async def handle_product_create(request: web.Request) -> web.Response:
     try:
         product_files.write_json(json_path, payload)
         written.append(json_path)
+        created_path = _created_baseline_path(ident)
+        product_files.write_json(created_path, payload)
+        written.append(created_path)
         if svg:
             product_files.write_text(svg_path, svg)
             written.append(svg_path)
@@ -207,6 +200,84 @@ async def handle_product_create(request: web.Request) -> web.Response:
         _rollback_created(written)
         raise
     meta_ontology_seed.offer_after_explicit_action(workspace)
+    await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
+    return web.json_response(public_product(workspace))
+
+
+async def handle_product_restore(request: web.Request) -> web.Response:
+    workspace: Path = request.app["workspace"]
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "invalid json"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "object required"}, status=400)
+    if product_load.admin_lock():
+        return web.json_response(
+            {"error": "the organisation set the product profile"}, status=403,
+        )
+    ident = product_select.selected_id(workspace)
+    scope = str(body.get("scope") or product_select.selected_scope(workspace)).strip().lower()
+    if scope not in product_schema.SCOPES:
+        return web.json_response({"error": "scope must be workspace or global"}, status=400)
+    baseline = _defaults_definition(ident)
+    parsed = product_schema.parse_definition({**baseline, "id": ident}, source="restore")
+    parsed.pop("id", None)
+    warning = _apply_definition(workspace, ident, scope, parsed, body.get("move_workspace_scoped"))
+    if warning is not None:
+        return web.json_response(warning)
+    if scope == "global" and ident in product_schema.PRESET_IDS:
+        overlay = product_files.user_products_dir() / f"{ident}.json"
+        if overlay.is_file():
+            overlay.unlink()
+    await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
+    return web.json_response(public_product(workspace))
+
+
+async def handle_product_delete(request: web.Request) -> web.Response:
+    workspace: Path = request.app["workspace"]
+    try:
+        body = await request.json()
+    except json.JSONDecodeError:
+        return web.json_response({"error": "invalid json"}, status=400)
+    if product_load.admin_lock():
+        return web.json_response(
+            {"error": "the organisation set the product profile"}, status=403,
+        )
+    ident = product_schema.valid_id((body or {}).get("id"))
+    if ident is None:
+        return web.json_response({"error": "id required"}, status=400)
+    if ident in product_schema.PRESET_IDS:
+        return web.json_response({"error": "preset profiles cannot be deleted"}, status=400)
+    if ident not in product_load.list_available_ids():
+        return web.json_response({"error": f"unknown product profile: {ident}"}, status=400)
+    allow = product_load.admin_allow()
+    if allow is not None and ident not in allow:
+        return web.json_response(
+            {"error": "the organisation does not allow this profile"},
+            status=403,
+        )
+    folder = product_files.user_products_dir()
+    for path in (
+        folder / f"{ident}.json",
+        folder / f"{ident}.svg",
+        _created_baseline_path(ident),
+    ):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+    fallback = product_schema.DEFAULT_ID
+    if product_select.last_definition() == ident:
+        product_select.write_last_definition(fallback)
+    data = workspaces.load()
+    for raw in data.get("paths") or []:
+        path = Path(str(raw))
+        record = product_select.workspace_record(path)
+        if record and product_schema.valid_id(record.get("definition")) == ident:
+            product_select.write_workspace_selection(path, fallback, scope="global")
+    if product_select.selected_id(workspace) == ident:
+        product_select.write_workspace_selection(workspace, fallback, scope="global")
     await _daemon_ns._broadcast(request.app, _daemon_ns._hello_payload(request.app))
     return web.json_response(public_product(workspace))
 
@@ -235,6 +306,85 @@ async def handle_product_glyph(request: web.Request) -> web.Response:
         log.warning("glyph generation failed: %s", exc)
         return web.json_response({"error": "glyph generation failed"}, status=502)
     return web.json_response({"svg": svg, "rail": glyph_generate.rail_choice()})
+
+
+def _created_baseline_path(ident: str) -> Path:
+    return product_files.user_products_dir() / f"{ident}.created.json"
+
+
+def _defaults_definition(ident: str) -> dict[str, Any]:
+    if ident in product_schema.PRESET_IDS:
+        shipped = product_load.shipped_definition(ident)
+        return dict(shipped or {"id": ident})
+    stored = product_files.read_json(_created_baseline_path(ident))
+    if stored:
+        stored = dict(stored)
+        stored["id"] = ident
+        return stored
+    current = product_load.user_definition(ident) or {}
+    full = product_load.shipped_definition(product_schema.DEFAULT_ID) or {}
+    return {
+        "id": ident,
+        "display_name": current.get("display_name") or ident,
+        "extends": "full",
+        "color": full.get("color") or {"light": "#2f9874", "dark": "#6be8b3"},
+        "glyph": current.get("glyph") or f"{ident}.svg",
+        "tabs": full.get("tabs"),
+        "desks": full.get("desks"),
+        "settings": full.get("settings"),
+        "defaults": full.get("defaults"),
+        "curator_guidance": "",
+        "ontology": "default",
+    }
+
+
+def _snapshot(defn: dict[str, Any]) -> dict[str, Any]:
+    filled = product_schema.fill_defaults(defn)
+    defaults = dict(filled.get("defaults") or {})
+    return {
+        "display_name": filled.get("display_name"),
+        "color": filled.get("color"),
+        "tabs_hide": sorted((filled.get("tabs") or {}).get("hide") or []),
+        "desks_hide": sorted((filled.get("desks") or {}).get("hide") or []),
+        "settings_hide": sorted((filled.get("settings") or {}).get("hide") or []),
+        "ui_mode": defaults.get("ui_mode"),
+        "ui_mode_lock": bool(defaults.get("ui_mode_lock")),
+        "wiki": defaults.get("wiki"),
+        "graph": defaults.get("graph") is not False,
+        "landing_tab": defaults.get("landing_tab") or None,
+        "sharing_emphasis": bool(defaults.get("sharing_emphasis")),
+        "curator_guidance": filled.get("curator_guidance") or "",
+    }
+
+
+def _matches_defaults(resolved: dict[str, Any], ident: str) -> bool:
+    return _snapshot(resolved) == _snapshot(_defaults_definition(ident))
+
+
+def _apply_definition(
+    workspace: Path,
+    ident: str,
+    scope: str,
+    parsed: dict[str, Any],
+    confirm: Any,
+) -> dict[str, Any] | None:
+    if scope == "workspace":
+        product_select.write_workspace_selection(
+            workspace, ident, scope="workspace", overrides=parsed,
+        )
+        return None
+    peers = product_select.workspace_scoped_peers(ident)
+    if peers and confirm is None:
+        return {
+            "warning": "workspace_scoped",
+            "workspaces": peers,
+            "product": public_product(workspace),
+        }
+    _write_global_overlay(ident, parsed)
+    if peers and confirm is True:
+        product_select.move_peers_to_global(ident)
+    product_select.write_workspace_selection(workspace, ident, scope="global")
+    return None
 
 
 def _editable_definition(resolved: dict[str, Any]) -> dict[str, Any]:

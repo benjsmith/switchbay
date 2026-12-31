@@ -77,6 +77,11 @@ test.afterAll(async () => {
 });
 
 test.afterEach(async () => {
+  await fetch(`${BASE}/api/e2e/seed`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reset_product: true }),
+  });
   await fetch(`${BASE}/api/product/select`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -190,14 +195,18 @@ test("settings modal opens over profile defaults", async ({ page }) => {
   await page.getByTestId("product-settings").click();
   const modal = page.getByTestId("product-settings-modal");
   await expect(modal).toBeVisible();
-  await expect(modal).toContainText("Graph on");
+  await expect(modal).toContainText("Tabs shown");
+  await expect(page.getByTestId("product-graph-toggle")).toBeVisible();
+  await expect(modal).not.toContainText("Graph on");
   await expect(page.getByTestId("product-wiki-default")).toBeVisible();
   await expect(page.getByTestId("product-wiki-default")).toHaveValue("unset");
   await page.getByTestId("product-wiki-default").selectOption("off");
   await expect(page.getByTestId("product-wiki-default")).toHaveValue("off");
+  await expect(page.getByTestId("product-save-status")).toHaveText("Saved");
   await expect(modal).toContainText("Live Preview");
   await expect(page.getByTestId("product-scope-workspace")).toBeVisible();
   await expect(page.getByTestId("product-scope-global")).toBeVisible();
+  await expect(page.getByTestId("product-restore-defaults")).toBeVisible();
 });
 
 test("settings actions stay inside a 1440x900 viewport", async ({ page }) => {
@@ -206,12 +215,49 @@ test("settings actions stay inside a 1440x900 viewport", async ({ page }) => {
   await page.getByTestId("product-glyph").click();
   await page.getByTestId("product-settings").click();
   await expect(page.getByTestId("product-settings-modal")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Cancel" })).toBeVisible();
-  await expect(page.getByTestId("product-settings-save")).toBeVisible();
-  await expectInsideViewport(page, "product-settings-save");
-  const cancel = await page.getByRole("button", { name: "Cancel" }).boundingBox();
-  expect(cancel).toBeTruthy();
-  expect(cancel!.y + cancel!.height).toBeLessThanOrEqual(900);
+  await expect(page.getByTestId("product-settings-close")).toBeVisible();
+  await expect(page.getByTestId("product-restore-defaults")).toBeVisible();
+  await expectInsideViewport(page, "product-settings-close");
+  await expectInsideViewport(page, "product-restore-defaults");
+  const box = await page.getByTestId("product-settings-modal").boundingBox();
+  expect(box).toBeTruthy();
+  expect(box!.width).toBeGreaterThan(700);
+  expect(box!.width).toBeLessThanOrEqual(920);
+});
+
+test("open catalog does not overflow horizontally at 1440x900", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openSettings(page);
+  const metrics = await page.getByTestId("product-settings-modal").evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(metrics.scrollWidth).toBe(metrics.clientWidth);
+  const foot = await page.locator(".sy-ps-foot").evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+    width: el.getBoundingClientRect().width,
+  }));
+  expect(foot.scrollWidth).toBeLessThanOrEqual(foot.clientWidth);
+  expect(foot.width).toBeLessThanOrEqual(metrics.clientWidth + 0.5);
+});
+
+test("Saved stays inside the modal after a live Display name edit", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openSettings(page);
+  await page.getByTestId("product-display-name").fill("Bench");
+  const status = page.getByTestId("product-save-status");
+  await expect(status).toHaveText("Saved");
+  const modal = await page.getByTestId("product-settings-modal").boundingBox();
+  const saved = await status.boundingBox();
+  expect(modal).toBeTruthy();
+  expect(saved).toBeTruthy();
+  expect(saved!.y).toBeGreaterThanOrEqual(modal!.y - 0.5);
+  expect(saved!.y + saved!.height).toBeLessThanOrEqual(modal!.y + modal!.height + 0.5);
+  expect(saved!.x).toBeGreaterThanOrEqual(modal!.x - 0.5);
+  expect(saved!.x + saved!.width).toBeLessThanOrEqual(modal!.x + modal!.width + 0.5);
 });
 
 test("switching to Coder opens that profile landing tab", async ({ page }) => {
@@ -224,7 +270,7 @@ test("switching to Coder opens that profile landing tab", async ({ page }) => {
   await page.getByTestId("product-glyph").click();
   await page.getByRole("option", { name: "Coder" }).click();
   await expect(page.getByTestId("product-brand")).toContainText("Coder");
-  await expect(page.getByRole("tab", { name: "Agents" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Live Preview" })).toHaveAttribute("aria-selected", "true");
 });
 
 test("global save warns Yes/No when a workspace is Workspace-scoped", async ({ page }) => {
@@ -234,10 +280,12 @@ test("global save warns Yes/No when a workspace is Workspace-scoped", async ({ p
   await expect(page.getByTestId("product-brand")).toContainText("Coder");
   await page.getByTestId("product-glyph").click();
   await page.getByTestId("product-settings").click();
+  await page.getByTestId("product-scope-workspace").click();
+  await expect(page.getByTestId("product-save-status")).toHaveText("Saved");
   await page.getByTestId("product-scope-global").click();
-  await page.getByTestId("product-settings-save").click();
   const warn = page.getByTestId("product-global-warning");
   await expect(warn).toBeVisible();
+  await expect(warn).toContainText("/tmp/switchbay-e2e-mock-ws");
   await expect(page.getByTestId("product-global-yes")).toBeVisible();
   await expect(page.getByTestId("product-global-no")).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -245,6 +293,7 @@ test("global save warns Yes/No when a workspace is Workspace-scoped", async ({ p
   await expectInsideViewport(page, "product-global-no");
   await page.getByTestId("product-global-no").click();
   await expect(warn).toHaveCount(0);
+  await expect(page.getByTestId("product-scope-workspace")).toHaveClass(/sy-ps-scope--on/);
 });
 
 test("Scientist hides Table and Live Preview", async ({ page }) => {
@@ -336,4 +385,119 @@ test("Assistant keeps Sharing available", async ({ page }) => {
   await openAssistant(page);
   await page.getByRole("button", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { name: "Sharing and history" })).toBeVisible();
+});
+
+async function openSettings(page: Page) {
+  await page.getByTestId("product-glyph").click();
+  await page.getByTestId("product-settings").click();
+  await expect(page.getByTestId("product-settings-modal")).toBeVisible();
+}
+
+test("live edit persists without Save and Workspace stays local", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openSettings(page);
+  await page.getByTestId("product-scope-workspace").click();
+  await expect(page.getByTestId("product-save-status")).toHaveText("Saved");
+  await page.getByTestId("product-display-name").fill("Bench");
+  await expect.poll(async () => {
+    const body = await (await fetch(`${BASE}/api/product`)).json() as { display_name: string };
+    return body.display_name;
+  }).toBe("Bench");
+  const body = await (await fetch(`${BASE}/api/product`)).json() as { display_name: string; scope: string };
+  expect(body.display_name).toBe("Bench");
+  expect(body.scope).toBe("workspace");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+});
+
+test("admin lock disables the catalog, restore, and live edits", async ({ page }) => {
+  await fetch(`${BASE}/api/e2e/seed`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ product_locked: true }),
+  });
+  await open(page, "power", "dark", 1280);
+  await openSettings(page);
+  await expect(page.getByTestId("product-lock-banner")).toBeVisible();
+  await expect(page.getByTestId("product-restore-defaults")).toBeDisabled();
+  await expect(page.getByTestId("product-restore-reason")).toContainText("organisation");
+  await expect(page.getByTestId("product-display-name")).toBeDisabled();
+  await expect(page.getByTestId("product-create-custom")).toBeDisabled();
+  await expect(page.getByTestId("product-scope-global")).toBeDisabled();
+});
+
+test("preset restore works in Workspace and Global, and undo reverses it", async ({ page }) => {
+  await fetch(`${BASE}/api/product/select`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "coding" }),
+  });
+  await open(page, "power", "light", 1440);
+  await openSettings(page);
+  await expect(page.getByTestId("product-restore-defaults")).toBeDisabled();
+  await page.getByTestId("product-scope-workspace").click();
+  await page.getByTestId("product-graph-toggle").check();
+  await expect(page.getByTestId("product-save-status")).toHaveText("Saved");
+  await expect(page.getByTestId("product-restore-defaults")).toBeEnabled();
+  await page.getByTestId("product-restore-defaults").click();
+  await expect(page.getByTestId("product-graph-toggle")).not.toBeChecked();
+  await page.getByTestId("product-undo").click();
+  await expect(page.getByTestId("product-graph-toggle")).toBeChecked();
+  await page.getByTestId("product-restore-defaults").click();
+  await page.getByTestId("product-scope-global").click();
+  await page.getByTestId("product-global-yes").click();
+  await page.getByTestId("product-graph-toggle").check();
+  await expect(page.getByTestId("product-save-status")).toHaveText("Saved");
+  await page.getByTestId("product-restore-defaults").click();
+  await expect(page.getByTestId("product-graph-toggle")).not.toBeChecked();
+  const body = await (await fetch(`${BASE}/api/product`)).json() as { scope: string; graph: boolean };
+  expect(body.scope).toBe("global");
+  expect(body.graph).toBe(false);
+});
+
+test("custom create, edit, restore, undo, and delete stay inside the modal", async ({ page }) => {
+  await open(page, "power", "dark", 1440);
+  await openSettings(page);
+  await page.getByTestId("product-create-custom").click();
+  await page.getByTestId("product-create-name").fill("Field notes");
+  await page.getByTestId("product-create-confirm").click();
+  await page.getByTestId("product-create-skip-glyph").click();
+  await expect(page.getByTestId("product-settings-modal")).toContainText("Field notes");
+  await expect(page.getByTestId("product-restore-defaults")).toBeDisabled();
+  await page.getByTestId("product-scope-workspace").click();
+  await page.getByTestId("product-display-name").fill("Field notes edited");
+  await expect(page.getByTestId("product-save-status")).toHaveText("Saved");
+  await page.getByTestId("product-restore-defaults").click();
+  await expect(page.getByTestId("product-display-name")).toHaveValue("Field notes");
+  await page.getByTestId("product-undo").click();
+  await expect(page.getByTestId("product-display-name")).toHaveValue("Field notes edited");
+  await page.getByTestId("product-scope-global").click();
+  await page.getByTestId("product-display-name").fill("Field notes global");
+  await expect(page.getByTestId("product-save-status")).toHaveText("Saved");
+  await page.getByTestId("product-restore-defaults").click();
+  await expect(page.getByTestId("product-display-name")).toHaveValue("Field notes");
+  await page.getByTestId("product-delete-custom").click();
+  await page.getByTestId("product-delete-yes").click();
+  await expect(page.getByTestId("product-brand")).toContainText("Workbench");
+});
+
+test("phone catalog uses a compact picker and keeps Restore defaults visible", async ({ page }) => {
+  await open(page, "power", "light", 390);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openSettings(page);
+  const sheet = page.getByTestId("product-settings-modal");
+  await sheet.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((anim) => anim.finished.catch(() => undefined)));
+  });
+  const box = await sheet.boundingBox();
+  expect(box!.width).toBeGreaterThanOrEqual(386);
+  expect(box!.height).toBeGreaterThanOrEqual(800);
+  await expect(page.getByTestId("product-phone-picker")).toBeVisible();
+  await expect(page.getByTestId("product-restore-defaults")).toBeVisible();
+  await expect(page.locator(".sy-ps-list")).toBeHidden();
+  await page.getByTestId("product-phone-picker").click();
+  await expect(page.locator(".sy-ps-list")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Coder" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to profile" }).click();
+  await expect(page.getByTestId("product-restore-defaults")).toBeVisible();
 });

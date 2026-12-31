@@ -240,9 +240,9 @@ test.describe("phone layout", () => {
     await productSheet.evaluate(async (el) => {
       await Promise.all(el.getAnimations().map((anim) => anim.finished.catch(() => undefined)));
     });
-    await expectTappable(page, productSheet.getByRole("button", { name: "Cancel", exact: true }), "Product Cancel");
-    await expectTappable(page, productSheet.getByRole("button", { name: "Save", exact: true }), "Product Save");
-    await productSheet.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expectTappable(page, productSheet.getByTestId("product-settings-close"), "Product Close");
+    await expectTappable(page, productSheet.getByTestId("product-restore-defaults"), "Restore defaults");
+    await productSheet.getByTestId("product-settings-close").click();
     await expect(productSheet).toBeHidden();
   });
 
