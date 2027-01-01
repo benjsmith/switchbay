@@ -1672,7 +1672,14 @@ def build_app(dist: pathlib.Path) -> web.Application:
         index = dist / "index.html"
         if not index.is_file():
             return web.Response(text="frontend dist missing", status=500)
-        return web.FileResponse(index)
+        resp = web.FileResponse(index)
+        resp.headers["Content-Security-Policy"] = (
+            "frame-src 'self' https://benjsmith.github.io "
+            "https://embed.diagrams.net http://127.0.0.1:* "
+            "http://localhost:* http://[::1]:*; "
+            "frame-ancestors 'none'"
+        )
+        return resp
 
     app.router.add_get("/api/health", handle_health)
     app.router.add_post("/api/e2e/seed", handle_e2e_seed)

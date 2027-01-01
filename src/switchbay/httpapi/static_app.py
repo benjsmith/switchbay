@@ -84,7 +84,8 @@ async def _serve_static(path: Path) -> web.Response:
         resp.headers["Content-Security-Policy"] = (
             "frame-src 'self' https://benjsmith.github.io "
             "https://embed.diagrams.net http://127.0.0.1:* "
-            "http://localhost:* http://[::1]:*"
+            "http://localhost:* http://[::1]:*; "
+            "frame-ancestors 'none'"
         )
     elif path.parent.name == "assets":
         # Content-hashed filenames → safe to cache forever.
@@ -103,7 +104,10 @@ def _frontend_missing_response() -> web.Response:
         text=_daemon_ns._FRONTEND_MISSING_HTML,
         status=503,
         content_type="text/html",
-        headers={"Cache-Control": "no-store, must-revalidate"},
+        headers={
+            "Cache-Control": "no-store, must-revalidate",
+            "Content-Security-Policy": "frame-ancestors 'none'",
+        },
     )
 
 async def handle_spa(request: web.Request) -> web.StreamResponse:

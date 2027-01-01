@@ -67,6 +67,7 @@ export default function ThrustersTab() {
         ref={frameRef}
         className="sy-report-frame"
         title="Mars Hopper"
+        data-hopper-frame=""
         src={MARS_HOPPER_SRC}
         sandbox={MARS_HOPPER_SANDBOX}
         referrerPolicy="no-referrer"

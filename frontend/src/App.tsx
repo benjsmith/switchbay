@@ -2344,15 +2344,19 @@ export default function App() {
     // Library / Report iframes are sandboxed; [[wikilink]] clicks
     // postMessage {type:'sy-open-wiki', target} from the child.
     const onMsg = (ev: MessageEvent) => {
-      // Sandboxed report and library frames post from an opaque origin.
-      // Accept those only from a direct child iframe. The Hopper frame is
-      // cross-origin and must never open a wiki page.
-      if (ev.origin !== window.location.origin) {
+      // A same-origin wiki message is accepted only from this window.
+      // Sandboxed report and library frames post from an opaque origin;
+      // accept those only from a direct child iframe. The Hopper frame is
+      // marked and must never open a wiki page, including after it has
+      // navigated onto this app's origin.
+      if (ev.source === window) {
+        if (ev.origin !== window.location.origin) return;
+      } else {
         if (ev.origin !== "null" || !ev.source) return;
         let owned = false;
         for (const frame of document.querySelectorAll("iframe")) {
           if (frame.contentWindow !== ev.source) continue;
-          if (frame.title === "Mars Hopper") return;
+          if (frame.hasAttribute("data-hopper-frame")) return;
           owned = frame.hasAttribute("sandbox");
           break;
         }

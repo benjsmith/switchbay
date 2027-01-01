@@ -294,7 +294,7 @@ export function openHopper(context: vscode.ExtensionContext): void {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src https://benjsmith.github.io; style-src 'unsafe-inline'; script-src 'nonce-${hopperNonce}'" />
 <style>html,body,iframe{margin:0;height:100%;width:100%;border:0}</style>
 </head><body>
-<iframe id="hopper" src="${MARS_HOPPER_SRC}" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" allow=""></iframe>
+<iframe id="hopper" src="${MARS_HOPPER_SRC}" sandbox="allow-scripts" referrerpolicy="no-referrer" allow=""></iframe>
 <script nonce="${hopperNonce}">
 const frame = document.getElementById("hopper");
 const home = ${JSON.stringify(MARS_HOPPER_SRC)};

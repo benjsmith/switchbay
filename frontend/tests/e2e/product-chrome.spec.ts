@@ -668,7 +668,8 @@ async function openHopper(page: Page) {
   const frame = page.locator('iframe[title="Mars Hopper"]');
   await expect(frame).toBeVisible();
   await expect(frame).toHaveAttribute("src", "https://benjsmith.github.io/mars-hopper/");
-  await expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
+  await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+  await expect(frame).toHaveAttribute("data-hopper-frame", "");
   await expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
   const sandbox = (await frame.getAttribute("sandbox")) || "";
   expect(sandbox).not.toMatch(/allow-top-navigation|allow-popups|allow-forms|allow-modals|allow-downloads/);
@@ -737,6 +738,49 @@ test("Hopper frame navigation returns to the game", async ({ page }) => {
     "src",
     "https://benjsmith.github.io/mars-hopper/",
   );
+});
+
+test("Hopper frame on the app origin cannot read the parent or open a wiki page", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await openHopper(page);
+  await expect.poll(() => page.frames().some((frame) => frame.url().includes("/mars-hopper"))).toBe(true);
+  const hopper = page.frames().find((frame) => frame.url().includes("/mars-hopper"));
+  expect(hopper).toBeTruthy();
+  await hopper!.evaluate((origin) => {
+    location.href = origin + "/";
+  }, BASE);
+  await page.waitForTimeout(1200);
+  const framed = page.frames().find((frame) => frame !== page.mainFrame() && frame.url().startsWith(BASE));
+  if (framed) {
+    const readable = await framed.evaluate(() => {
+      try {
+        return Boolean(parent.document);
+      } catch {
+        return false;
+      }
+    }).catch(() => false);
+    expect(readable).toBe(false);
+    await framed.evaluate(() => {
+      parent.postMessage({ type: "sy-open-wiki", target: "hopper-app-origin-probe" }, "*");
+    }).catch(() => undefined);
+  }
+  await page.waitForTimeout(800);
+  await expect(page.getByText("No wiki page matches")).toHaveCount(0);
+  await expect(page.locator(".sy-toast")).toHaveCount(0);
+  const shell = await page.request.get(BASE + "/");
+  expect(shell.headers()["content-security-policy"] || "").toContain("frame-ancestors 'none'");
+});
+
+test("same-origin wiki message from a child frame is ignored", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.evaluate(() => {
+    const frame = document.createElement("iframe");
+    frame.srcdoc = "<script>parent.postMessage({type:'sy-open-wiki', target:'same-origin-probe'}, '*')</script>";
+    document.body.appendChild(frame);
+  });
+  await page.waitForTimeout(800);
+  await expect(page.getByText("No wiki page matches")).toHaveCount(0);
+  await expect(page.locator(".sy-toast")).toHaveCount(0);
 });
 
 test("Settings CSP blocks framing another origin", async ({ page }) => {

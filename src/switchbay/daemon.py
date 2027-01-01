@@ -2033,6 +2033,29 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     app.on_startup.append(_start_project_kg_health)
     app.on_cleanup.append(_stop_project_kg_health)
 
+    async def _stop_background_loops(_app: web.Application) -> None:
+        # These loops wait forever. Leaving them pending keeps the event
+        # loop alive through test teardown, and on Windows that wait can
+        # stall the suite until the runner interrupts pytest.
+        for key in (
+            "conv_writer_task",
+            "_schedule_task",
+            "_power_task",
+            "_seed_graph_task",
+            "workspace_hydrate_task",
+            "workspace_hydrate_prev_task",
+        ):
+            task = _app.get(key)
+            if task is None:
+                continue
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+
+    app.on_cleanup.append(_stop_background_loops)
+
     async def _stop_power(_app: web.Application) -> None:
         t = _app.get("_power_task")
         if t:
