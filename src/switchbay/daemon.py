@@ -748,8 +748,6 @@ from .httpapi.worksheets import (
 )
 
 from .httpapi.easter import (
-    _mars_hopper_dir,
-    handle_mars_hopper_asset,
     handle_thrusters_get,
     handle_thrusters_post,
     handle_thrusters_close,
@@ -1259,20 +1257,6 @@ _PROPOSAL_REVIEW_SYS = (
 )
 
 
-_MARS_HOPPER_FILES: dict[str, str] = {
-    "": "index.html",
-    "index.html": "index.html",
-    "game.js": "game.js",
-    "style.css": "style.css",
-}
-_MARS_HOPPER_CT: dict[str, str] = {
-    # aiohttp forbids "charset=" inside content_type — use charset= kwarg.
-    "index.html": "text/html",
-    "game.js": "application/javascript",
-    "style.css": "text/css",
-}
-
-
 # Serve the built single-page frontend so the always-on daemon is the
 # one origin the user installs the PWA from (no vite in production).
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -1702,10 +1686,7 @@ def build_app(workspace: Path, *, tailscale: object | None = None) -> web.Applic
     _register_federation_http(app)
     app.router.add_get("/api/walkthrough/status", handle_walkthrough_status)
     app.router.add_post("/api/walkthrough/done", handle_walkthrough_done)
-    # Mars Hopper easter egg (vendored static game — not GitHub Pages)
-    app.router.add_get("/api/easter/mars-hopper", handle_mars_hopper_asset)
-    app.router.add_get(
-        "/api/easter/mars-hopper/{name}", handle_mars_hopper_asset)
+    # Mars Hopper easter egg. The tab frames the public GitHub Pages game.
     app.router.add_get("/api/easter/thrusters", handle_thrusters_get)
     app.router.add_post("/api/easter/thrusters", handle_thrusters_post)
     app.router.add_post("/api/easter/thrusters/close", handle_thrusters_close)

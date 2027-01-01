@@ -1,12 +1,11 @@
-"""Mars Hopper easter egg: thrusters tab lifecycle + asset allowlist."""
+"""Mars Hopper easter egg: thrusters tab lifecycle."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from switchbay import modestore, tabstore
-from switchbay.daemon import _mars_hopper_dir, _MARS_HOPPER_FILES
+from switchbay import modestore, tabstore, tools
 
 
 def _kinds(ws: Path) -> list[str]:
@@ -42,17 +41,12 @@ def test_hidden_from_user_tabs_list(tmp_path: Path) -> None:
     assert all(t.get("kind") != "thrusters" for t in listed)
 
 
-def test_assets_bundled_and_allowlisted() -> None:
-    root = _mars_hopper_dir()
-    assert (root / "index.html").is_file()
-    assert (root / "game.js").is_file()
-    assert (root / "style.css").is_file()
-    # Only these names are servable — no path traversal surface.
-    assert set(_MARS_HOPPER_FILES.values()) == {
-        "index.html", "game.js", "style.css",
-    }
-    # HTML must not pull third-party scripts/fonts (GH Pages / CDN).
-    html = (root / "index.html").read_text(encoding="utf-8")
-    assert "googleapis" not in html
-    assert "http://" not in html
-    assert "https://" not in html
+def test_hidden_from_agent_ui_state(tmp_path: Path) -> None:
+    (tmp_path / "wiki").mkdir()
+    tabstore.add_thrusters_tab(tmp_path)
+    out = tools.execute("ui_state", tmp_path, {})
+    assert isinstance(out, dict)
+    assert all(t.get("kind") != "thrusters" for t in out["tabs"])
+    assert all(t.get("title") != "Hopper" for t in out["tabs"])
+    opened = tools.execute("open_tab", tmp_path, {"tab": "Hopper"})
+    assert isinstance(opened, dict) and opened.get("ok") is False

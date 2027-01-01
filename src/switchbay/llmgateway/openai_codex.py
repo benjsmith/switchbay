@@ -62,7 +62,7 @@ PROVIDER = {
     "auth_help": (
         "Install the codex CLI (https://github.com/openai/codex) and "
         "sign in with your ChatGPT Plus/Pro subscription (`codex login`). "
-        "Once signed in, switchbay reuses that login — no API key stored."
+        "Once signed in, Switch Bay reuses that login. No API key is stored."
     ),
     "model_suggestions": [
         # Preview fallbacks; live list_models() overrides these from

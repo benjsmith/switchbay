@@ -119,9 +119,8 @@ export default function LocalVoicePanel({
     <section className="sy-settings-section" id="sy-settings-voice-panel">
       <h3 className="sy-settings-h">Local voice</h3>
       <p className="sy-settings-blurb">
-        On-device listening and speaking. Models stay in the machine state
-        folder. Auto uses native Grok Voice when that path is available,
-        then local models, then the browser.
+        Listening and speaking for voice chat. Auto uses Grok Voice when
+        that is available, then local models, then the browser.
       </p>
       <div className="sy-settings-fields">
         <label className="sy-settings-field" htmlFor="sy-voice-engine">

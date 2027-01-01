@@ -250,6 +250,7 @@ export default function App() {
   // switches the whole app to a "stopped" overlay and halts reconnects.
   const [stopped, setStopped] = useState<{ reason?: string } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [helpTopic, setHelpTopic] = useState<string | null>(null);
   const [walkthroughOpen, setWalkthroughOpen] = useState(false);
   const walkthroughAutoTriedRef = useRef(false);
   // False until we know the first-install tour is neither pending nor
@@ -2962,10 +2963,19 @@ export default function App() {
         switchToKindRef.current?.("markdown");
       })();
     };
+    const onOpenHelp = (event: Event) => {
+      const topic = String(
+        (event as CustomEvent<{ topic?: string }>).detail?.topic || "",
+      ).trim();
+      setHelpTopic(topic || null);
+      setHelpOpen(true);
+    };
     window.addEventListener("sy:settings-more-info", onMore);
+    window.addEventListener("sy:open-help", onOpenHelp);
     window.addEventListener("sy:open-prompts-file", onOpenPrompts);
     return () => {
       window.removeEventListener("sy:settings-more-info", onMore);
+      window.removeEventListener("sy:open-help", onOpenHelp);
       window.removeEventListener("sy:open-prompts-file", onOpenPrompts);
     };
   }, [onNewThread, onSubmit, setSelection]);
@@ -3339,7 +3349,7 @@ export default function App() {
             loadingOlder={loadingOlder}
             onLoadOlder={onLoadOlder}
             onOpenSettings={() => setSettingsOpen(true)}
-            onOpenHelp={() => setHelpOpen(true)}
+            onOpenHelp={() => { setHelpTopic(null); setHelpOpen(true); }}
             onReset={onReset}
             otherPerms={otherPerms}
             pinnedAction={noWikiAction}
@@ -3384,7 +3394,7 @@ export default function App() {
               product={product}
               onProduct={applyProduct}
               onOpenSettings={() => setSettingsOpen(true)}
-              onOpenHelp={() => setHelpOpen(true)}
+              onOpenHelp={() => { setHelpTopic(null); setHelpOpen(true); }}
             />
           }
           sidebar={
@@ -3488,7 +3498,7 @@ export default function App() {
           onUpdate={requestUpdate}
           hiddenGroups={product.settings_hide ?? product.settings?.hide ?? []}
         />
-        <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+        <HelpModal open={helpOpen} topic={helpTopic} onClose={() => { setHelpOpen(false); setHelpTopic(null); }} />
         <UploadVaultDialog />
         <PublicWriteDialog />
         {!popoutBind && <Walkthrough
@@ -3516,7 +3526,7 @@ export default function App() {
           graphError={graphError}
           ready={walkthroughSettled && !walkthroughOpen}
           onOpenSettings={() => setSettingsOpen(true)}
-          onOpenHelp={() => setHelpOpen(true)}
+          onOpenHelp={() => { setHelpTopic(null); setHelpOpen(true); }}
         />
         )}
         {!popoutBind && <CommandPalette

@@ -81,6 +81,11 @@ async def _serve_static(path: Path) -> web.Response:
     name = path.name.lower()
     if name.endswith(".html"):
         resp.headers["Cache-Control"] = "no-store, must-revalidate"
+        resp.headers["Content-Security-Policy"] = (
+            "frame-src 'self' https://benjsmith.github.io "
+            "https://embed.diagrams.net http://127.0.0.1:* "
+            "http://localhost:* http://[::1]:*"
+        )
     elif path.parent.name == "assets":
         # Content-hashed filenames → safe to cache forever.
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"

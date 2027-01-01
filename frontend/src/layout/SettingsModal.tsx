@@ -7,7 +7,7 @@ import { getFocusedThreadId } from "../lib/focusedThread";
 import { ExclusionRules, PresidioSetting } from "./LeakageControls";
 import LocalVoicePanel from "./LocalVoicePanel";
 import ThreadSyncSettings from "./ThreadSyncSettings";
-import SettingsMoreInfo from "./SettingsMoreInfo";
+import SettingsMoreInfo, { SettingsAdvanced, SettingsSectionLead } from "./SettingsMoreInfo";
 import "./settingsCatalog.css";
 import OrchModelAllowlist from "../widgets/agents/OrchModelAllowlist";
 import { refreshEmbedSettings } from "../widgets/embed/useProxiedSkillEmbeds";
@@ -34,6 +34,12 @@ type ProviderInfo = {
   binary?: string;
   auth_help?: string;
 };
+
+/** Access label on an LLM provider card. Model ids stay off this line. */
+function providerAccessLabel(category: string): string {
+  if (category === "byok") return "API key";
+  return category;
+}
 
 /** Models available for a ladder rung's provider select. */
 function modelsForProvider(p: ProviderInfo | undefined): string[] {
@@ -334,27 +340,27 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
         <div className="sy-settings-catalog-head">
           <div id="sy-settings-title" className="sy-confirm-title">Settings</div>
           <p className="sy-settings-lead">
-            Models, voice, agents, and this workspace. Jump to a group, or
-            scroll. Admin policy still hides or locks panels your organisation
-            turned off.
+            Choose a section. Changes apply as you make them.
+            Your organisation can still hide or lock some panels.
           </p>
           {!info && <p>Loading…</p>}
           {info && !info.keychain_available && (
             <p style={{ color: "var(--type-fact)" }}>
-              OS keychain unavailable ({info.keychain_backend}). API keys cannot be persisted on
-              this machine. Set <code>ANTHROPIC_API_KEY</code> in the daemon's environment as a
-              workaround.
+              This computer cannot store secrets in the system keychain
+              ({info.keychain_backend}). API keys cannot be saved here.
+              Set <code>ANTHROPIC_API_KEY</code> in the environment that
+              starts Switch Bay if you need a key anyway.
             </p>
           )}
           {info && info.keychain_available && (
             <p className="sy-settings-keychain">
-              Keys stored in: <code>{info.keychain_backend}</code>. Plaintext is never written
-              to disk.
+              Keys are stored in <code>{info.keychain_backend}</code>.
+              They are not written to disk as plain text.
             </p>
           )}
           {info?.policy?.profile === "enterprise" && (
             <p className="sy-settings-keychain">
-              Managed by your organisation. Provider list and some
+              Managed by your organisation. The provider list and some
               Settings panels are locked by admin policy
               {info.policy.source ? <> (<code>{info.policy.source}</code>)</> : null}.
             </p>
@@ -390,10 +396,13 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           </button>
           <div hidden={section !== "models"}>
           <h2 className="sy-settings-group" id="sy-settings-models">Models</h2>
-          <h3 className="sy-settings-h3">LLM providers</h3>
+          <SettingsSectionLead>
+            Connect the model Switch Bay uses for chat, or run one on this computer.
+          </SettingsSectionLead>
+          <h3 className="sy-settings-h3">Chat models</h3>
           <p className="sy-settings-blurb">
-            Cloud and subscription backends for rail chat. Local servers
-            (llama.cpp, MLX, Ollama) live under Local agent model.
+            Sign in to a subscription, or save an API key. Local servers
+            are listed under Local models.
           </p>
           {/* Local backends (llama.cpp / MLX / Ollama) live only in the
               Local agent model section below — hide their provider cards
@@ -415,8 +424,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
                 <div className="sy-settings-provider-head">
                   <span className="sy-settings-provider-label">{p.label}</span>
                   <span className="sy-settings-provider-meta">
-                    {p.category}
-                    {` · ${p.default_model}`}
+                    {providerAccessLabel(p.category)}
                   </span>
                   {isDefault && (
                     <span className="sy-settings-badge sy-settings-badge--default">
@@ -425,7 +433,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
                   )}
                   {p.has_key ? (
                     <span className="sy-settings-badge sy-settings-badge--ok">
-                      {isKeyless ? "available" : "key set"}
+                      ready
                     </span>
                   ) : (
                     <span className="sy-settings-badge">
@@ -445,8 +453,8 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
                       <div className="sy-settings-keyless-footer">
                         <p className="sy-settings-help">
                           {p.has_key
-                            ? "Signed in — subscription auth is reused; no API key stored."
-                            : "Browser sign-in. Needs an active Copilot subscription. Personal accounts: Sign in. Enterprise / EMU: Enterprise… first."}
+                            ? "Ready. Switch Bay reuses this GitHub sign-in. No API key is stored."
+                            : "Not ready. Sign in with GitHub. Needs an active Copilot subscription. Personal accounts: Sign in. Enterprise accounts: Enterprise… first."}
                         </p>
                         <button
                           type="button"
@@ -571,28 +579,28 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
             onClose={onClose}
             hfDownloads={feat(info, "hf_model_download")}
           />
-          <TaskModelsPanel open={open} providers={info?.providers ?? []} />
-          {feat(info, "media_generation") && (
-            <MediaPanel open={open} />
-          )}
+          <SettingsAdvanced>
+            <TaskModelsPanel open={open} providers={info?.providers ?? []} />
+            {feat(info, "media_generation") && (
+              <MediaPanel open={open} />
+            )}
+          </SettingsAdvanced>
           <SettingsMoreInfo section="models" onClose={onClose} />
           </div>
           {!hide.has("voice") && <div hidden={section !== "voice"}>
           <h2 className="sy-settings-group" id="sy-settings-voice">Voice</h2>
+          <SettingsSectionLead>
+            Choose how voice chat listens and speaks, and download local voice models if you want them on this computer.
+          </SettingsSectionLead>
           <LocalVoicePanel open={open} downloadAllowed={feat(info, "local_voice_download")} />
           <SettingsMoreInfo section="voice" onClose={onClose} />
           </div>}
           {!hide.has("agents") && <div hidden={section !== "agents"}>
           <h2 className="sy-settings-group" id="sy-settings-agents">Agents and tools</h2>
-          {!hide.has("pi") && (
-          <PiHarnessPanel
-            open={open}
-            info={info}
-            busy={busy}
-            setBusy={setBusy}
-            onRefresh={refresh}
-          />
-          )}
+          <SettingsSectionLead>
+            Control what the assistant may do, and which extra tools it can use.
+          </SettingsSectionLead>
+          <PermissionsPanel open={open} />
           <BrowserUsePanel
             open={open}
             info={info}
@@ -600,37 +608,57 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
             setBusy={setBusy}
             onRefresh={refresh}
           />
-          <OkstratrHarnessPanel open={open} />
           {!hide.has("packs") && <PacksPanel open={open} />}
-          {!hide.has("mcp") && feat(info, "user_mcp_servers") && (
-            <McpServersPanel open={open} />
-          )}
-          <UserTabsPanel open={open} />
-          <PermissionsPanel open={open} />
-          <OrchestrationPolicyPanel open={open} />
-          <AutoModelAllowlistPanel open={open} />
+          <SettingsAdvanced>
+            {!hide.has("pi") && (
+            <PiHarnessPanel
+              open={open}
+              info={info}
+              busy={busy}
+              setBusy={setBusy}
+              onRefresh={refresh}
+            />
+            )}
+            <OkstratrHarnessPanel open={open} />
+            {!hide.has("mcp") && feat(info, "user_mcp_servers") && (
+              <McpServersPanel open={open} />
+            )}
+            <UserTabsPanel open={open} />
+            <OrchestrationPolicyPanel open={open} />
+            <AutoModelAllowlistPanel open={open} />
+          </SettingsAdvanced>
           <SettingsMoreInfo section="agents" onClose={onClose} />
           </div>}
           {!hide.has("workspace") && <div hidden={section !== "workspace"}>
           <h2 className="sy-settings-group" id="sy-settings-workspace">Workspace</h2>
+          <SettingsSectionLead>
+            Set up this folder: the wiki, where new workspaces go, and which outside folders to watch.
+          </SettingsSectionLead>
+          <WorkspaceWikiPanel open={open} />
           <WorkspacesHomePanel open={open} />
           <CuratorPanel open={open} />
-          <StoragePanel open={open} />
-          <WorkspaceWikiPanel open={open} />
           <ExternalEditorPanel open={open} />
-          {!hide.has("wiki-health") && <WikiHealthPanel open={open} />}
           {feat(info, "watch_folders") && (
             <WatchFoldersPanel open={open} />
           )}
+          <SettingsAdvanced>
+            <StoragePanel open={open} />
+            {!hide.has("wiki-health") && <WikiHealthPanel open={open} />}
+          </SettingsAdvanced>
           <SettingsMoreInfo section="workspace" onClose={onClose} />
           </div>}
           {!hide.has("sharing") && <div hidden={section !== "sharing"}>
           <h2 className="sy-settings-group" id="sy-settings-sharing">Sharing and history</h2>
+          <SettingsSectionLead>
+            Share a thread with other people, or permanently delete old conversations.
+          </SettingsSectionLead>
           <ThreadSyncSettings open={open} onClose={onClose} />
-          {!hide.has("comms") && feat(info, "comms_streams") && (
-            <StreamsPanel open={open} />
-          )}
-          <HistoryPanel open={open} />
+          <SettingsAdvanced>
+            {!hide.has("comms") && feat(info, "comms_streams") && (
+              <StreamsPanel open={open} />
+            )}
+            <HistoryPanel open={open} />
+          </SettingsAdvanced>
           <ThrustersEgg open={open} onClose={onClose} />
           </div>}
         </div>
@@ -745,10 +773,9 @@ function TaskModelsPanel(props: { open: boolean; providers: ProviderInfo[] }) {
     <section className="sy-settings-packs">
       <h3 className="sy-settings-h3">Task models</h3>
       <p className="sy-settings-blurb">
-        Rail chat uses the picker. Auto assigns extra workers from other
-        keyed providers when independent evidence paths are worth buying,
-        and remembers outages (weekly limits, a local server that is
-        down) so it does not keep rediscovering a dead channel.
+        Chat uses the model picked in the chat header. Auto can hire
+        extra models from providers that are ready. A cheaper model can
+        handle tiny edits.
       </p>
       <MicroEditModelPanel open={props.open} providers={props.providers} picker={picker} />
     </section>
@@ -1004,10 +1031,9 @@ function McpServersPanel({ open }: { open: boolean }) {
     <section className="sy-settings-ladder">
       <h3 className="sy-settings-h3">MCP servers</h3>
       <p className="sy-settings-blurb">
-        Register extra <strong>MCP tool servers</strong> (a filesystem server, a
-        Linear server, a local script…). They&apos;re verified when you add them
-        and exposed to whichever agent CLI runs — Claude Code, Codex, Grok. Their
-        tools card in the rail before running, like any other tool.
+        Add extra tool servers, such as a filesystem server or a local
+        script. Switch Bay checks each server when you add it. The
+        assistant asks before using these tools.
       </p>
       <div className="sy-settings-ladder-rows">
         <div className="sy-settings-editrow" style={{ display: "flex", gap: 6 }}>
@@ -1298,11 +1324,9 @@ function PacksPanel({ open }: { open: boolean }) {
     <section className="sy-settings-packs">
       <h3 className="sy-settings-h3">Extension packs</h3>
       <p className="sy-settings-blurb">
-        Bundles of skills + tab kinds. Install from a
-        git URL (<code>git clone --depth 1</code>) or a local
-        directory. Workspace scope = <code>.workbench/packs/</code>;
-        user scope = <code>~/.config/switchbay/packs/</code>.
-        Workspace packs override user-global ones on name collision.
+        Packs add skills and tabs. Install one from a git URL or a
+        folder on this computer. A pack installed for this workspace
+        replaces a pack with the same name installed for every workspace.
       </p>
       <div className="sy-settings-packs-form">
         <input
@@ -1686,11 +1710,9 @@ function BrowserUsePanel({
     <section className="sy-settings-section">
       <h3 className="sy-settings-h">Local browser</h3>
       <p className="sy-settings-blurb">
-        Headless Chromium on this machine for the rail assistant, via
-        Playwright CLI {browser?.version ?? "1.65.1"}. The assistant
-        loads the <code>playwright-cli</code> skill and calls{" "}
-        <code>playwright_cli</code>. Off hides that skill and tool.
-        The install stays on disk.
+        Lets the assistant use a browser on this computer
+        (Playwright {browser?.version ?? "1.65.1"}). Turn this off to
+        hide that tool. The install stays on disk.
       </p>
       <div className="sy-settings-perm-row">
         <span>
@@ -1762,20 +1784,13 @@ function PiHarnessPanel({
 
   return (
     <section className="sy-settings-section">
-      <h3 className="sy-settings-h">Optional rail harness · Pi</h3>
+      <h3 className="sy-settings-h">Pi coding agent</h3>
       <p className="sy-settings-blurb">
-        Switch Bay <strong>rail / hire</strong> only — not the desk/agent
-        harness SSOT (that lives in{" "}
-        <em>Harness registry · okstratr</em> below). Turns on the{" "}
-        <code>pi</code> CLI for hired specialist nodes — same class as
-        Claude Code, Codex, or Grok Build. Switch Bay will not stack Pi on
-        top of a signed-in CLI: those keep using their own harness. Pi is
-        the alternative when a local model or an API key is doing the work
-        instead. The rail stays the chat and HTTP tool loop; Pi only runs
-        the hired package, then hands the result back. Install{" "}
-        <code>pi</code> yourself or set <code>SWITCHBAY_PI</code>. Not a
-        lockfile pin. Off by default: hired nodes use the rail until you
-        switch Pi on here.
+        Optional. Lets hired specialist jobs run through the Pi command-line
+        tool, similar to Claude Code or Codex. Leave this off unless Pi is
+        installed. Switch Bay will not start Pi on top of a subscription
+        app that is already signed in. Install <code>pi</code> yourself,
+        or set <code>SWITCHBAY_PI</code>.
       </p>
       <div className="sy-settings-perm-row">
         <span>
@@ -1960,14 +1975,11 @@ function OkstratrHarnessPanel({ open }: { open: boolean }) {
 
   return (
     <section className="sy-settings-packs">
-      <h3 className="sy-settings-h3">Harness registry · okstratr</h3>
+      <h3 className="sy-settings-h3">Desk agents</h3>
       <p className="sy-settings-blurb">
-        Desk / agent harness allowlist and model pools —{" "}
-        <strong>okstratr is the SSOT</strong> (<code>harnesses.toml</code>).
-        Switch Bay does not keep a second allowlist. Writes go through{" "}
-        <code>/api/okstratr/harness</code> (daemon thin client over{" "}
-        <code>/embed/okstratr/api/harness</code>). Hosted mode keeps okstratr
-        HTML settings off.
+        Choose which desk agents may run, and which models they may use.
+        This list is kept by okstratr, the desk runner. Switch Bay does
+        not keep a second copy.
       </p>
       {view === null ? (
         <p className="sy-settings-help">Loading registry…</p>
@@ -3434,10 +3446,10 @@ function LocalModelPanel({
 
   return (
     <section className="sy-settings-packs" ref={sectionRef}>
-      <h3 className="sy-settings-h3">Local agent model</h3>
+      <h3 className="sy-settings-h3">Local models</h3>
       <p className="sy-settings-blurb">
-        Run models on this machine (Switch Bay rail LLM — not okstratr desk SSOT) (~{ram} GB RAM). Pick a server type.
-        Installing pins CE curate workers to this local model.
+        Run a model on this computer ({ram} GB memory). Pick a server,
+        then start a model. Chat can use it after it is running.
       </p>
       {body.local_rung && (
         <p className="sy-settings-blurb">
@@ -3879,7 +3891,7 @@ function LocalModelPanel({
       {harness && (
         <details className="sy-harness">
           <summary className="sy-harness-summary">
-            Model harness (advanced)
+            Local model instructions
             <span className="sy-harness-meta">
               {harness.lines} lines · refines &gt; {harness.refine_lines}
             </span>
@@ -4528,17 +4540,16 @@ function StoragePanel({ open }: { open: boolean }) {
       </p>
 
       <h4 className="sy-settings-h4" style={{ marginTop: 22 }}>
-        Agents: okstratr observer
+        Agents tab view
       </h4>
       <p className="sy-settings-blurb">
-        When on, the Agents tab shows okstratr's own observer (served
-        under <code>/embed/okstratr</code>). When off, it shows Switch
-        Bay's built-in Agents dashboard. The Graph tab always uses
-        Curiosity Engine's viewer and isn't affected by this switch.
+        When on, the Agents tab shows the desk runner's own observer.
+        When off, it shows Switch Bay's built-in Agents dashboard.
+        The Graph tab is not affected.
       </p>
       <div className="sy-settings-perm-row">
         <span>
-          <strong>okstratr observer:</strong>{" "}
+          <strong>Desk observer:</strong>{" "}
           {settings.proxied_skill_embeds ? "on" : "off (built-in dashboard)"}
         </span>
         <span className="sy-spacer" />

@@ -136,6 +136,7 @@ test("settings opens on the providers dialog", async ({ page }) => {
 test("settings shows task models", async ({ page }) => {
   await ready(page);
   await openSettings(page);
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
   await expect(page.getByRole("heading", { name: "Task models" })).toBeVisible();
 });
 
@@ -143,6 +144,7 @@ test("settings shows mcp servers", async ({ page }) => {
   await ready(page);
   await openSettings(page);
   await page.getByTestId("settings-section-agents").click();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
   await expect(page.getByRole("heading", { name: "MCP servers" })).toBeVisible();
 });
 
@@ -157,6 +159,7 @@ test("settings shows user tabs", async ({ page }) => {
   await ready(page);
   await openSettings(page);
   await page.getByTestId("settings-section-agents").click();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
   await expect(page.getByRole("heading", { name: "User tabs" })).toBeVisible();
 });
 
@@ -167,7 +170,7 @@ test("settings shows the local browser control", async ({ page }) => {
   const heading = page.getByRole("heading", { name: "Local browser" });
   await heading.scrollIntoViewIfNeeded();
   await expect(heading).toBeVisible();
-  await expect(page.getByText(/Playwright CLI/)).toBeVisible();
+  await expect(page.getByText(/Playwright/)).toBeVisible();
 });
 
 test("local browser pill toggles and restores", async ({ page }) => {
@@ -222,6 +225,7 @@ test("settings shows storage", async ({ page }) => {
   await ready(page);
   await openSettings(page);
   await page.getByTestId("settings-section-workspace").click();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
   const heading = page.getByRole("heading", { name: "Storage" });
   await heading.scrollIntoViewIfNeeded();
   await expect(heading).toBeVisible();
@@ -230,7 +234,7 @@ test("settings shows storage", async ({ page }) => {
 test("settings shows the local agent model section", async ({ page }) => {
   await ready(page);
   await openSettings(page);
-  const heading = page.getByRole("heading", { name: "Local agent model" });
+  const heading = page.getByRole("heading", { name: "Local models" });
   await heading.scrollIntoViewIfNeeded();
   await expect(heading).toBeVisible();
 });
@@ -508,6 +512,13 @@ test("settings includes the thrusters control", async ({ page }) => {
   const egg = page.getByRole("switch", { name: "fire thrusters?" });
   await egg.scrollIntoViewIfNeeded();
   await expect(egg).toBeVisible();
+  await egg.click();
+  await expect(page.locator('iframe[title="Mars Hopper"]')).toHaveAttribute(
+    "src",
+    "https://benjsmith.github.io/mars-hopper/",
+  );
+  await page.locator(".sy-report-bar").getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.locator('iframe[title="Mars Hopper"]')).toHaveCount(0);
 });
 
 test("switching across the strip does not crash a tab", async ({ page }) => {

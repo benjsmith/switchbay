@@ -17,6 +17,7 @@ type VersionRow = {
 type Props = {
   open: boolean;
   onClose: () => void;
+  topic?: string | null;
 };
 
 function versionLine(row: VersionRow): string {
@@ -25,7 +26,7 @@ function versionLine(row: VersionRow): string {
   return `${row.label} installed`;
 }
 
-export default function HelpModal({ open, onClose }: Props) {
+export default function HelpModal({ open, onClose, topic = null }: Props) {
   const [versions, setVersions] = useState<VersionRow[] | null>(null);
 
   useEffect(() => {
@@ -50,6 +51,12 @@ export default function HelpModal({ open, onClose }: Props) {
       });
     return () => { cancelled = true; };
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !topic) return;
+    const node = document.getElementById(`sy-help-${topic}`);
+    node?.scrollIntoView({ block: "start" });
+  }, [open, topic]);
 
   if (!open) return null;
 
@@ -161,6 +168,49 @@ export default function HelpModal({ open, onClose }: Props) {
             pulling in related pages — to ground its answer, alongside the
             conversation-history recall. So you query the graph in plain language by
             just asking; the agent does the traversal (you don't write Cypher).
+          </p>
+
+          <h4 id="sy-help-models">Settings: Models</h4>
+          <p>
+            Open Settings and choose Models to connect a chat model.
+            Subscription apps such as Claude Code or GitHub Copilot need
+            their own sign-in. API providers need a key saved on this
+            machine. Local models run on this computer. After a provider
+            is ready, choose Make default on its card if chat should use it.
+            The model picker in the chat header can still switch models later.
+          </p>
+
+          <h4 id="sy-help-voice">Settings: Voice</h4>
+          <p>
+            Settings → Voice chooses how voice chat listens and speaks:
+            Auto, local models on this computer, the browser speech service,
+            or Grok Voice when an xAI key is saved. Download the local voice
+            models before choosing Local. Dictation only types into the box.
+          </p>
+
+          <h4 id="sy-help-agents">Settings: Agents and tools</h4>
+          <p>
+            Settings → Agents and tools controls what the assistant may do.
+            Permissions cover web search, browser use, and computer use.
+            Local browser lets the assistant use a browser on this computer.
+            Extension packs add tabs and skills. Advanced holds optional
+            extras such as extra tool servers and which models Auto may use.
+          </p>
+
+          <h4 id="sy-help-workspace">Settings: Workspace</h4>
+          <p>
+            Settings → Workspace covers this folder: the wiki, where new
+            workspaces are created, notes for the curator, an external
+            editor, and folders Switch Bay watches for new files. Storage
+            and wiki health sit under Advanced.
+          </p>
+
+          <h4 id="sy-help-sharing">Settings: Sharing and history</h4>
+          <p>
+            Settings → Sharing and history is where you set a sync server
+            before sharing a thread, and where you can permanently delete
+            old threads. See the thread sharing notes for what stays on
+            this machine.
           </p>
 
           <h4>Glossary</h4>

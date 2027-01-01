@@ -15,12 +15,8 @@ export function repoRoot(context: vscode.ExtensionContext): string {
   return context.extensionPath;
 }
 
-/** Mars Hopper assets: bundled in the VSIX, else the in-tree static/ copy. */
-export function hopperDir(context: vscode.ExtensionContext): string {
-  const bundled = path.join(context.extensionPath, "static", "mars-hopper");
-  if (fs.existsSync(path.join(bundled, "index.html"))) return bundled;
-  return path.join(repoRoot(context), "static", "mars-hopper");
-}
+/** Public Mars Hopper page. The VS Code webview frames this URL. */
+export const MARS_HOPPER_SRC = "https://benjsmith.github.io/mars-hopper/";
 
 export function pythonBin(repo: string): string {
   const configured = vscode.workspace.getConfiguration("switchbay").get<string>("pythonPath")?.trim();

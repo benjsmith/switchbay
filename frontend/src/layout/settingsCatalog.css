@@ -60,6 +60,22 @@
   max-width: 100%;
 }
 .sy-settings-catalog .sy-settings-group { margin-top: 8px; }
+.sy-settings-section-lead {
+  margin: 0 0 14px;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+.sy-settings-advanced {
+  margin: 18px 0 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.sy-settings-advanced > summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
 
 @media (max-width: 760px) {
   .sy-confirm.sy-settings.sy-settings-catalog {

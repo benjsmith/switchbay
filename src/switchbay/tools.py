@@ -371,6 +371,9 @@ def _visible_tabs(workspace: Path) -> list[dict[str, Any]]:
             continue
         if not tabstore.is_enabled(workspace, str(t.get("id") or "")):
             continue
+        # The Hopper easter egg is not an agent-facing tab.
+        if str(t.get("kind") or "") == "thrusters":
+            continue
         out.append({"id": str(t.get("id") or ""), "kind": str(t["kind"]),
                     "title": str(t.get("title") or t["kind"])})
     return out
@@ -395,7 +398,7 @@ def _ui_state(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
         "active": {
             "id": active.get("active_id"), "kind": active.get("active_kind"),
             "title": active.get("active_title"),
-        } if active.get("active_id") else None,
+        } if active.get("active_id") and active.get("active_kind") != "thrusters" else None,
         "mode": active.get("mode"),
         "as_of": active.get("updated_at"),
         "note": "Read-only. You cannot see the screen; this is the tab list "

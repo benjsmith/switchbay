@@ -43,6 +43,7 @@ STATE: dict[str, Any] = {
     "admin_allows": True,
     "fail_save": False,
     "clients": set(),
+    "thrusters": False,
     "desk_max_live_workers": 8,
     # Curiosity Engine embed fixture: "absent" (no CE install) or "stub"
     # (a tiny fake CEEmbed under /embed/ce). graph_tab adds a Graph tab
@@ -169,6 +170,8 @@ def _tabs() -> list[dict[str, Any]]:
     tabs.append({"id": "table", "title": "Table", "kind": "duckdb", "source": "core"})
     tabs.append({"id": "overview", "title": "Overview", "kind": "overview", "source": "core"})
     tabs.append({"id": "live-preview", "title": "Live Preview", "kind": "live-preview", "source": "core"})
+    if STATE.get("thrusters"):
+        tabs.append({"id": "thrusters", "title": "Hopper", "kind": "thrusters", "source": "user"})
     return tabs
 
 
@@ -803,6 +806,19 @@ async def handle_json(request: web.Request) -> web.Response:
     path = request.path
     if path.startswith("/api/graph"):
         return web.json_response(_empty_graph())
+    if path == "/api/easter/thrusters" and request.method == "GET":
+        return web.json_response({"armed": bool(STATE.get("thrusters"))})
+    if path == "/api/easter/thrusters" and request.method == "POST":
+        body = await request.json()
+        STATE["thrusters"] = bool((body or {}).get("armed"))
+        await _broadcast(_hello())
+        if STATE["thrusters"]:
+            await _broadcast({"type": "open_thrusters"})
+        return web.json_response({"ok": True, "armed": bool(STATE["thrusters"])})
+    if path == "/api/easter/thrusters/close" and request.method == "POST":
+        STATE["thrusters"] = False
+        await _broadcast(_hello())
+        return web.json_response({"ok": True, "removed": True})
     if path.startswith("/api/llm/reasoning"):
         return web.json_response({
             "provider": "",
@@ -1270,6 +1286,7 @@ async def handle_e2e_seed(request: web.Request) -> web.Response:
         if "product_locked" in body:
             STATE["product_locked"] = bool(body.get("product_locked"))
         if body.get("reset_product"):
+            STATE["thrusters"] = False
             STATE["product_id"] = "full"
             STATE["product_defs"] = {}
             STATE["product_created"] = {}
