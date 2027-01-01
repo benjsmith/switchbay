@@ -37,19 +37,28 @@ async def _read_sources_body(request: web.Request) -> dict | web.Response:
         return web.json_response({"error": "invalid json"}, status=400)
     if not isinstance(body, dict):
         return web.json_response({"error": "JSON object required"}, status=400)
-    raw = body.get("sources", body)
+    if "sources" in body or "github" in body:
+        raw = body.get("sources", {})
+    else:
+        raw = body
     if not isinstance(raw, dict):
         return web.json_response({"error": "sources must be an object"}, status=400)
-    return raw
+    github = body.get("github")
+    if github is not None and not isinstance(github, dict):
+        return web.json_response({"error": "github must be an object"}, status=400)
+    return {"sources": raw, "github": github}
 
 
 async def handle_wiki_sources_set(request: web.Request) -> web.Response:
-    parsed = await _read_sources_body(request)
-    if isinstance(parsed, web.Response):
-        return parsed
+    parsed_body = await _read_sources_body(request)
+    if isinstance(parsed_body, web.Response):
+        return parsed_body
+    parsed = parsed_body["sources"]
     workspace: Path = request.app["workspace"]
     try:
         pks.sanitize_wiki_sources(parsed, partial=True)
+        if parsed_body.get("github") is not None:
+            pks.save_github_config(workspace, parsed_body["github"])
     except pks.WikiSourcesError as exc:
         return web.json_response({"error": str(exc)}, status=400)
 
@@ -62,9 +71,10 @@ async def handle_wiki_sources_set(request: web.Request) -> web.Response:
             )
 
     try:
-        await asyncio.to_thread(
-            pks.save_wiki_sources, workspace, parsed, partial=True,
-        )
+        if parsed:
+            await asyncio.to_thread(
+                pks.save_wiki_sources, workspace, parsed, partial=True,
+            )
     except modestore.ModeFileUnreadable as exc:
         return web.json_response(
             {"error": "mode.json unreadable", "path": str(exc.path)},

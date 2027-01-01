@@ -367,6 +367,10 @@ async def _curate_extra_system(
     ).strip()
     if guidance:
         extra = (extra + "\n\nProduct profile:\n" + guidance).strip()
+    from switchbay import project_kg_ingest
+    sources = await asyncio.to_thread(project_kg_ingest.curation_context, workspace)
+    if sources:
+        extra = (extra + "\n\n" + sources).strip()
     return extra
 
 async def _run_curate_desk(

@@ -13,10 +13,8 @@ from switchbay import project_kg_sources as pks
 
 
 EXACT_DEFAULTS = {
-    "chat_insights": True,
-    "local_docs": True,
-    "stakeholders": True,
-    "design_decisions": True,
+    "chat_history": False,
+    "thread_artifacts": False,
     "github_pr_evidence": False,
 }
 
@@ -49,10 +47,8 @@ def test_exact_defaults() -> None:
     assert pks.default_wiki_sources() == EXACT_DEFAULTS
     assert pks.DEFAULT_WIKI_SOURCES == EXACT_DEFAULTS
     assert pks.SOURCE_KEYS == (
-        "chat_insights",
-        "local_docs",
-        "stakeholders",
-        "design_decisions",
+        "chat_history",
+        "thread_artifacts",
         "github_pr_evidence",
     )
 
@@ -97,7 +93,7 @@ def test_load_missing_mode_returns_defaults_without_writing(tmp_path: Path) -> N
 )
 def test_code_files_are_never_ingested_as_content(path: str) -> None:
     assert pks.is_code_file(path) is True
-    verdict = pks.classify_ingestion_candidate(path, source="local_docs")
+    verdict = pks.classify_ingestion_candidate(path, source="thread_artifacts")
     assert verdict["ok"] is False
     assert verdict["ingest_as_content"] is False
     assert verdict["code_file"] is True
@@ -114,7 +110,7 @@ def test_code_files_are_never_ingested_as_content(path: str) -> None:
         "notes/design.md",
         "README.md",
         "docs/architecture.md",
-        "stakeholders/org-chart.txt",
+        "thread_artifacts/org-chart.txt",
         "",
         None,
         "wiki/decisions/reject-redis.md",
@@ -126,7 +122,7 @@ def test_non_code_docs_may_be_classified_as_content(path: str | None) -> None:
         assert verdict["ingest_as_content"] is False
         return
     assert pks.is_code_file(path) is False
-    verdict = pks.classify_ingestion_candidate(path, source="local_docs")
+    verdict = pks.classify_ingestion_candidate(path, source="thread_artifacts")
     assert verdict["ok"] is True
     assert verdict["ingest_as_content"] is True
     pks.assert_content_path(path)
@@ -174,18 +170,18 @@ def test_code_evidence_ref_rejects_invalid_links(kwargs: dict) -> None:
 def test_save_writes_mode_json_in_state_dir_not_repo(tmp_path: Path) -> None:
     ws = _plain_ws(tmp_path)
     before = _workspace_files(ws)
-    saved = pks.save_wiki_sources(ws, {"local_docs": False})
-    assert saved["local_docs"] is False
-    assert saved["chat_insights"] is True
+    saved = pks.save_wiki_sources(ws, {"thread_artifacts": False})
+    assert saved["thread_artifacts"] is False
+    assert saved["chat_history"] is False
     assert saved["github_pr_evidence"] is False
     assert _workspace_files(ws) == before
     assert not (ws / ".workbench" / "mode.json").exists()
     state_path = statedir.workspace_state_dir(ws) / "config" / "mode.json"
     assert state_path.is_file()
     data = json.loads(state_path.read_text(encoding="utf-8"))
-    assert data["wiki"]["sources"]["local_docs"] is False
+    assert data["wiki"]["sources"]["thread_artifacts"] is False
     assert data["wiki"]["sources"]["github_pr_evidence"] is False
-    assert pks.load_wiki_sources(ws)["local_docs"] is False
+    assert pks.load_wiki_sources(ws)["thread_artifacts"] is False
 
 
 def test_legacy_workbench_mode_json_is_updated_in_place(tmp_path: Path) -> None:
@@ -193,9 +189,9 @@ def test_legacy_workbench_mode_json_is_updated_in_place(tmp_path: Path) -> None:
     legacy = ws / ".workbench" / "mode.json"
     legacy.parent.mkdir()
     legacy.write_text(json.dumps({"name": "legacy", "wiki": {"enabled": True}}), encoding="utf-8")
-    pks.save_wiki_sources(ws, {"stakeholders": False})
+    pks.save_wiki_sources(ws, {"thread_artifacts": False})
     data = json.loads(legacy.read_text(encoding="utf-8"))
-    assert data["wiki"]["sources"]["stakeholders"] is False
+    assert data["wiki"]["sources"]["thread_artifacts"] is False
     assert data["name"] == "legacy"
 
 
@@ -203,11 +199,11 @@ def test_sanitize_rejects_unknown_keys_and_non_booleans() -> None:
     with pytest.raises(pks.WikiSourcesError, match="unknown"):
         pks.sanitize_wiki_sources({"jira_board": True})
     with pytest.raises(pks.WikiSourcesError, match="boolean"):
-        pks.sanitize_wiki_sources({"chat_insights": "yes"})
+        pks.sanitize_wiki_sources({"chat_history": "yes"})
     with pytest.raises(pks.WikiSourcesError, match="boolean"):
-        pks.sanitize_wiki_sources({"local_docs": 1})
+        pks.sanitize_wiki_sources({"thread_artifacts": 1})
     with pytest.raises(pks.WikiSourcesError, match="object"):
-        pks.sanitize_wiki_sources(["chat_insights"])
+        pks.sanitize_wiki_sources(["chat_history"])
 
 
 def test_open_profile_allows_default_ingestion(tmp_path: Path, monkeypatch) -> None:
@@ -220,7 +216,7 @@ def test_open_profile_allows_default_ingestion(tmp_path: Path, monkeypatch) -> N
     assert result["ok"] is True
     assert result["profile"] == "open"
     assert result["github_pr_fetch_allowed"] is True
-    assert "chat_insights" in result["enabled"]
+    assert result["enabled"] == []
     assert "github_pr_evidence" not in result["enabled"]
 
 
@@ -367,30 +363,30 @@ async def test_http_round_trip_defaults_and_patch(tmp_path: Path) -> None:
 
             patched = await client.patch(
                 "/api/workspaces/wiki/sources",
-                json={"sources": {"github_pr_evidence": True, "local_docs": False}},
+                json={"sources": {"github_pr_evidence": True, "thread_artifacts": False}},
             )
             assert patched.status == 200
             saved = await patched.json()
             assert saved["sources"]["github_pr_evidence"] is True
-            assert saved["sources"]["local_docs"] is False
-            assert saved["sources"]["chat_insights"] is True
+            assert saved["sources"]["thread_artifacts"] is False
+            assert saved["sources"]["chat_history"] is False
 
             again = await (await client.get("/api/workspaces/wiki/sources")).json()
             assert again["sources"]["github_pr_evidence"] is True
-            assert again["sources"]["local_docs"] is False
+            assert again["sources"]["thread_artifacts"] is False
 
             posted = await client.post(
                 "/api/workspaces/wiki/sources",
-                json={"chat_insights": False},
+                json={"chat_history": False},
             )
             assert posted.status == 200
-            assert (await posted.json())["sources"]["chat_insights"] is False
+            assert (await posted.json())["sources"]["chat_history"] is False
 
     assert not (ws / ".workbench" / "mode.json").exists()
     state_path = statedir.workspace_state_dir(ws) / "config" / "mode.json"
     assert state_path.is_file()
     disk = json.loads(state_path.read_text(encoding="utf-8"))
-    assert disk["wiki"]["sources"]["chat_insights"] is False
+    assert disk["wiki"]["sources"]["chat_history"] is False
 
 
 async def test_http_rejects_bad_payloads(tmp_path: Path) -> None:
@@ -414,7 +410,7 @@ async def test_http_rejects_bad_payloads(tmp_path: Path) -> None:
 
             non_bool = await client.post(
                 "/api/workspaces/wiki/sources",
-                json={"sources": {"local_docs": "no"}},
+                json={"sources": {"thread_artifacts": "no"}},
             )
             assert non_bool.status == 400
 
@@ -453,7 +449,7 @@ async def test_http_unreadable_mode_json_is_409(tmp_path: Path) -> None:
             assert got.status == 409
             patched = await client.patch(
                 "/api/workspaces/wiki/sources",
-                json={"sources": {"local_docs": False}},
+                json={"sources": {"thread_artifacts": False}},
             )
             assert patched.status == 409
     assert path.read_text(encoding="utf-8") == "{not json"
@@ -465,7 +461,7 @@ def test_symlink_to_code_is_refused(tmp_path: Path) -> None:
     link = tmp_path / "notes.md"
     link.symlink_to(target)
     assert pks.is_code_file(link) is True
-    verdict = pks.classify_ingestion_candidate(link, source="local_docs")
+    verdict = pks.classify_ingestion_candidate(link, source="thread_artifacts")
     assert verdict["ingest_as_content"] is False
     assert verdict["code_file"] is True
 
@@ -529,28 +525,27 @@ def test_build_and_infra_files_are_code(path: str) -> None:
 )
 def test_dotted_document_names_are_not_code(path: str) -> None:
     assert pks.is_code_file(path) is False
-    verdict = pks.classify_ingestion_candidate(path, source="local_docs")
+    verdict = pks.classify_ingestion_candidate(path, source="thread_artifacts")
     assert verdict["ok"] is True
     assert verdict["ingest_as_content"] is True
 
 
 def test_unknown_stored_keys_preserve_opt_outs(tmp_path: Path) -> None:
     ws = _wiki_ws(tmp_path)
-    pks.save_wiki_sources(ws, {"chat_insights": False, "stakeholders": False})
+    pks.save_wiki_sources(ws, {"chat_history": False, "thread_artifacts": False})
     path = modestore.state_mode_path(ws)
     data = json.loads(path.read_text(encoding="utf-8"))
     data["wiki"]["sources"]["future_source"] = True
-    data["wiki"]["sources"]["local_docs"] = "nope"
+    data["wiki"]["sources"]["thread_artifacts"] = "nope"
     path.write_text(json.dumps(data), encoding="utf-8")
     loaded = pks.load_wiki_sources(ws)
-    assert loaded["chat_insights"] is False
-    assert loaded["stakeholders"] is False
-    assert loaded["local_docs"] is True
+    assert loaded["chat_history"] is False
+    assert loaded["thread_artifacts"] is False
     assert loaded["github_pr_evidence"] is False
-    saved = pks.save_wiki_sources(ws, {"design_decisions": False})
-    assert saved["chat_insights"] is False
-    assert saved["stakeholders"] is False
-    assert saved["design_decisions"] is False
+    saved = pks.save_wiki_sources(ws, {"thread_artifacts": False})
+    assert saved["chat_history"] is False
+    assert saved["thread_artifacts"] is False
+    assert saved["thread_artifacts"] is False
     assert saved["github_pr_evidence"] is False
 
 
@@ -558,7 +553,7 @@ def test_concurrent_source_patches_keep_both_keys(tmp_path: Path) -> None:
     import threading
 
     ws = _wiki_ws(tmp_path)
-    pks.save_wiki_sources(ws, {"chat_insights": True, "local_docs": True})
+    pks.save_wiki_sources(ws, {"chat_history": True, "thread_artifacts": True})
     errors: list[BaseException] = []
 
     def _patch(payload: dict) -> None:
@@ -568,8 +563,8 @@ def test_concurrent_source_patches_keep_both_keys(tmp_path: Path) -> None:
             errors.append(exc)
 
     threads = [
-        threading.Thread(target=_patch, args=({"chat_insights": False},)),
-        threading.Thread(target=_patch, args=({"local_docs": False},)),
+        threading.Thread(target=_patch, args=({"chat_history": False},)),
+        threading.Thread(target=_patch, args=({"thread_artifacts": False},)),
     ]
     for thread in threads:
         thread.start()
@@ -577,15 +572,15 @@ def test_concurrent_source_patches_keep_both_keys(tmp_path: Path) -> None:
         thread.join()
     assert errors == []
     loaded = pks.load_wiki_sources(ws)
-    assert loaded["chat_insights"] is False
-    assert loaded["local_docs"] is False
+    assert loaded["chat_history"] is False
+    assert loaded["thread_artifacts"] is False
 
 
 async def test_http_unrelated_toggle_ok_when_github_persisted_under_enterprise(
     tmp_path: Path, monkeypatch,
 ) -> None:
     ws = _wiki_ws(tmp_path)
-    pks.save_wiki_sources(ws, {"github_pr_evidence": True, "chat_insights": True})
+    pks.save_wiki_sources(ws, {"github_pr_evidence": True, "chat_history": True})
     monkeypatch.setenv("SWITCHBAY_PROFILE", "enterprise")
     admin_policy.reset_cache()
     app = daemon.build_app(ws)
@@ -598,14 +593,94 @@ async def test_http_unrelated_toggle_ok_when_github_persisted_under_enterprise(
             assert got["policy"]["github_pr_fetch_allowed"] is False
             patched = await client.patch(
                 "/api/workspaces/wiki/sources",
-                json={"sources": {"chat_insights": False}},
+                json={"sources": {"chat_history": False}},
             )
             assert patched.status == 200
             body = await patched.json()
-            assert body["sources"]["chat_insights"] is False
+            assert body["sources"]["chat_history"] is False
             assert body["effective_sources"]["github_pr_evidence"] is False
             blocked = await client.patch(
                 "/api/workspaces/wiki/sources",
                 json={"sources": {"github_pr_evidence": True}},
             )
             assert blocked.status == 403
+
+
+def test_legacy_saved_sources_migrate_off(tmp_path: Path) -> None:
+    ws = _wiki_ws(tmp_path)
+    path = modestore.state_mode_path(ws)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "wiki": {
+            "enabled": True,
+            "sources": {
+                "chat_insights": True,
+                "local_docs": True,
+                "stakeholders": True,
+                "design_decisions": True,
+                "github_pr_evidence": True,
+            },
+        },
+    }), encoding="utf-8")
+    loaded = pks.load_wiki_sources(ws)
+    assert loaded == {
+        "chat_history": False,
+        "thread_artifacts": False,
+        "github_pr_evidence": False,
+    }
+
+
+def test_coder_defaults_turn_extras_on(tmp_path: Path) -> None:
+    from switchbay import product_select
+
+    ws = _wiki_ws(tmp_path)
+    assert pks.load_wiki_sources(ws)["chat_history"] is False
+    product_select.select_for_workspace(ws, "coding")
+    loaded = pks.load_wiki_sources(ws)
+    assert loaded["chat_history"] is True
+    assert loaded["thread_artifacts"] is True
+    assert loaded["github_pr_evidence"] is True
+
+
+def test_curation_context_gates_each_extra(tmp_path: Path, monkeypatch) -> None:
+    from switchbay import conversations
+    from switchbay import project_kg_ingest as ingest
+    from switchbay.sync.localstore import LocalStore
+
+    ws = _wiki_ws(tmp_path)
+    owned = conversations.new_thread(ws, title="Owned")
+    conversations.append_event(ws, owned, "user", "Ship the catalog")
+    conversations.append_event(
+        ws, owned, "assistant",
+        "Decision: keep the catalog. Rejected a single long page.",
+    )
+    shared = conversations.new_thread(ws, title="Shared")
+    conversations.append_event(ws, shared, "user", "secret from someone else")
+    LocalStore(ws).upsert_thread(
+        local_thread_id=shared,
+        remote_thread_id="remote-1",
+        backend="test",
+        server_url="http://127.0.0.1:9",
+        role="participant",
+        key_epoch=1,
+    )
+    monkeypatch.setattr(ingest, "github_evidence", lambda workspace: "PR #7 linked evidence")
+
+    assert ingest.curation_context(ws) == ""
+
+    pks.save_wiki_sources(ws, {"chat_history": True})
+    chat = ingest.curation_context(ws)
+    assert "Ship the catalog" in chat
+    assert "secret from someone else" not in chat
+    assert "PR #7" not in chat
+
+    pks.save_wiki_sources(ws, {"chat_history": False, "thread_artifacts": True})
+    notes = ingest.curation_context(ws)
+    assert "Decision: keep the catalog" in notes
+    assert "Ship the catalog" not in notes
+
+    pks.save_wiki_sources(ws, {"thread_artifacts": False, "github_pr_evidence": True})
+    github = ingest.curation_context(ws)
+    assert "PR #7 linked evidence" in github
+    assert "Ship the catalog" not in github
+

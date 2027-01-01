@@ -6380,6 +6380,18 @@ a.sy-source-cite { color: var(--accent-text); }
   margin-top: 2px;
   color: var(--text-muted);
 }
+.sy-wiki-sources-github {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 0 24px;
+  font-size: var(--fs-sm);
+}
+.sy-wiki-sources-github input[type="text"] {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
 .sy-wiki-sources-code-note {
   margin: 10px 0 0;
   padding: 8px 10px;

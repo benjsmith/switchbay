@@ -27,34 +27,52 @@ from typing import Any
 from . import admin_policy
 from . import modestore
 
-SOURCE_CHAT_INSIGHTS = "chat_insights"
-SOURCE_LOCAL_DOCS = "local_docs"
-SOURCE_STAKEHOLDERS = "stakeholders"
-SOURCE_DESIGN_DECISIONS = "design_decisions"
+SOURCE_CHAT_HISTORY = "chat_history"
+SOURCE_THREAD_ARTIFACTS = "thread_artifacts"
 SOURCE_GITHUB_PR_EVIDENCE = "github_pr_evidence"
 
 SOURCE_KEYS: tuple[str, ...] = (
-    SOURCE_CHAT_INSIGHTS,
-    SOURCE_LOCAL_DOCS,
-    SOURCE_STAKEHOLDERS,
-    SOURCE_DESIGN_DECISIONS,
+    SOURCE_CHAT_HISTORY,
+    SOURCE_THREAD_ARTIFACTS,
     SOURCE_GITHUB_PR_EVIDENCE,
 )
 
+# Old keys were saved but never read by curation. A stored map that still
+# uses them is migrated to extras off, so an upgrade does not start
+# ingesting chat, documents, or pull requests the user never chose.
+LEGACY_SOURCE_KEYS: frozenset[str] = frozenset({
+    "chat_insights",
+    "local_docs",
+    "stakeholders",
+    "design_decisions",
+})
+
 DEFAULT_WIKI_SOURCES: dict[str, bool] = {
-    SOURCE_CHAT_INSIGHTS: True,
-    SOURCE_LOCAL_DOCS: True,
-    SOURCE_STAKEHOLDERS: True,
-    SOURCE_DESIGN_DECISIONS: True,
+    SOURCE_CHAT_HISTORY: False,
+    SOURCE_THREAD_ARTIFACTS: False,
     SOURCE_GITHUB_PR_EVIDENCE: False,
 }
 
+CODER_WIKI_SOURCES: dict[str, bool] = {
+    SOURCE_CHAT_HISTORY: True,
+    SOURCE_THREAD_ARTIFACTS: True,
+    # Coder workspaces are git checkouts. Pull requests and review
+    # comments are the usual record of why a change landed, so GitHub
+    # starts on for a new Coder workspace. Existing workspaces keep
+    # whatever was saved, and a migrated legacy map stays off.
+    SOURCE_GITHUB_PR_EVIDENCE: True,
+}
+
 SOURCE_LABELS: dict[str, str] = {
-    SOURCE_CHAT_INSIGHTS: "Chat threads",
-    SOURCE_LOCAL_DOCS: "Documents in this workspace",
-    SOURCE_STAKEHOLDERS: "People and organisations",
-    SOURCE_DESIGN_DECISIONS: "Design choices",
-    SOURCE_GITHUB_PR_EVIDENCE: "GitHub pull requests",
+    SOURCE_CHAT_HISTORY: "Chat history",
+    SOURCE_THREAD_ARTIFACTS: "Design decisions and documents the model writes in threads",
+    SOURCE_GITHUB_PR_EVIDENCE: "GitHub pull requests and comments",
+}
+
+DEFAULT_GITHUB_CONFIG: dict[str, Any] = {
+    "repo": "",
+    "pulls": True,
+    "comments": True,
 }
 
 CODE_CONTENT_NOTE = (
@@ -379,7 +397,15 @@ def classify_ingestion_candidate(
     }
 
 
-def default_wiki_sources() -> dict[str, bool]:
+def default_wiki_sources(workspace: Path | None = None) -> dict[str, bool]:
+    """Extras off, except a workspace whose product profile is Coder."""
+    if workspace is not None:
+        try:
+            from . import product_resolve
+            if str(product_resolve.resolve(workspace).get("id") or "") == "coding":
+                return dict(CODER_WIKI_SOURCES)
+        except Exception:  # noqa: BLE001
+            pass
     return dict(DEFAULT_WIKI_SOURCES)
 
 
@@ -395,7 +421,10 @@ def sanitize_wiki_sources(
         return current
     if not isinstance(raw, dict):
         raise WikiSourcesError("wiki.sources must be an object")
-    unknown = [str(k) for k in raw if str(k) not in SOURCE_KEYS]
+    unknown = [
+        str(k) for k in raw
+        if str(k) not in SOURCE_KEYS and str(k) not in LEGACY_SOURCE_KEYS
+    ]
     if unknown:
         raise WikiSourcesError(
             "unknown wiki.sources keys: " + ", ".join(sorted(unknown))
@@ -414,14 +443,25 @@ def sanitize_wiki_sources(
     return out
 
 
-def parse_stored_wiki_sources(raw: Any) -> dict[str, bool]:
+def _legacy_sources(raw: dict[str, Any]) -> bool:
+    return any(key in raw for key in LEGACY_SOURCE_KEYS) and not any(
+        key in raw for key in (SOURCE_CHAT_HISTORY, SOURCE_THREAD_ARTIFACTS)
+    )
+
+
+def parse_stored_wiki_sources(
+    raw: Any,
+    *,
+    workspace: Path | None = None,
+) -> dict[str, bool]:
     """Load-time parse: keep valid booleans, default only invalid keys.
 
-    Unknown keys are ignored so a newer or hand-edited ``mode.json``
-    cannot reset saved opt-outs. ``github_pr_evidence`` turns on only
-    when the stored value is the boolean ``true``.
+    A legacy map is migrated to extras off. Those old switches never
+    fed curation, so an old ``true`` must not start ingestion.
     """
-    out = default_wiki_sources()
+    if isinstance(raw, dict) and _legacy_sources(raw):
+        return dict(DEFAULT_WIKI_SOURCES)
+    out = default_wiki_sources(workspace)
     if not isinstance(raw, dict):
         return out
     for key in SOURCE_KEYS:
@@ -431,10 +471,7 @@ def parse_stored_wiki_sources(raw: Any) -> dict[str, bool]:
         if isinstance(value, bool):
             out[key] = value
             continue
-        if key == SOURCE_GITHUB_PR_EVIDENCE:
-            out[key] = False
-        else:
-            out[key] = DEFAULT_WIKI_SOURCES[key]
+        out[key] = False
     return out
 
 
@@ -450,8 +487,8 @@ def load_wiki_sources(workspace: Path) -> dict[str, bool]:
     data = modestore.load(workspace)
     raw = _wiki_obj(data).get("sources")
     if raw is None:
-        return default_wiki_sources()
-    return parse_stored_wiki_sources(raw)
+        return default_wiki_sources(workspace)
+    return parse_stored_wiki_sources(raw, workspace=workspace)
 
 
 def save_wiki_sources(
@@ -463,15 +500,78 @@ def save_wiki_sources(
     """Persist wiki.sources. Creates mode.json in the state dir if needed."""
     def mutate(current: dict[str, Any]) -> dict[str, bool]:
         wiki = _wiki_obj(current)
-        existing = parse_stored_wiki_sources(wiki.get("sources"))
+        existing = parse_stored_wiki_sources(wiki.get("sources"), workspace=workspace)
         merged = sanitize_wiki_sources(patch, base=existing, partial=partial)
         wiki["sources"] = merged
+        wiki["sources_migrated"] = True
         if "enabled" not in wiki:
             wiki["enabled"] = modestore.wiki_enabled(workspace)
         current["wiki"] = wiki
         return merged
 
     return modestore.update(workspace, mutate)
+
+
+def load_github_config(workspace: Path) -> dict[str, Any]:
+    data = modestore.load(workspace)
+    raw = _wiki_obj(data).get("github")
+    out = dict(DEFAULT_GITHUB_CONFIG)
+    if not isinstance(raw, dict):
+        return out
+    repo = str(raw.get("repo") or "").strip()
+    if repo and "/" in repo and " " not in repo and ".." not in repo:
+        out["repo"] = repo
+    if isinstance(raw.get("pulls"), bool):
+        out["pulls"] = raw["pulls"]
+    if isinstance(raw.get("comments"), bool):
+        out["comments"] = raw["comments"]
+    return out
+
+
+def save_github_config(workspace: Path, patch: Any) -> dict[str, Any]:
+    if not isinstance(patch, dict):
+        raise WikiSourcesError("wiki.github must be an object")
+
+    def mutate(current: dict[str, Any]) -> dict[str, Any]:
+        wiki = _wiki_obj(current)
+        merged = load_github_config(workspace)
+        if "repo" in patch:
+            repo = str(patch.get("repo") or "").strip()
+            if repo and ("/" not in repo or " " in repo or ".." in repo):
+                raise WikiSourcesError("repo must look like owner/name")
+            merged["repo"] = repo
+        for key in ("pulls", "comments"):
+            if key in patch:
+                if not isinstance(patch[key], bool):
+                    raise WikiSourcesError(f"{key} must be a JSON boolean")
+                merged[key] = patch[key]
+        wiki["github"] = merged
+        current["wiki"] = wiki
+        return merged
+
+    return modestore.update(workspace, mutate)
+
+
+def graph_locations(workspace: Path) -> dict[str, Any]:
+    from . import project_kg
+    from . import watchfolders
+
+    wiki = project_kg.wiki_root(workspace)
+    sources = wiki / "sources"
+    raw = project_kg.vault_root(workspace) / "raw"
+    folders = []
+    try:
+        for row in watchfolders.list_folders(workspace):
+            path = str(row.get("path") or "")
+            if path:
+                folders.append(path)
+    except Exception:  # noqa: BLE001
+        folders = []
+    return {
+        "sources": str(sources),
+        "raw": str(raw),
+        "registered_folders": folders,
+    }
 
 
 def sources_public_view(workspace: Path) -> dict[str, Any]:
@@ -484,7 +584,9 @@ def sources_public_view(workspace: Path) -> dict[str, Any]:
     return {
         "sources": sources,
         "effective_sources": effective,
-        "defaults": default_wiki_sources(),
+        "defaults": default_wiki_sources(workspace),
+        "github": load_github_config(workspace),
+        "locations": graph_locations(workspace),
         "labels": dict(SOURCE_LABELS),
         "code_ingestion": {
             "allowed": False,
@@ -687,11 +789,6 @@ def authorize_ingestion_job(
         else:
             refused.append(verdict)
     enabled = [key for key in SOURCE_KEYS if resolved.get(key)]
-    if not enabled:
-        raise IngestionPolicyError(
-            "no project-KG ingestion sources are enabled for this workspace",
-            code="sources",
-        )
     return {
         "ok": True,
         "sources": resolved,
