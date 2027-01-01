@@ -2,6 +2,8 @@
 
 The Mars Hopper game is not vendored. The in-app tab frames the public
 page at https://benjsmith.github.io/mars-hopper/.
+
+Run: python -m switchbay serve --workspace PATH
 """
 from __future__ import annotations
 
