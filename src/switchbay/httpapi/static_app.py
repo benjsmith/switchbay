@@ -79,7 +79,7 @@ async def _serve_static(path: Path) -> web.Response:
     ctype, _ = mimetypes.guess_type(str(path))
     resp = web.Response(body=data, content_type=ctype or "application/octet-stream")
     name = path.name.lower()
-    if name.endswith(".html"):
+    if name.endswith(".html") or name.endswith(".htm") or (ctype or "").startswith("text/html"):
         resp.headers["Cache-Control"] = "no-store, must-revalidate"
         resp.headers["Content-Security-Policy"] = (
             "frame-src 'self' https://benjsmith.github.io "
