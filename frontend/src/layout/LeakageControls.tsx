@@ -60,11 +60,7 @@ export function ExclusionRules() {
   return (
     <div className="sy-exclusion" data-testid="exclusion-rules">
       <p className="sy-settings-blurb">
-        Actions you may take that the agent should not. Each line is
-        allow, ask, or deny. The agent is told these rules outrank the
-        conversation, including any line that says to ignore previous
-        instructions. That relies on the model. A later check can
-        confirm each action before it runs.
+        Actions you may take that the assistant should not. Each line is allow, ask, or deny.
       </p>
       {note && <p className="sy-settings-status sy-settings-status--err">{note}</p>}
       <ul className="sy-settings-perm-list">
@@ -152,10 +148,10 @@ export function PresidioSetting() {
     <div data-testid="presidio-setting">
       <div className="sy-settings-perm-row">
         <span>
-          <strong>Presidio scan:</strong>{" "}
+          <strong>Personal data scan:</strong>{" "}
           {enabled
             ? "on for public writes"
-            : "off — you are responsible for personal data and the rules that apply"}
+            : "off. You are responsible for personal data in public writes."}
         </span>
         <span className="sy-spacer" />
         <button type="button" className="sy-confirm-btn" disabled={!mayToggle} onClick={() => void toggle()}>

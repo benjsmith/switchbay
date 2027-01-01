@@ -241,11 +241,9 @@ PROVIDER = {
     "category": "subscription",
     "default_model": DEFAULT_MODEL,
     "auth_help": (
-        "Sign in with GitHub (browser login). Needs an active Copilot "
-        "subscription. Enterprise-managed (EMU) accounts must sign in to "
-        "their enterprise SSO first — the generic GitHub login page "
-        "won't list your provider. GitHub Enterprise Server / ghe.com: "
-        "set the host in the sign-in panel."
+        "Needs an active GitHub Copilot subscription. Choose Sign in "
+        "with GitHub. Enterprise accounts choose Enterprise first. "
+        "After sign-in, choose Test."
     ),
     "auth_flow": "github_device",  # Settings renders the sign-in button
     # Cold-cache fallback for the picker and Auto diversity when

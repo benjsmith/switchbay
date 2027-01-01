@@ -341,9 +341,13 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
           <div id="sy-settings-title" className="sy-confirm-title">Settings</div>
           <p className="sy-settings-lead">
             Choose a section. Changes apply as you make them.
-            Your organisation can still hide or lock some panels.
           </p>
-          {!info && <p>Loading…</p>}
+          {!info && <p>Loading settings…</p>}
+          {info?.policy?.profile === "enterprise" && (
+            <p className="sy-settings-keychain">
+              Your organisation can hide or lock some panels.
+            </p>
+          )}
           {info && !info.keychain_available && (
             <p style={{ color: "var(--type-fact)" }}>
               This computer cannot store secrets in the system keychain
@@ -404,6 +408,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
             Sign in to a subscription, or save an API key. Local servers
             are listed under Local models.
           </p>
+          {!info && <p className="sy-settings-blurb">Loading chat models…</p>}
           {/* Local backends (llama.cpp / MLX / Ollama) live only in the
               Local agent model section below — hide their provider cards
               here so cloud vs local isn't duplicated/confusing. They
@@ -454,7 +459,7 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
                         <p className="sy-settings-help">
                           {p.has_key
                             ? "Ready. Switch Bay reuses this GitHub sign-in. No API key is stored."
-                            : "Not ready. Sign in with GitHub. Needs an active Copilot subscription. Personal accounts: Sign in. Enterprise accounts: Enterprise… first."}
+                            : "Needs an active GitHub Copilot subscription. Choose Sign in with GitHub. Enterprise accounts choose Enterprise first. Then choose Test."}
                         </p>
                         <button
                           type="button"
@@ -482,9 +487,9 @@ export default function SettingsModal({ open, onClose, onQuit, onRestart, onUpda
                       {linkify(
                         p.has_key
                           ? (isSubscription
-                              ? `Using ${p.binary ?? "the CLI"} subprocess — your subscription auth is reused, no API key stored.`
-                              : (p.auth_help ?? "Local provider — no API key needed."))
-                          : (p.auth_help ?? `Install the ${p.binary ?? "provider"} to enable.`),
+                              ? "Signed in. Switch Bay uses this subscription. No API key is stored."
+                              : (p.auth_help ?? "This local provider does not need an API key."))
+                          : (p.auth_help ?? `Install ${p.label}, then sign in.`),
                       )}
                     </span>
                     <button
@@ -1477,10 +1482,7 @@ function PacksPanel({ open }: { open: boolean }) {
         Browse available packs
       </h4>
       <p className="sy-settings-blurb">
-        Switch Bay's curated registry. Run your own registry by setting{" "}
-        <code>CSWY_PACK_REGISTRY</code> on the daemon — points at any
-        URL serving the same shape — or skip the registry entirely
-        and install from a git URL above.
+        Packs Switch Bay lists for install. You can also install from a git URL above.
       </p>
       {registry === null ? (
         <p className="sy-settings-blurb">Loading…</p>
@@ -2367,14 +2369,8 @@ function PermissionsPanel({ open }: { open: boolean }) {
         </span>
       </div>
       <p className="sy-settings-blurb">
-        Tool-call approvals, in three scopes. Promote widens one step
-        (turn, then thread, then workspace). Demote narrows one step,
-        onto the thread you are looking at and then onto its current
-        turn. Rescind removes it; the next matching call asks again.
-        <code> Approve + remember</code> lands in Workspace.
-        <code> Allow all this session</code> is listed there too and
-        lasts until the daemon restarts. Promote on that row keeps it
-        after the daemon restarts.
+        Saved approvals are listed below. Turn covers this reply.
+        Thread covers this conversation. Workspace covers every thread here.
       </p>
       {status && (
         <p className={"sy-settings-status" + (status.ok ? "" : " sy-settings-status--err")}>
@@ -2387,7 +2383,7 @@ function PermissionsPanel({ open }: { open: boolean }) {
         <>
           <ScopeSection
             title="Turn"
-            note="The current turn of the thread you are looking at. It ends with the turn, and when the daemon restarts."
+            note="This reply only."
             rows={sections.turn}
             scope="turn"
             busy={scopeBusy}
@@ -2395,7 +2391,7 @@ function PermissionsPanel({ open }: { open: boolean }) {
           />
           <ScopeSection
             title="Thread"
-            note="The thread you are looking at. It stays when you bring another thread forward."
+            note="This conversation."
             rows={sections.thread}
             scope="thread"
             busy={scopeBusy}
@@ -2403,7 +2399,7 @@ function PermissionsPanel({ open }: { open: boolean }) {
           />
           <ScopeSection
             title="Workspace"
-            note="Every thread in this workspace."
+            note="Every conversation in this workspace."
             rows={sections.workspace}
             scope="workspace"
             busy={scopeBusy}
@@ -2413,10 +2409,10 @@ function PermissionsPanel({ open }: { open: boolean }) {
       )}
       <div className="sy-settings-perm-row sy-settings-perm-row--codex">
         <span>
-          <strong>Codex sandbox:</strong>{" "}
+          <strong>Codex file access:</strong>{" "}
           {codexFullAccess
-            ? "danger-full-access (every spawn)"
-            : "workspace-write (default)"}
+            ? "full access"
+            : "this workspace only"}
         </span>
         <span className="sy-spacer" />
         <button
@@ -2438,9 +2434,7 @@ function PermissionsPanel({ open }: { open: boolean }) {
       <div className="sy-settings-perm-row sy-settings-perm-row--codex">
         <span>
           <strong>Web:</strong>{" "}
-          this thread. Off until you turn it on. On means each search
-          or fetch may ask once — never a blanket grant. Codex native
-          search stays disabled.
+          Search and fetch for this conversation. Off until you turn it on.
         </span>
         <span className="sy-spacer" />
         <WebPolicyToggle />
@@ -2448,20 +2442,13 @@ function PermissionsPanel({ open }: { open: boolean }) {
       <div className="sy-settings-perm-row sy-settings-perm-row--codex">
         <span>
           <strong>Browser use and computer use:</strong>{" "}
-          this thread. Off until you turn them on, and separate from
-          Local browser. On asks the assistant to use that mode only
-          when it is the best way to meet the request, and to prefer an
-          API or a command over the screen.
+          This conversation only. Separate from Local browser.
         </span>
         <span className="sy-spacer" />
         <ActModeToggles />
       </div>
       <p className="sy-settings-blurb" style={{ marginTop: 8 }}>
-        Web, Browser use, and Computer use follow the thread you are
-        looking at. Another thread keeps its own three settings.
-        Native CLI web tools and Switch Bay research_search / research_fetch
-        use this thread's Web switch. Codex's hooks here only log, so its
-        native web_search stays off. Model API traffic is unrelated.
+        Each conversation keeps its own Web, Browser use, and Computer use settings.
       </p>
       <ExclusionRules />
       <PresidioSetting />
@@ -3452,20 +3439,17 @@ function LocalModelPanel({
         then start a model. Chat can use it after it is running.
       </p>
       {body.local_rung && (
-        <p className="sy-settings-blurb">
-          Local curate desk: <strong>{body.local_rung.label}</strong>
-          {body.local_rung.n_tools_curate != null
-            ? ` · ${body.local_rung.n_tools_curate} tools`
-            : ""}
-          {body.local_rung.prompt_budget != null
-            ? ` · ~${body.local_rung.prompt_budget} token budget`
-            : ""}
-          {body.local_rung.recommended_ctx != null
-            ? ` · ${Math.round(body.local_rung.recommended_ctx / 1024)}k ctx`
-            : ""}
-          {body.local_rung.force_scaffold ? " · scaffolds only" : " · sourced pages ok"}
-          {body.local_rung.blurb ? ` — ${body.local_rung.blurb}` : ""}
-        </p>
+        <SettingsAdvanced>
+          <p className="sy-settings-blurb">
+            Local wiki updates use a smaller set of tools on this computer
+            ({body.local_rung.label}
+            {body.local_rung.n_tools_curate != null
+              ? `, ${body.local_rung.n_tools_curate} tools`
+              : ""}
+            ).
+            {body.local_rung.blurb ? ` ${body.local_rung.blurb}` : ""}
+          </p>
+        </SettingsAdvanced>
       )}
 
       {/* Server type */}
@@ -3707,10 +3691,8 @@ function LocalModelPanel({
 
       {!hfDownloads && (
         <p className="sy-settings-blurb">
-          Hugging Face / remote model downloads are disabled by admin
-          policy. Set <code>features.hf_model_download</code> to{" "}
-          <code>true</code> in the machine admin file to allow Search
-          &amp; Install. Models already on disk still work below.
+          Your organisation turned off model downloads. Models already
+          on this computer still work.
         </p>
       )}
 
@@ -4078,11 +4060,7 @@ function WorkspacesHomePanel({ open }: { open: boolean }) {
     <section className="sy-settings-packs">
       <h3 className="sy-settings-h3">Workspaces home</h3>
       <p className="sy-settings-blurb">
-        Where workspaces created inside Switch Bay (merge results,
-        split-offs) land. Keep it local (default <code>~/Workspaces</code>)
-        for speed, or point it somewhere cloud-tracked like{" "}
-        <code>~/Documents/Workspaces</code> if you want workspaces to roam
-        with a sync service.
+        The folder where Switch Bay creates new workspaces. Choose a folder and save.
       </p>
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <input
@@ -4105,9 +4083,7 @@ function WorkspacesHomePanel({ open }: { open: boolean }) {
       {body.candidates.length > 0 && (
         <>
           <p className="sy-settings-blurb" style={{ marginTop: 10 }}>
-            Registered workspaces outside the home — move them in
-            (folder + registry + local state; the active workspace can't
-            move while it's being served):
+            These workspaces sit outside that folder. Move one in if you want it kept with the others. The open workspace cannot move while it is in use.
           </p>
           {body.candidates.map((c) => (
             <div key={c.path} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
@@ -4304,17 +4280,7 @@ function CuratorPanel({ open }: { open: boolean }) {
     <section className="sy-settings-packs">
       <h3 className="sy-settings-h3">Curator profile · {body.workspace_name}</h3>
       <p className="sy-settings-blurb">
-        Tells the curator the per-project and domain nuances it can't
-        infer from the generic skill — most usefully, that certain
-        kinds of information should <em>always</em> be treated a
-        certain way. Example: “project IDs like <code>PROJ-1234</code>{" "}
-        always get linked to their project definition page”, or
-        “catalog codes like <code>AB-1234</code> always get an entity
-        page”. What works: state <strong>rulings, not vibes</strong>;
-        give the <strong>why</strong> so the curator can generalize;
-        include the negative edge too (what should <em>not</em> get a
-        page); leave file naming / frontmatter mechanics to the skill.
-        The profile is injected verbatim into every curate pass.
+        Notes for the curator about this workspace. Write the rules it should always follow, and why.
       </p>
       <textarea
         className="sy-settings-textarea"
@@ -4325,7 +4291,7 @@ function CuratorPanel({ open }: { open: boolean }) {
         spellCheck={false}
       />
       <p className="sy-settings-blurb sy-settings-firstline" title="Comms-stream triage judges message relevance against this line — name the domains plainly.">
-        <strong>line 1 → routing description:</strong>{" "}
+        <strong>First line, used to route incoming messages:</strong>{" "}
         {firstLine
           ? <code>{firstLine.length > 90 ? firstLine.slice(0, 90) + "…" : firstLine}</code>
           : <em>(empty — comms routing will only see the workspace folder name)</em>}
@@ -4493,11 +4459,7 @@ function StoragePanel({ open }: { open: boolean }) {
     <section className="sy-settings-packs">
       <h3 className="sy-settings-h3">Storage</h3>
       <p className="sy-settings-blurb">
-        Switch Bay keeps machine-local, regenerable state (fan-out runs,
-        the curation cache) off cloud-sync services automatically, so a
-        workspace under iCloud / OneDrive / Dropbox stays fast and can't
-        wedge the daemon. The one user-facing choice is where rail chat
-        history lives.
+        Choose whether chat history stays on this computer or travels with the workspace.
         {settings.workspace_synced && (
           <>
             {" "}This workspace appears to be on{" "}
@@ -4860,10 +4822,7 @@ function WorkspaceWikiPanel({ open }: { open: boolean }) {
     <>
       <h3 className="sy-settings-h3">Wiki</h3>
       <p className="sy-settings-blurb">
-        Curiosity Engine wiki scaffolding is opt-in. A folder without a
-        wiki stays a plain workspace until you turn the wiki on.
-        Turning it off hides wiki tabs and chrome and leaves any wiki
-        files on disk.
+        Turn the wiki on to organise this folder into linked pages. Turning it off hides the wiki and leaves the files in place.
       </p>
       <label
         style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}
@@ -4970,8 +4929,7 @@ function ExternalEditorPanel({ open }: { open: boolean }) {
     <>
       <h3 className="sy-settings-h3">External editor</h3>
       <p className="sy-settings-blurb">
-        Open Editor on the Overview tab launches this IDE on the workspace
-        folder. Switch Bay does not include a built-in code editor.
+        Choose the editor that Open Editor uses for this workspace.
       </p>
       <label style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 }}>
         Editor
@@ -5346,7 +5304,7 @@ function MediaPanel({ open }: { open: boolean }) {
         Realtime). These are <strong>preferences only</strong> for now —
         rail tools that place images on sketch slides, store figures from
         docs, or embed video in HTML artifacts will use them. Unset =
-        switchbay will not call paid media APIs on its own.
+        Switch Bay will not call paid media APIs on its own.
       </p>
       {order.map((modality) => {
         const state = mods[modality];
@@ -5479,7 +5437,6 @@ type WatchPending = {
 function WatchFoldersPanel({ open }: { open: boolean }) {
   const [folders, setFolders] = useState<WatchFolder[] | null>(null);
   const [pending, setPending] = useState<WatchPending[]>([]);
-  const [meta, setMeta] = useState<{ cap: number; interval: number; icloud?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
@@ -5498,11 +5455,6 @@ function WatchFoldersPanel({ open }: { open: boolean }) {
         };
         setFolders(b.folders);
         setPending(Array.isArray(b.pending) ? b.pending : []);
-        setMeta({
-          cap: b.cap_per_beat,
-          interval: b.interval_s,
-          icloud: !!b.icloud_download,
-        });
         setStatus(null);
       } catch { /* older daemon — panel stays hidden */ }
     })();
@@ -5548,16 +5500,7 @@ function WatchFoldersPanel({ open }: { open: boolean }) {
     <section className="sy-settings-packs">
       <h3 className="sy-settings-h3">Watch folders</h3>
       <p className="sy-settings-blurb">
-        Folders Switch Bay keeps an eye on: any <em>new</em> file that
-        appears is staged into the vault and extracted with curiosity-engine
-        (text, HTML, PDF, CSV, XLSX, PPTX — not a model guessing from the
-        filename). Vault extracts land now; wiki pages are a later Curate
-        pass. Existing contents are left alone when you add a folder —
-        this is new material from now on, not a bulk import
-        {meta ? ` (checked ~every ${meta.interval}s, at most ${meta.cap} files per check)` : ""}.
-        {meta?.icloud
-          ? " On this Mac, iCloud Drive placeholders in a folder you already authorized are downloaded on demand (that file only) before ingest."
-          : " iCloud download-on-demand is macOS-only; other cloud placeholders stay pending until the file is local."}
+        Folders Switch Bay watches for new files. Add a folder to copy new files into this workspace. Files already in the folder are left alone.
       </p>
       {folders.length === 0 && (
         <p className="sy-settings-blurb" style={{ opacity: 0.75 }}>

@@ -149,7 +149,10 @@ PROVIDER = {
         "key_validation": True,
     },
     "binary": "claude",
-    "auth_help": "Run `claude auth login` in a terminal to authenticate with your Pro/Max subscription.",
+    "auth_help": (
+        "Needs a Claude Pro or Max subscription. Install Claude Code, "
+        "then run `claude auth login`. After it signs in, choose Test."
+    ),
 }
 
 

@@ -115,9 +115,10 @@ test("speech model dropdown lists catalog options", async ({ page }) => {
   await expect(select).toHaveValue("large-v3-turbo-q5_0");
   const labels = await select.locator("option").allTextContents();
   expect(labels.every((text) => text.trim().length > 0)).toBeTruthy();
-  expect(labels.join(" ")).toMatch(/large-v3-turbo-q5_0/);
-  expect(labels.join(" ")).toMatch(/small-q5_1/);
-  expect(labels.join(" ")).toMatch(/base-q5_1/);
+  expect(labels.join(" ")).toMatch(/Whisper large-v3 turbo/);
+  expect(labels.join(" ")).toMatch(/Whisper small/);
+  expect(labels.join(" ")).toMatch(/Whisper base/);
+  expect(labels.join(" ")).toMatch(/not downloaded|downloaded/);
 });
 
 test("Comms is in Zen surface list", async ({ page }) => {

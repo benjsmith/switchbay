@@ -32,12 +32,13 @@ export function formatSpeechModelSize(bytes: number): string {
 
 export function speechModelOptionLabel(row: SpeechModelRow): string {
   const name = SPEECH_MODEL_LABELS[row.id] ?? row.id;
-  const bits = [name === row.id ? row.id : `${name} · ${row.id}`];
-  if (row.default) bits.push("default");
-  bits.push(row.installed ? "installed" : "not on disk");
   const size = formatSpeechModelSize(row.size);
+  const state = row.installed ? "downloaded" : "not downloaded";
+  const bits = [name];
   if (size) bits.push(size);
-  return bits.join(" · ");
+  bits.push(state);
+  if (row.default) bits.push("default");
+  return bits.join(", ");
 }
 
 function asRow(raw: unknown): SpeechModelRow | null {

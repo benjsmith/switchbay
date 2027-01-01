@@ -18,10 +18,10 @@ type VoiceModelsBody = {
 };
 
 const ENGINE_OPTIONS: { id: string; label: string }[] = [
-  { id: "auto", label: "Auto — native, then local, then browser" },
-  { id: "local", label: "Local — on-device listening and speaking" },
-  { id: "browser", label: "Browser — browser speech services" },
-  { id: "native", label: "Native — Grok Voice, needs an xAI key" },
+  { id: "auto", label: "Auto: Grok Voice, then local, then browser" },
+  { id: "local", label: "Local: listening and speaking on this computer" },
+  { id: "browser", label: "Browser: the browser speech service" },
+  { id: "native", label: "Grok Voice: needs an xAI key" },
 ];
 
 export default function LocalVoicePanel({
@@ -157,23 +157,22 @@ export default function LocalVoicePanel({
             ))}
           </select>
           <span className="sy-settings-field-hint">
-            Used for local listening. Uninstalled models stay listed so you
-            can pick one before download, or after an admin pre-seeds files.
+            Used when listening runs on this computer. You can pick a model before it is downloaded.
           </span>
         </label>
       </div>
       <ul className="sy-settings-status-list">
         <li>
-          Voice extra: {body?.extra ? "installed" : "not installed"}
-          {!body?.extra ? " — local listening needs the optional voice packages." : ""}
+          Local voice packages: {body?.extra ? "installed" : "not installed"}
+          {!body?.extra ? ". Local listening needs them." : ""}
         </li>
         <li>
-          Listening models: {body?.stt_ready ? "ready on disk" : "not on disk"}
+          Listening models: {body?.stt_ready ? "downloaded" : "not downloaded"}
         </li>
         <li>
           Speaking models: {body?.tts_ready
-            ? "ready on disk"
-            : "not on disk — speech falls back to the browser until Kokoro models are present"}
+            ? "downloaded"
+            : "not downloaded. Speech uses the browser until they are downloaded."}
         </li>
       </ul>
       <div className="sy-settings-fields sy-settings-fields--pair">
