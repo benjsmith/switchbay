@@ -728,6 +728,7 @@ export function agentsDashboardHtml(nonce: string): string {
     document.getElementById("agents").onclick = () => vscode.postMessage({ type: "agentsWindow" });
     document.getElementById("update").onclick = () => vscode.postMessage({ type: "checkUpdate" });
     window.addEventListener("message", (ev) => {
+      if (ev.source && ev.source !== window) return;
       if (ev.data && ev.data.payload) render(ev.data.payload);
     });
     vscode.postMessage({ type: "ready" });

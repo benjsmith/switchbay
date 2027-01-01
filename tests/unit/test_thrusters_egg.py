@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from switchbay import modestore, tabstore, tools
+from switchbay import modestore, tabstore, tools, ui_focus
 
 
 def _kinds(ws: Path) -> list[str]:
@@ -44,9 +44,15 @@ def test_hidden_from_user_tabs_list(tmp_path: Path) -> None:
 def test_hidden_from_agent_ui_state(tmp_path: Path) -> None:
     (tmp_path / "wiki").mkdir()
     tabstore.add_thrusters_tab(tmp_path)
+    ui_focus.save(tmp_path, "tabs", {
+        "active_id": "thrusters",
+        "active_kind": "thrusters",
+        "active_title": "Hopper",
+    })
     out = tools.execute("ui_state", tmp_path, {})
     assert isinstance(out, dict)
     assert all(t.get("kind") != "thrusters" for t in out["tabs"])
     assert all(t.get("title") != "Hopper" for t in out["tabs"])
+    assert out["active"] is None
     opened = tools.execute("open_tab", tmp_path, {"tab": "Hopper"})
     assert isinstance(opened, dict) and opened.get("ok") is False

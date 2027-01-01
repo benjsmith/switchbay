@@ -895,7 +895,20 @@ async def handle_json(request: web.Request) -> web.Response:
     if path.startswith("/api/watch-folders"):
         return web.json_response({"folders": [], "pending": []})
     if path.startswith("/api/streams"):
-        return web.json_response({"streams": []})
+        return web.json_response({
+            "accounts": [],
+            "providers": {
+                "imap": {
+                    "label": "IMAP",
+                    "needs_secret": True,
+                    "auth": "password",
+                    "fields": [],
+                    "setup_help": "",
+                },
+            },
+            "redirect_uri": "",
+            "workspaces": [],
+        })
     if path.startswith("/api/orchestration"):
         return web.json_response({"runs": [], "policy": {}, "interrupted": []})
     if path.startswith("/api/llm"):
@@ -905,6 +918,13 @@ async def handle_json(request: web.Request) -> web.Response:
             "keychain_backend": "none",
             "default_provider": "",
             "default_model": "",
+            "policy": {
+                "profile": "open",
+                "features": {
+                    "user_mcp_servers": True,
+                    "comms_streams": True,
+                },
+            },
         })
     if path.startswith("/api/verbs"):
         return web.json_response({"verbs": []})

@@ -375,13 +375,32 @@ test("Assistant Settings hides packs, MCP, Pi, wiki health, and comms", async ({
   await page.getByRole("button", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { name: "Chat models" })).toBeVisible();
   await page.getByTestId("settings-section-agents").click();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
   await expect(page.getByRole("heading", { name: "Extension packs" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "MCP servers" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Pi coding agent" })).toHaveCount(0);
   await page.getByTestId("settings-section-workspace").click();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
   await expect(page.getByRole("heading", { name: "Wiki health" })).toHaveCount(0);
   await page.getByTestId("settings-section-sharing").click();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
   await expect(page.getByRole("heading", { name: "Comms streams" })).toHaveCount(0);
+});
+
+test("Workbench Settings shows packs, MCP, Pi, wiki health, and comms after Advanced", async ({ page }) => {
+  await open(page, "power", "light", 1280);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByTestId("settings-section-agents").click();
+  await expect(page.getByRole("heading", { name: "Extension packs" })).toBeVisible();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
+  await expect(page.getByRole("heading", { name: "MCP servers" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pi coding agent" })).toBeVisible();
+  await page.getByTestId("settings-section-workspace").click();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
+  await expect(page.getByRole("heading", { name: "Wiki health" })).toBeVisible();
+  await page.getByTestId("settings-section-sharing").click();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
+  await expect(page.getByRole("heading", { name: "Comms streams" })).toBeVisible();
 });
 
 test("Assistant keeps Sharing available", async ({ page }) => {
@@ -636,6 +655,41 @@ test("phone fire thrusters opens the Mars Hopper tab", async ({ page }) => {
   await expect(frame).toHaveAttribute("src", "https://benjsmith.github.io/mars-hopper/");
   await page.locator(".sy-report-bar").getByRole("button", { name: "Close", exact: true }).click();
   await expect(frame).toHaveCount(0);
+});
+
+test("Hopper frame cannot open a wiki page", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await openHopper(page);
+  await expect.poll(() => page.frames().some((frame) => frame.url().includes("/mars-hopper"))).toBe(true);
+  const hopper = page.frames().find((frame) => frame.url().includes("/mars-hopper"));
+  expect(hopper).toBeTruthy();
+  await hopper!.evaluate(() => {
+    parent.postMessage({ type: "sy-open-wiki", target: "hopper-break-probe" }, "*");
+  });
+  await page.waitForTimeout(800);
+  await expect(page.getByText("No wiki page matches")).toHaveCount(0);
+  await expect(page.locator(".sy-toast")).toHaveCount(0);
+});
+
+test("Hopper frame navigation returns to the game", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await openHopper(page);
+  const frameEl = page.locator('iframe[title="Mars Hopper"]');
+  await expect(frameEl).toHaveAttribute("src", "https://benjsmith.github.io/mars-hopper/");
+  await expect.poll(() => page.frames().some((frame) => frame.url().includes("/mars-hopper"))).toBe(true);
+  const hopper = page.frames().find((frame) => frame.url().includes("/mars-hopper"));
+  expect(hopper).toBeTruthy();
+  await hopper!.evaluate(() => {
+    location.href = "https://benjsmith.github.io/";
+  });
+  await expect.poll(() => {
+    const current = page.frames().find((frame) => frame !== page.mainFrame());
+    return current?.url() || "";
+  }, { timeout: 15_000 }).toMatch(/^https:\/\/benjsmith\.github\.io\/mars-hopper\/?/);
+  await expect(page.locator('iframe[title="Mars Hopper"]')).toHaveAttribute(
+    "src",
+    "https://benjsmith.github.io/mars-hopper/",
+  );
 });
 
 test("Settings CSP blocks framing another origin", async ({ page }) => {
