@@ -50,22 +50,16 @@ DEFAULT_WIKI_SOURCES: dict[str, bool] = {
 }
 
 SOURCE_LABELS: dict[str, str] = {
-    SOURCE_CHAT_INSIGHTS: (
-        "Chat insights: decisions, constraints, and preferences stated in threads"
-    ),
-    SOURCE_LOCAL_DOCS: "Local docs, contracts, invoices, and POs",
-    SOURCE_STAKEHOLDERS: "Stakeholder networks",
-    SOURCE_DESIGN_DECISIONS: (
-        "Design decisions, including rejected alternatives and their reasons"
-    ),
-    SOURCE_GITHUB_PR_EVIDENCE: (
-        "GitHub PRs and reviews as linked evidence on graph pages"
-    ),
+    SOURCE_CHAT_INSIGHTS: "Chat threads",
+    SOURCE_LOCAL_DOCS: "Documents in this workspace",
+    SOURCE_STAKEHOLDERS: "People and organisations",
+    SOURCE_DESIGN_DECISIONS: "Design choices",
+    SOURCE_GITHUB_PR_EVIDENCE: "GitHub pull requests",
 }
 
 CODE_CONTENT_NOTE = (
-    "Code files are never ingested as content. Graph pages link to code "
-    "by path and commit."
+    "Source code is never copied into the graph. Pages link to code "
+    "by file path and commit."
 )
 
 # Extensions that are source code. Content ingestion refuses these even

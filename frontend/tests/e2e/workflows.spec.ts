@@ -360,6 +360,7 @@ test("agents dashboard shows desks and skills", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Agent Dashboard" })).toBeVisible();
   await expect(page.getByRole("heading", { name: /^Desks/ })).toBeVisible();
   await expect(page.getByRole("heading", { name: /^Skills/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Saved prompts" })).toBeVisible();
 });
 
 test("rail echoes a chat line", async ({ page }) => {

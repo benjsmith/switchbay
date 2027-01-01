@@ -47,6 +47,6 @@ test("GitHub PR toggle locks when enterprise policy refuses the fetch", () => {
 });
 
 test("code content note states that code is linked by path and commit", () => {
-  assert.match(CODE_CONTENT_NOTE, /never ingested as content/);
-  assert.match(CODE_CONTENT_NOTE, /path and commit/);
+  assert.match(CODE_CONTENT_NOTE, /never copied into the graph/);
+  assert.match(CODE_CONTENT_NOTE, /file path and commit/);
 });

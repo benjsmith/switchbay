@@ -64,19 +64,6 @@ export default function ThreadSyncSettings({ open, onClose }: { open: boolean; o
         Share a thread with other people. Save a sync server URL, then choose Share on the thread. Messages are encrypted on this computer before they leave.
       </p>
       <SettingsMoreInfo section="sharing" onClose={onClose} />
-      <p className="sy-settings-help">
-        Saved prompts, including this help, live in one JSONL file.{" "}
-        <button
-          type="button"
-          className="sy-settings-more-btn"
-          onClick={() => {
-            onClose();
-            window.dispatchEvent(new CustomEvent("sy:open-prompts-file"));
-          }}
-        >
-          Open saved prompts
-        </button>
-      </p>
       {reason && <p className="sy-share-note">{reason}</p>}
       <div className="sy-settings-fields">
         <label className="sy-settings-field" htmlFor="sy-thread-sync-backend">

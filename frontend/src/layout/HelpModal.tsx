@@ -245,12 +245,31 @@ export default function HelpModal({ open, onClose, topic = null }: Props) {
           <h4 id="sy-help-workspace">Settings: Workspace</h4>
           <p>
             Settings, then Workspace, covers this folder. Turn the wiki on to
-            organise pages. Workspaces home is the folder where new workspaces
-            are created. The curator profile is a set of rules for this
-            workspace. The first line is also used to route incoming messages.
-            Watch folders copy new files into the workspace. Files already in
-            the folder stay where they are. Wiki pages are written later, when
-            you curate.
+            organise pages. The project graph is that wiki. Open the Wiki tab
+            to read the pages, and the Graph tab to see how they link. On a
+            coding folder, the wiki is stored outside the repository, and
+            checkouts of the same project share it.
+          </p>
+          <p>
+            The project graph switches are saved for this workspace. Chat
+            threads means conversations in this workspace. Documents in this
+            workspace means files kept with the workspace, including the vault.
+            People and organisations are names and relationships taken from
+            those conversations and documents; there is no separate contacts
+            list. Design choices are decisions and rejected alternatives taken
+            from conversations, documents, and wiki pages. GitHub pull requests
+            means titles, descriptions, and reviews, kept as links. That switch
+            stays off until you turn it on, and an organisation policy can lock
+            it. Source code is never copied into the graph.
+          </p>
+          <p>
+            Curation does not read these switches yet. Turning one off does not
+            change what curation writes today. Wiki pages are written when you
+            curate. Workspaces home is the folder where new workspaces are
+            created. The curator profile is a set of rules for this workspace.
+            The first line is also used to route incoming messages. Watch
+            folders copy new files into the workspace. Files already in the
+            folder stay where they are.
           </p>
           <p>
             Advanced holds chat-history storage and wiki health. Chat history
@@ -268,6 +287,11 @@ export default function HelpModal({ open, onClose, topic = null }: Props) {
           <p>
             Advanced holds incoming message streams and permanent deletion of
             old conversations. Deleting a conversation cannot be undone.
+          </p>
+          <p>
+            Saved prompts are on the Agents tab. A saved prompt is a message
+            you keep so you can run it again with /prompts. Open saved prompts
+            shows the list so you can read or edit it.
           </p>
 
           <h4>Glossary</h4>

@@ -23,15 +23,23 @@ export const DEFAULT_WIKI_SOURCES: WikiSourcesMap = {
 };
 
 export const WIKI_SOURCE_LABELS: Record<WikiSourceKey, string> = {
-  chat_insights: "Chat insights: decisions, constraints, and preferences stated in threads",
-  local_docs: "Local docs, contracts, invoices, and POs",
-  stakeholders: "Stakeholder networks",
-  design_decisions: "Design decisions, including rejected alternatives and their reasons",
-  github_pr_evidence: "GitHub PRs and reviews as linked evidence on graph pages",
+  chat_insights: "Chat threads",
+  local_docs: "Documents in this workspace",
+  stakeholders: "People and organisations",
+  design_decisions: "Design choices",
+  github_pr_evidence: "GitHub pull requests",
+};
+
+export const WIKI_SOURCE_DETAILS: Record<WikiSourceKey, string> = {
+  chat_insights: "Decisions, constraints, and preferences written in this workspace's conversations.",
+  local_docs: "Documents kept with this workspace, including files in the vault. Source code is left out.",
+  stakeholders: "Names and relationships taken from those conversations and documents. There is no separate contacts list.",
+  design_decisions: "Choices, including rejected alternatives and why, taken from conversations, documents, and wiki pages.",
+  github_pr_evidence: "Pull request titles, descriptions, and reviews, stored as links on graph pages. Off until you turn this on.",
 };
 
 export const CODE_CONTENT_NOTE =
-  "Code files are never ingested as content. Graph pages link to code by path and commit.";
+  "Source code is never copied into the graph. Pages link to code by file path and commit.";
 
 export type WikiSourcesPolicy = {
   profile?: string;

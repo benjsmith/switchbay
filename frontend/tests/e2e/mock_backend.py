@@ -158,6 +158,7 @@ def _tabs() -> list[dict[str, Any]]:
         ]
     tabs = [
         {"id": "wiki", "title": "Wiki", "kind": "wiki", "source": "core"},
+        {"id": "editor", "title": "Editor", "kind": "markdown", "source": "core"},
         {"id": "agents", "title": "Agents", "kind": "agents", "source": "system"},
         {"id": "comms", "title": "Comms", "kind": "comms", "source": "user"},
     ]
@@ -826,6 +827,30 @@ async def handle_json(request: web.Request) -> web.Response:
             "options": [],
             "selected": None,
         })
+    if path == "/api/workspaces/wiki/sources":
+        sources = STATE.setdefault("wiki_sources", {
+            "chat_insights": True,
+            "local_docs": True,
+            "stakeholders": True,
+            "design_decisions": True,
+            "github_pr_evidence": False,
+        })
+        if request.method in ("POST", "PATCH"):
+            body = await request.json()
+            patch = body.get("sources", body) if isinstance(body, dict) else {}
+            if isinstance(patch, dict):
+                for key, value in patch.items():
+                    if key in sources and isinstance(value, bool):
+                        sources[key] = value
+        return web.json_response({
+            "sources": dict(sources),
+            "effective_sources": dict(sources),
+            "code_ingestion": {
+                "allowed": False,
+                "note": "Source code is never copied into the graph. Pages link to code by file path and commit.",
+            },
+            "policy": {"profile": "open", "github_pr_fetch_allowed": True},
+        })
     if path.startswith("/api/workspaces"):
         return web.json_response({
             "home": STATE["workspace"],
@@ -969,6 +994,13 @@ async def handle_json(request: web.Request) -> web.Response:
         return web.json_response({"desks": []})
     if path.startswith("/api/skills"):
         return web.json_response({"skills": []})
+    if path == "/api/prompts/ensure":
+        return web.json_response({"ok": True})
+    if path == "/api/prompts/file":
+        return web.json_response({
+            "content": "# Saved prompts\n",
+            "text": "# Saved prompts\n",
+        })
     if path.startswith("/api/proposals"):
         return web.json_response({"proposals": []})
     return web.json_response({})
@@ -1306,6 +1338,13 @@ async def handle_e2e_seed(request: web.Request) -> web.Response:
         if "product_locked" in body:
             STATE["product_locked"] = bool(body.get("product_locked"))
         if body.get("reset_product"):
+            STATE["wiki_sources"] = {
+                "chat_insights": True,
+                "local_docs": True,
+                "stakeholders": True,
+                "design_decisions": True,
+                "github_pr_evidence": False,
+            }
             STATE["thrusters"] = False
             STATE["product_id"] = "full"
             STATE["product_defs"] = {}
@@ -1692,6 +1731,7 @@ def build_app(dist: pathlib.Path) -> web.Application:
     app.router.add_get("/ws", handle_ws)
     app.router.add_route("GET", "/api/{tail:.*}", handle_json)
     app.router.add_route("POST", "/api/{tail:.*}", handle_json)
+    app.router.add_route("PATCH", "/api/{tail:.*}", handle_json)
     app.router.add_get("/", handle_index)
     if dist.is_dir():
         app.router.add_static("/", dist, show_index=False)

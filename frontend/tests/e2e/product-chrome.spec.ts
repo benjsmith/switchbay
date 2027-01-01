@@ -504,6 +504,53 @@ test("custom create, edit, restore, undo, and delete stay inside the modal", asy
   await expect(page.getByTestId("product-brand")).toContainText("Workbench");
 });
 
+test("Workspace project graph names each source and where it is read", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const modal = page.locator(".sy-confirm.sy-settings");
+  await modal.getByTestId("settings-section-workspace").click();
+  const block = modal.locator(".sy-wiki-sources");
+  await expect(block.getByRole("heading", { name: "Project graph" })).toBeVisible();
+  await expect(block).toContainText("Open the Wiki tab");
+  await expect(block).toContainText("Curation does not read them yet");
+  await expect(block.getByText("Chat threads", { exact: true })).toBeVisible();
+  await expect(block).toContainText("conversations");
+  await expect(block.getByText("Documents in this workspace", { exact: true })).toBeVisible();
+  await expect(block).toContainText("vault");
+  await expect(block.getByText("People and organisations", { exact: true })).toBeVisible();
+  await expect(block).toContainText("no separate contacts list");
+  await expect(block.getByText("Design choices", { exact: true })).toBeVisible();
+  await expect(block.getByText("GitHub pull requests", { exact: true })).toBeVisible();
+  await expect(block).not.toContainText("invoices");
+  await expect(block).not.toContainText("Stakeholder networks");
+  const docs = block.getByRole("checkbox", { name: /Documents in this workspace/ });
+  await expect(docs).toBeChecked();
+  await docs.click();
+  await expect(docs).not.toBeChecked();
+});
+
+test("Sharing and history no longer opens saved prompts", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const modal = page.locator(".sy-confirm.sy-settings");
+  await modal.getByTestId("settings-section-sharing").click();
+  await expect(modal.getByRole("heading", { name: "Sharing and history" })).toBeVisible();
+  await expect(modal.getByText("Saved prompts")).toHaveCount(0);
+  await expect(modal.getByRole("button", { name: "Open saved prompts" })).toHaveCount(0);
+  await expect(modal.getByText("JSONL")).toHaveCount(0);
+});
+
+test("Agents tab lists saved prompts and opens them", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.getByRole("tab", { name: "Agents" }).click();
+  await expect(page.getByRole("heading", { name: "Saved prompts" })).toBeVisible();
+  await expect(page.getByText("Saved prompts are messages you keep so you can run them again.")).toBeVisible();
+  await expect(page.getByText("JSONL")).toHaveCount(0);
+  await page.getByRole("button", { name: "Open saved prompts" }).click();
+  await expect(page.getByText("switchbay-config/prompts.jsonl")).toBeVisible();
+});
+
 test("main Settings catalog lists the top-level sections", async ({ page }) => {
   await open(page, "power", "light", 1440);
   await page.setViewportSize({ width: 1440, height: 900 });

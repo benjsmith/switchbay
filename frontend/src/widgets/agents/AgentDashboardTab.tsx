@@ -738,6 +738,21 @@ export default function AgentDashboardTab() {
       <Section title="Skills" subtitle="author + iterate your own">
         <SkillsPanel />
       </Section>
+
+      <Section title="Saved prompts" subtitle="run one again with /prompts">
+        <p className="sy-agents-desc">
+          Saved prompts are messages you keep so you can run them again.
+        </p>
+        <button
+          type="button"
+          className="sy-confirm-btn"
+          onClick={() => {
+            window.dispatchEvent(new CustomEvent("sy:open-prompts-file"));
+          }}
+        >
+          Open saved prompts
+        </button>
+      </Section>
     </div>
   );
 }
