@@ -750,7 +750,7 @@ def _run_command(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     blocked = playwright_cli.shell_block_reason(cmd)
     if blocked:
         return {"ok": False, "error": blocked}
-    deny = permissions.hard_deny_reason("Bash", {"command": display})
+    deny = permissions.hard_deny_reason("Bash", {"command": display}, workspace)
     if deny:
         return {"ok": False, "error": deny}
     cwd = workspace
@@ -2815,6 +2815,8 @@ def _find_filters(payload: dict[str, Any]) -> tuple[dict[str, str], list[str], s
 def _wiki_files(workspace: Path, prefix: str):
     """(workspace-relative path, absolute path) of every wiki page under
     `prefix`, in path order. Hidden folders are skipped."""
+    from . import project_kg_ingest
+    project_kg_ingest.migrate_legacy_github_pages(workspace)
     top = _wiki_root(workspace)
     start = top / prefix if prefix else top
     if not start.is_dir():
@@ -2833,6 +2835,8 @@ def _wiki_files(workspace: Path, prefix: str):
                     subdirs.append(Path(e.path))
             elif e.name.endswith(".md"):
                 p = Path(e.path)
+                if project_kg_ingest.github_material_blocked(workspace, p):
+                    continue
                 yield p.relative_to(_wiki_base(workspace)).as_posix(), p
         stack.extend(reversed(subdirs))
 

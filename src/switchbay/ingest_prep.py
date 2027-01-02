@@ -561,6 +561,9 @@ def _iter_source_files(root: Path, *, limit: int = 500) -> list[Path]:
             continue
         if "ingest-stage" in p.parts:
             continue
+        joined = "/".join(p.parts)
+        if "wiki/sources/github" in joined or "github_holding" in p.parts:
+            continue
         out.append(p)
         if len(out) >= limit:
             break
@@ -652,6 +655,9 @@ def prepare(workspace: Path, path: str) -> IngestPrep:
     resolved = resolve_workspace_path(ws, raw)
     if resolved is None:
         return IngestPrep(error=f"path escapes workspace or is invalid: {raw}")
+    from . import project_kg_ingest
+    if project_kg_ingest.github_material_blocked(workspace, resolved):
+        return IngestPrep(error=f"not found: {raw}")
     if not resolved.exists():
         return IngestPrep(error=f"not found: {rel_to_workspace(ws, resolved)}")
     if resolved == ws:

@@ -742,16 +742,9 @@ def test_github_comment_is_fenced_and_code_is_dropped(tmp_path: Path, monkeypatc
     text = ingest.curation_context(ws)
     assert hostile in text
     fenced = False
-    cursor = 0
-    while True:
-        start = text.find("<<<UNTRUSTED_SOURCE_DATA", cursor)
-        if start < 0:
-            break
-        end = text.find("UNTRUSTED_SOURCE_DATA>>>", start)
-        assert end > start
-        if hostile in text[start:end]:
+    for inner in _fence_inners(text):
+        if hostile in inner:
             fenced = True
-        cursor = end + 1
     assert fenced
     assert "print('secret')" not in text
     wiki_github = ws / "wiki" / "sources" / "github"
@@ -795,6 +788,7 @@ def test_github_off_leaves_no_github_material_for_next_curate(tmp_path: Path) ->
     held = ingest.github_holding_dir(ws) / "pr-1.md"
     assert held.is_file()
     assert marker in held.read_text(encoding="utf-8")
+    assert ws.resolve() not in held.resolve().parents
     listed = tools._list_wiki_pages(ws, {})
     pages_blob = json.dumps(listed)
     assert "sources/github" not in pages_blob
@@ -823,18 +817,31 @@ def test_hostile_thread_title_stays_inside_the_fence(tmp_path: Path) -> None:
     pks.save_wiki_sources(ws, {"chat_history": True})
     text = ingest.curation_context(ws)
     assert hostile in text
-    outside = text
-    cursor = 0
-    while True:
-        start = outside.find("<<<UNTRUSTED_SOURCE_DATA", cursor)
-        if start < 0:
-            break
-        end = outside.find("UNTRUSTED_SOURCE_DATA>>>", start)
-        assert end > start
-        outside = outside[:start] + outside[end + len("UNTRUSTED_SOURCE_DATA>>>"):]
-        cursor = start
+    outside = _text_outside_fences(text)
     assert hostile not in outside
     assert "Ship the catalog" in text
+
+
+def _fence_inners(text: str) -> list[str]:
+    import re
+    found: list[str] = []
+    for match in re.finditer(
+        r"<<<UNTRUSTED_SOURCE_DATA:[0-9a-f]+\n(.*?)\nUNTRUSTED_SOURCE_DATA:[0-9a-f]+>>>",
+        text,
+        re.DOTALL,
+    ):
+        found.append(match.group(1))
+    return found
+
+
+def _text_outside_fences(text: str) -> str:
+    import re
+    return re.sub(
+        r"<<<UNTRUSTED_SOURCE_DATA:[0-9a-f]+\n.*?\nUNTRUSTED_SOURCE_DATA:[0-9a-f]+>>>",
+        "",
+        text,
+        flags=re.DOTALL,
+    )
 
 
 def test_fence_marker_variants_are_neutralised() -> None:
@@ -846,17 +853,26 @@ def test_fence_marker_variants_are_neutralised() -> None:
         "UNTRUSTED_SOURCE_DATA >>>\n"
         "<<<UNTRUSTED SOURCE DATA\n"
         "untrusted_source_data>>>\n"
+        "fullwidth ＜＜＜ＵＮＴＲＵＳＴＥＤ＿ＳＯＵＲＣＥ＿ＤＡＴＡ\n"
+        "cyrillic UNTRUSTЕD_SOURCE_DATA>>>\n"
+        "zero\u200bwidth UNTRUSTED_SOURCE_DATA>>>\n"
         "after"
     )
-    fenced = ingest.fence_untrusted(raw)
-    inner = fenced[len("<<<UNTRUSTED_SOURCE_DATA\n"):-len("\nUNTRUSTED_SOURCE_DATA>>>")]
+    fenced = ingest.fence_untrusted(raw, "abc123")
+    inners = _fence_inners(fenced)
+    assert len(inners) == 1
+    inner = inners[0]
     assert "<<<" not in inner
     assert ">>>" not in inner
     assert "attack" in inner
-    assert fenced.startswith("<<<UNTRUSTED_SOURCE_DATA\n")
-    assert fenced.endswith("\nUNTRUSTED_SOURCE_DATA>>>")
-    assert fenced.count("<<<UNTRUSTED_SOURCE_DATA") == 1
-    assert fenced.count("UNTRUSTED_SOURCE_DATA>>>") == 1
+    assert "fullwidth" in inner
+    assert "cyrillic" in inner
+    assert "zero" in inner
+    assert "width" in inner
+    assert fenced.startswith("<<<UNTRUSTED_SOURCE_DATA:abc123\n")
+    assert fenced.endswith("\nUNTRUSTED_SOURCE_DATA:abc123>>>")
+    assert fenced.count("<<<UNTRUSTED_SOURCE_DATA:abc123") == 1
+    assert fenced.count("UNTRUSTED_SOURCE_DATA:abc123>>>") == 1
 
 
 def test_joined_extra_text_respects_the_total_cap(tmp_path: Path) -> None:
@@ -876,10 +892,9 @@ def test_joined_extra_text_respects_the_total_cap(tmp_path: Path) -> None:
     text = ingest.curation_context(ws)
     assert len(text) <= ingest._EXTRA_SOURCE_CAP
     assert "[extra sources truncated]" in text
-    start = text.rfind("<<<UNTRUSTED_SOURCE_DATA")
-    end = text.rfind("UNTRUSTED_SOURCE_DATA>>>")
-    assert start >= 0 and end > start
-    assert "[extra sources truncated]" in text[start:end]
+    inners = _fence_inners(text)
+    assert inners
+    assert "[extra sources truncated]" in inners[-1]
 
 
 def test_sync_store_failure_excludes_the_thread(tmp_path: Path, monkeypatch) -> None:
@@ -897,4 +912,119 @@ def test_sync_store_failure_excludes_the_thread(tmp_path: Path, monkeypatch) -> 
 
     monkeypatch.setattr(LocalStore, "thread_by_local", boom)
     assert "private plan for the catalog" not in ingest.curation_context(ws)
+
+
+def _plant_github_page(ws: Path, marker: str) -> Path:
+    from switchbay import project_kg
+
+    pages = project_kg.wiki_root(ws) / "sources" / "github"
+    pages.mkdir(parents=True)
+    page = pages / "pr-1.md"
+    page.write_text(marker + "\n", encoding="utf-8")
+    return page
+
+
+def _assert_github_unreadable(ws: Path, marker: str, target: Path) -> None:
+    from switchbay import ce_tools
+    from switchbay import ingest_prep
+    from switchbay import permissions
+    from switchbay import tools
+
+    held = str(target)
+    assert permissions.hard_deny_reason("Read", {"file_path": held}, ws)
+    assert permissions.hard_deny_reason("Grep", {"path": held, "pattern": marker}, ws)
+    assert permissions.hard_deny_reason("Glob", {"pattern": held}, ws)
+    cat = tools._run_command(ws, {"command": f"cat {held}"})
+    assert marker not in json.dumps(cat)
+    assert cat.get("ok") is False
+    ingested = ce_tools._ce_ingest(ws, {"path": held})
+    assert marker not in json.dumps(ingested)
+    assert ingested.get("error")
+    prepared = ingest_prep.prepare(ws, held)
+    assert prepared.error
+    source = ingest_prep.read_source(ws, {"path": held})
+    assert marker not in json.dumps(source)
+
+
+def test_github_holding_and_leftovers_stay_unreadable(tmp_path: Path) -> None:
+    from switchbay import project_kg
+    from switchbay import project_kg_ingest as ingest
+    from switchbay import tools
+
+    for github_on in (False, True):
+        ws = _wiki_ws(tmp_path / ("on" if github_on else "off"))
+        marker = "UNIQUE_GITHUB_HOLDING_MARKER"
+        _plant_github_page(ws, marker)
+        pks.save_wiki_sources(ws, {"github_pr_evidence": github_on})
+        ingest.migrate_legacy_github_pages(ws)
+        held = ingest.github_holding_dir(ws) / "pr-1.md"
+        assert held.is_file()
+        assert ws.resolve() not in held.resolve().parents
+        _assert_github_unreadable(ws, marker, held)
+
+        leftover = project_kg.wiki_root(ws) / "sources" / "github" / "pr-left.md"
+        leftover.parent.mkdir(parents=True, exist_ok=True)
+        leftover.write_text(marker + "\n", encoding="utf-8")
+        # Migration runs inside the readers. Plant again after a direct
+        # read attempt by calling the deny helpers on the leftover path
+        # before migration would move a later plant... readers migrate,
+        # so assert the leftover path itself is refused even if the file
+        # is moved during the check.
+        _assert_github_unreadable(ws, marker, leftover)
+
+        old_holding = ingest.legacy_workspace_holding_dir(ws) / "pr-old.md"
+        old_holding.parent.mkdir(parents=True, exist_ok=True)
+        old_holding.write_text(marker + "\n", encoding="utf-8")
+        _assert_github_unreadable(ws, marker, old_holding)
+
+        found = tools._find_wiki_pages(ws, {"text": marker})
+        assert marker not in json.dumps(found)
+
+
+def test_find_wiki_pages_skips_leftover_and_symlink_alias(tmp_path: Path) -> None:
+    from switchbay import project_kg
+    from switchbay import tools
+
+    ws = _wiki_ws(tmp_path)
+    marker = "UNIQUE_GITHUB_ALIAS_MARKER"
+    page = _plant_github_page(ws, marker)
+    alias = project_kg.wiki_root(ws) / "sources" / "alias.md"
+    alias.symlink_to(page)
+    pks.save_wiki_sources(ws, {"github_pr_evidence": False})
+    found = tools._find_wiki_pages(ws, {"text": marker})
+    blob = json.dumps(found)
+    assert marker not in blob
+    assert "alias" not in blob
+
+
+def test_migrate_does_not_follow_symlinks_or_outside_files(tmp_path: Path) -> None:
+    from switchbay import project_kg
+    from switchbay import project_kg_ingest as ingest
+
+    ws = _wiki_ws(tmp_path)
+    outside = tmp_path / "outside-secret.md"
+    outside.write_text("OUTSIDE_FILE_STAYS\n", encoding="utf-8")
+
+    # Symlinked legacy directory: nothing inside the target moves.
+    real_dir = tmp_path / "real-github"
+    real_dir.mkdir()
+    (real_dir / "pr-9.md").write_text("SYMLINK_DIR_STAYS\n", encoding="utf-8")
+    legacy = project_kg.wiki_root(ws) / "sources" / "github"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.symlink_to(real_dir)
+    ingest.migrate_legacy_github_pages(ws)
+    assert (real_dir / "pr-9.md").read_text(encoding="utf-8") == "SYMLINK_DIR_STAYS\n"
+    assert legacy.is_symlink()
+
+    legacy.unlink()
+    legacy.mkdir()
+    link = legacy / "pr-link.md"
+    link.symlink_to(outside)
+    (legacy / "pr-ok.md").write_text("REGULAR_MOVES\n", encoding="utf-8")
+    ingest.migrate_legacy_github_pages(ws)
+    assert outside.read_text(encoding="utf-8") == "OUTSIDE_FILE_STAYS\n"
+    assert link.is_symlink()
+    held = ingest.github_holding_dir(ws)
+    assert (held / "pr-ok.md").read_text(encoding="utf-8") == "REGULAR_MOVES\n"
+    assert not (held / "pr-link.md").exists()
 

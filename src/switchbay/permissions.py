@@ -980,7 +980,7 @@ def is_pre_approved(
 
     Hard-denied filesystem scans never pre-approve — even if a past
     "Approve + remember" saved `Bash(find*)`."""
-    if tool and tool_input is not None and hard_deny_reason(tool, tool_input):
+    if tool and tool_input is not None and hard_deny_reason(tool, tool_input, workspace):
         return False
     # Protected web egress never pre-approves — not via the builtin
     # MCP wildcard, not via a remembered pattern, not via session.
@@ -1120,7 +1120,88 @@ def _bash_is_skill_read(cmd: str) -> bool:
     return all(skillkit.path_is_skill_read(p) for p in paths)
 
 
-def hard_deny_reason(tool: str, tool_input: dict[str, Any]) -> str | None:
+_GITHUB_PATH_DENY = (
+    "Blocked: GitHub holding pages are not readable from the workspace."
+)
+_GITHUB_PATH_TOOLS = frozenset({
+    "Read", "read_file", "hashline_read",
+    "Grep", "grep", "Glob", "glob",
+    "Bash", "Shell", "bash", "command_execution",
+})
+_GITHUB_PATH_KEYS = (
+    "file_path", "target_file", "path", "pattern", "glob", "directory",
+)
+
+
+def _github_path_denied(workspace: Path | None, raw: str) -> bool:
+    text = (raw or "").replace("\\", "/")
+    if not text:
+        return False
+    if "wiki/sources/github" in text or ".curator/github_holding" in text:
+        return True
+    if workspace is None:
+        return "github_holding" in text
+    from . import project_kg_ingest
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        candidate = Path(workspace) / candidate
+    try:
+        resolved = candidate.resolve()
+    except (OSError, ValueError):
+        return False
+    if project_kg_ingest.is_github_material_path(workspace, resolved):
+        return True
+    # A search rooted above a leftover folder still reaches that folder.
+    for root in (
+        project_kg_ingest.github_holding_dir(workspace),
+        project_kg_ingest.legacy_github_pages_dir(workspace),
+        project_kg_ingest.legacy_workspace_holding_dir(workspace),
+    ):
+        try:
+            if root.exists() and (resolved == root.resolve() or resolved in root.resolve().parents):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def github_tool_deny_reason(
+    tool: str, tool_input: dict[str, Any], workspace: Path | None = None,
+) -> str | None:
+    """Refuse Read/Grep/Glob/Bash aimed at GitHub holding or leftover pages."""
+    name = _tool_basename(tool)
+    if name not in _GITHUB_PATH_TOOLS and tool not in _GITHUB_PATH_TOOLS:
+        return None
+    for key in _GITHUB_PATH_KEYS:
+        val = tool_input.get(key)
+        if isinstance(val, str) and _github_path_denied(workspace, val.strip()):
+            return _GITHUB_PATH_DENY
+    cmd = str(tool_input.get("command") or tool_input.get("cmd") or "").strip()
+    if not cmd:
+        return None
+    if "wiki/sources/github" in cmd.replace("\\", "/") or ".curator/github_holding" in cmd.replace("\\", "/"):
+        return _GITHUB_PATH_DENY
+    if workspace is None:
+        return None
+    try:
+        import shlex
+        tokens = shlex.split(cmd, posix=True)
+    except ValueError:
+        tokens = cmd.split()
+    for token in tokens[1:]:
+        cleaned = token.strip("'\"")
+        if cleaned.startswith("-"):
+            continue
+        if _github_path_denied(workspace, cleaned):
+            return _GITHUB_PATH_DENY
+    return None
+
+
+def hard_deny_reason(
+    tool: str,
+    tool_input: dict[str, Any],
+    workspace: Path | None = None,
+) -> str | None:
     """Return a human reason if this tool call is always denied.
 
     Covers Bash/Shell (and any tool input with a shell `command`/`cmd`
@@ -1132,6 +1213,9 @@ def hard_deny_reason(tool: str, tool_input: dict[str, Any]) -> str | None:
     frame is denied here too. Shell commands are not. A search for
     the word captcha, or a filename that says keychain, stays allowed.
     """
+    github_deny = github_tool_deny_reason(tool, tool_input, workspace)
+    if github_deny:
+        return github_deny
     from . import act_tiers
     if tool in {"act_step", "act_run"} or _tool_basename(tool) in {"act_step", "act_run"}:
         reason = act_tiers.step_never_reason(tool_input)

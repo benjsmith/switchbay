@@ -10,9 +10,12 @@ Run: python -m switchbay serve --workspace PATH
 
 from __future__ import annotations
 
+import contextvars
 import json
 import re
+import secrets
 import subprocess
+import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -21,6 +24,7 @@ from typing import Any
 from . import conversations
 from . import project_kg
 from . import project_kg_sources as pks
+from . import statedir
 from .sync.localstore import LocalStore
 
 _CHAT_LIMIT = 40
@@ -34,13 +38,26 @@ _ARTIFACT_MARKERS = (
 _FENCE_START = "<<<UNTRUSTED_SOURCE_DATA"
 _FENCE_END = "UNTRUSTED_SOURCE_DATA>>>"
 _FENCE_OPEN_RE = re.compile(
-    r"<\s*<\s*<\s*UNTRUSTED[\s_]*SOURCE[\s_]*DATA",
+    r"<\s*<\s*<\s*UNTRUSTED[\s_]*SOURCE[\s_]*DATA(?::[0-9a-f]+)?",
     re.IGNORECASE,
 )
 _FENCE_CLOSE_RE = re.compile(
-    r"UNTRUSTED[\s_]*SOURCE[\s_]*DATA\s*>\s*>\s*>",
+    r"UNTRUSTED[\s_]*SOURCE[\s_]*DATA(?::[0-9a-f]+)?\s*>\s*>\s*>",
     re.IGNORECASE,
 )
+_FENCE_NONCE = contextvars.ContextVar("switchbay_fence_nonce", default="")
+# Look-alikes for the letters in UNTRUSTED_SOURCE_DATA. Applied after NFKC.
+_CONFUSABLES = str.maketrans({
+    "А": "A", "а": "a", "Α": "A", "α": "a",
+    "С": "C", "с": "c", "Ϲ": "C", "ϲ": "c",
+    "Е": "E", "е": "e", "Ε": "E", "ε": "e",
+    "О": "O", "о": "o", "Ο": "O", "ο": "o",
+    "Р": "P", "р": "p", "Ρ": "P", "ρ": "p",
+    "Т": "T", "т": "t", "Τ": "T", "τ": "t",
+    "Ѕ": "S", "ѕ": "s",
+    "Ν": "N", "Η": "H",
+    "Ｄ": "D",
+})
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _FENCED_CODE = re.compile(r"```.*?```", re.DOTALL)
 _EXTRA_SOURCE_CAP = 16000
@@ -52,25 +69,83 @@ def drop_fenced_code(text: str) -> str:
     return _FENCED_CODE.sub("", text or "")
 
 
+def _normalise_for_fence(text: str) -> tuple[str, list[int]]:
+    """NFKC, drop format characters, and map marker look-alikes.
+
+    Returns the normalised text and, for each normalised character, the
+    index of the original character it came from.
+    """
+    chars: list[str] = []
+    origin: list[int] = []
+    for index, char in enumerate(text):
+        if unicodedata.category(char) == "Cf":
+            continue
+        folded = unicodedata.normalize("NFKC", char).translate(_CONFUSABLES)
+        for piece in folded:
+            if unicodedata.category(piece) == "Cf":
+                continue
+            chars.append(piece)
+            origin.append(index)
+    return "".join(chars), origin
+
+
 def neutralize_fence_markers(text: str) -> str:
-    cleaned = _FENCE_OPEN_RE.sub("[fence marker removed]", text or "")
-    return _FENCE_CLOSE_RE.sub("[fence marker removed]", cleaned)
+    """Remove fence opener and closer variants, including look-alikes."""
+    raw = text or ""
+    normalised, origin = _normalise_for_fence(raw)
+    spans: list[tuple[int, int]] = []
+    for pattern in (_FENCE_OPEN_RE, _FENCE_CLOSE_RE):
+        for match in pattern.finditer(normalised):
+            if match.start() >= len(origin) or match.end() == 0:
+                continue
+            start = origin[match.start()]
+            end = origin[match.end() - 1] + 1
+            spans.append((start, end))
+    if not spans:
+        return raw
+    spans.sort()
+    merged: list[tuple[int, int]] = []
+    for start, end in spans:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    out: list[str] = []
+    cursor = 0
+    for start, end in merged:
+        out.append(raw[cursor:start])
+        out.append("[fence marker removed]")
+        cursor = end
+    out.append(raw[cursor:])
+    return "".join(out)
 
 
-def fence_untrusted(text: str) -> str:
+def _fence_pair(nonce: str) -> tuple[str, str]:
+    return (
+        f"{_FENCE_START}:{nonce}",
+        f"UNTRUSTED_SOURCE_DATA:{nonce}>>>",
+    )
+
+
+def fence_untrusted(text: str, nonce: str | None = None) -> str:
+    token = nonce or _FENCE_NONCE.get() or secrets.token_hex(16)
+    start, end = _fence_pair(token)
     cleaned = neutralize_fence_markers(drop_fenced_code(text))
-    return f"{_FENCE_START}\n{cleaned.strip()}\n{_FENCE_END}"
+    return f"{start}\n{cleaned.strip()}\n{end}"
 
 
 def cap_extra_sources(text: str, limit: int = _EXTRA_SOURCE_CAP) -> str:
     """Cap joined extra-source text. The truncation note stays inside a fence."""
     if len(text) <= limit:
         return text
-    marker = "\n\n" + fence_untrusted(_TRUNCATION_NOTE)
+    nonce_match = re.search(r"<<<UNTRUSTED_SOURCE_DATA:([0-9a-f]+)", text)
+    nonce = nonce_match.group(1) if nonce_match else (_FENCE_NONCE.get() or secrets.token_hex(16))
+    start, end = _fence_pair(nonce)
+    marker = "\n\n" + fence_untrusted(_TRUNCATION_NOTE, nonce)
     budget = max(0, limit - len(marker))
     cut = text[:budget]
-    if cut.count(_FENCE_START) > cut.count(_FENCE_END):
-        closer = "\n" + _FENCE_END
+    if cut.count(start) > cut.count(end):
+        closer = "\n" + end
         cut = cut[: max(0, budget - len(closer))] + closer
     capped = cut + marker
     return capped[:limit]
@@ -222,52 +297,28 @@ def _github_get(url: str, token: str) -> Any:
 
 
 def github_holding_dir(workspace: Path) -> Path:
-    """Holding folder for GitHub pages. Outside the wiki source tree."""
-    return project_kg.ce_workspace(workspace) / _HOLDING_REL
+    """Holding folder for GitHub pages.
+
+    Lives in Switch Bay's per-workspace app-data directory, outside the
+    workspace folder, keyed by the workspace state id.
+    """
+    root = project_kg.ce_workspace(workspace)
+    return statedir.workspace_state_dir(root) / "github_holding"
 
 
 def legacy_github_pages_dir(workspace: Path) -> Path:
     return project_kg.wiki_root(workspace) / "sources" / "github"
 
 
+def legacy_workspace_holding_dir(workspace: Path) -> Path:
+    return project_kg.ce_workspace(workspace) / _HOLDING_REL
+
+
 def github_pages_dir(workspace: Path) -> Path:
     return github_holding_dir(workspace)
 
 
-def migrate_legacy_github_pages(workspace: Path) -> None:
-    """Move any wiki/sources/github pages into the holding folder.
-
-    The move keeps the file bytes. A holding file that already exists is
-    left in place, and the wiki copy is removed so it is no longer a
-    wiki source.
-    """
-    legacy = legacy_github_pages_dir(workspace)
-    if not legacy.is_dir():
-        return
-    dest = github_holding_dir(workspace)
-    dest.mkdir(parents=True, exist_ok=True)
-    for path in sorted(legacy.rglob("*")):
-        if not path.is_file():
-            continue
-        target = dest / path.relative_to(legacy)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if target.exists():
-            path.unlink()
-        else:
-            path.replace(target)
-    for dirpath in sorted(legacy.rglob("*"), reverse=True):
-        if dirpath.is_dir():
-            try:
-                dirpath.rmdir()
-            except OSError:
-                pass
-    try:
-        legacy.rmdir()
-    except OSError:
-        pass
-
-
-def _under(path: Path, root: Path) -> bool:
+def _inside_resolved(path: Path, root: Path) -> bool:
     try:
         path.resolve().relative_to(root.resolve())
     except (OSError, ValueError):
@@ -275,11 +326,72 @@ def _under(path: Path, root: Path) -> bool:
     return True
 
 
+def _migrate_regular_files(legacy: Path, dest: Path) -> None:
+    """Move regular files out of one legacy folder.
+
+    A symlinked legacy directory is left alone. Symlinked files are not
+    followed. A file is moved only when its resolved path stays inside
+    the legacy directory. Anything else stays where it is.
+    """
+    if legacy.is_symlink() or not legacy.is_dir():
+        return
+    try:
+        legacy_root = legacy.resolve()
+    except OSError:
+        return
+    dest.mkdir(parents=True, exist_ok=True)
+    for path in sorted(legacy.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        if not _inside_resolved(path, legacy_root):
+            continue
+        try:
+            relative = path.relative_to(legacy)
+        except ValueError:
+            continue
+        target = dest / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            path.unlink()
+        else:
+            path.replace(target)
+    for dirpath in sorted(legacy.rglob("*"), reverse=True):
+        if dirpath.is_symlink() or not dirpath.is_dir():
+            continue
+        try:
+            dirpath.rmdir()
+        except OSError:
+            pass
+    try:
+        legacy.rmdir()
+    except OSError:
+        pass
+
+
+def migrate_legacy_github_pages(workspace: Path) -> None:
+    """Move wiki/sources/github and .curator/github_holding into app data."""
+    dest = github_holding_dir(workspace)
+    _migrate_regular_files(legacy_github_pages_dir(workspace), dest)
+    _migrate_regular_files(legacy_workspace_holding_dir(workspace), dest)
+
+
+def _under(path: Path, root: Path) -> bool:
+    try:
+        resolved = path.resolve()
+        resolved.relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def is_github_material_path(workspace: Path, path: Path) -> bool:
     migrate_legacy_github_pages(workspace)
-    return _under(path, github_holding_dir(workspace)) or _under(
-        path, legacy_github_pages_dir(workspace)
+    roots = (
+        github_holding_dir(workspace),
+        legacy_github_pages_dir(workspace),
+        legacy_workspace_holding_dir(workspace),
     )
+    return any(_under(path, root) for root in roots)
 
 
 def github_material_blocked(workspace: Path, path: Path) -> bool:
@@ -378,6 +490,15 @@ def github_evidence(workspace: Path) -> str:
 
 def curation_context(workspace: Path) -> str:
     """Text curation may use from the enabled extra sources. Off means empty."""
+    nonce = secrets.token_hex(16)
+    token = _FENCE_NONCE.set(nonce)
+    try:
+        return _curation_context(workspace)
+    finally:
+        _FENCE_NONCE.reset(token)
+
+
+def _curation_context(workspace: Path) -> str:
     migrate_legacy_github_pages(workspace)
     sources = pks.load_wiki_sources(workspace)
     try:
