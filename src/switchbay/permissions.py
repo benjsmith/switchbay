@@ -1179,13 +1179,19 @@ def github_tool_deny_reason(
     cmd = str(tool_input.get("command") or tool_input.get("cmd") or "").strip()
     if not cmd:
         return None
-    if "wiki/sources/github" in cmd.replace("\\", "/") or ".curator/github_holding" in cmd.replace("\\", "/"):
+    normalized = cmd.replace("\\", "/")
+    if (
+        "wiki/sources/github" in normalized
+        or ".curator/github_holding" in normalized
+        or "github_holding" in normalized
+    ):
         return _GITHUB_PATH_DENY
     if workspace is None:
         return None
     try:
         import shlex
-        tokens = shlex.split(cmd, posix=True)
+        # posix=True treats Windows backslashes as escapes and hides the path.
+        tokens = shlex.split(cmd, posix=os.name != "nt")
     except ValueError:
         tokens = cmd.split()
     for token in tokens[1:]:
