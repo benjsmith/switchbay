@@ -11,7 +11,10 @@ Run: python -m switchbay serve --workspace PATH
 from __future__ import annotations
 
 import contextvars
+import errno
 import json
+import logging
+import os
 import re
 import secrets
 import subprocess
@@ -63,6 +66,12 @@ _FENCED_CODE = re.compile(r"```.*?```", re.DOTALL)
 _EXTRA_SOURCE_CAP = 16000
 _TRUNCATION_NOTE = "[extra sources truncated]"
 _HOLDING_REL = Path(".curator") / "github_holding"
+_HOLDING_HEADER = (
+    "# Pull request evidence\n\n"
+    "Untrusted GitHub text is marked below. "
+    "This page is not wiki source material.\n\n"
+)
+log = logging.getLogger(__name__)
 
 
 def drop_fenced_code(text: str) -> str:
@@ -326,12 +335,69 @@ def _inside_resolved(path: Path, root: Path) -> bool:
     return True
 
 
+def holding_page(text: str) -> str:
+    """Persist GitHub text only as a fenced, neutralised holding page."""
+    raw = text or ""
+    if (
+        raw.startswith("# Pull request evidence")
+        and "<<<UNTRUSTED_SOURCE_DATA:" in raw
+        and "UNTRUSTED_SOURCE_DATA:" in raw
+    ):
+        return raw if raw.endswith("\n") else raw + "\n"
+    return _HOLDING_HEADER + fence_untrusted(raw) + "\n"
+
+
+def _write_holding_file(dest: Path, text: str) -> None:
+    """Write via a temp file in the destination directory, then replace."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f".{dest.name}.{secrets.token_hex(4)}.partial")
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, dest)
+        try:
+            dirfd = os.open(dest.parent, os.O_RDONLY)
+        except OSError:
+            dirfd = -1
+        if dirfd >= 0:
+            try:
+                os.fsync(dirfd)
+            finally:
+                os.close(dirfd)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def _fence_holding_tree(dest: Path) -> None:
+    if not dest.is_dir() or dest.is_symlink():
+        return
+    for path in sorted(dest.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        if path.name.startswith("."):
+            continue
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        fenced = holding_page(raw)
+        if fenced != raw:
+            _write_holding_file(path, fenced)
+
+
 def _migrate_regular_files(legacy: Path, dest: Path) -> None:
     """Move regular files out of one legacy folder.
 
     A symlinked legacy directory is left alone. Symlinked files are not
     followed. A file is moved only when its resolved path stays inside
-    the legacy directory. Anything else stays where it is.
+    the legacy directory. The copy lands in the destination first, so a
+    cross-device move does not depend on rename. Anything else stays.
     """
     if legacy.is_symlink() or not legacy.is_dir():
         return
@@ -350,11 +416,12 @@ def _migrate_regular_files(legacy: Path, dest: Path) -> None:
         except ValueError:
             continue
         target = dest / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
             path.unlink()
-        else:
-            path.replace(target)
+            continue
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        _write_holding_file(target, holding_page(raw))
+        path.unlink()
     for dirpath in sorted(legacy.rglob("*"), reverse=True):
         if dirpath.is_symlink() or not dirpath.is_dir():
             continue
@@ -369,10 +436,44 @@ def _migrate_regular_files(legacy: Path, dest: Path) -> None:
 
 
 def migrate_legacy_github_pages(workspace: Path) -> None:
-    """Move wiki/sources/github and .curator/github_holding into app data."""
-    dest = github_holding_dir(workspace)
-    _migrate_regular_files(legacy_github_pages_dir(workspace), dest)
-    _migrate_regular_files(legacy_workspace_holding_dir(workspace), dest)
+    """Move wiki/sources/github and .curator/github_holding into app data.
+
+    A failure is logged. Callers still treat leftover paths as closed.
+    """
+    try:
+        dest = github_holding_dir(workspace)
+        _migrate_regular_files(legacy_github_pages_dir(workspace), dest)
+        _migrate_regular_files(legacy_workspace_holding_dir(workspace), dest)
+        _fence_holding_tree(dest)
+    except OSError as exc:
+        if getattr(exc, "errno", None) == errno.EXDEV:
+            log.exception("github holding migration hit a cross-device path")
+        else:
+            log.exception("github holding migration failed")
+    except Exception:  # noqa: BLE001
+        log.exception("github holding migration failed")
+
+
+def cwd_is_github_material(workspace: Path, cwd: Path) -> bool:
+    """True when a shell cwd is the holding folder, a leftover, or inside one."""
+    migrate_legacy_github_pages(workspace)
+    roots = (
+        github_holding_dir(workspace),
+        legacy_github_pages_dir(workspace),
+        legacy_workspace_holding_dir(workspace),
+    )
+    try:
+        resolved = cwd.resolve()
+    except OSError:
+        return False
+    for root in roots:
+        try:
+            base = root.resolve()
+        except OSError:
+            continue
+        if resolved == base or base in resolved.parents:
+            return True
+    return False
 
 
 def _under(path: Path, root: Path) -> bool:
@@ -449,11 +550,7 @@ def github_evidence(workspace: Path) -> str:
                     lines.append(fence_untrusted(excerpt))
                     pages.append((
                         f"pr-{number}.md",
-                        "# Pull request evidence\n\n"
-                        "Untrusted GitHub text is marked below. "
-                        "This page is not wiki source material.\n\n"
-                        + fence_untrusted(excerpt)
-                        + "\n",
+                        holding_page(excerpt),
                     ))
                     if cfg.get("comments") and number:
                         comments = _github_get(
@@ -482,7 +579,7 @@ def github_evidence(workspace: Path) -> str:
         dest = github_holding_dir(workspace)
         dest.mkdir(parents=True, exist_ok=True)
         for name, page in pages:
-            (dest / name).write_text(page, encoding="utf-8")
+            _write_holding_file(dest / name, page)
     if not lines:
         return ""
     return "GitHub pull requests and comments:\n" + "\n".join(lines)

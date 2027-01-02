@@ -1025,6 +1025,129 @@ def test_migrate_does_not_follow_symlinks_or_outside_files(tmp_path: Path) -> No
     assert outside.read_text(encoding="utf-8") == "OUTSIDE_FILE_STAYS\n"
     assert link.is_symlink()
     held = ingest.github_holding_dir(ws)
-    assert (held / "pr-ok.md").read_text(encoding="utf-8") == "REGULAR_MOVES\n"
+    moved = (held / "pr-ok.md").read_text(encoding="utf-8")
+    assert "REGULAR_MOVES" in moved
+    assert "<<<UNTRUSTED_SOURCE_DATA:" in moved
+    assert "Untrusted GitHub text" in moved
     assert not (held / "pr-link.md").exists()
+
+
+def test_run_command_refuses_holding_cwd_under_home(tmp_path: Path, monkeypatch) -> None:
+    import os
+    import shutil
+    from switchbay import project_kg_ingest as ingest
+    from switchbay import tools
+
+    state = Path.home() / f".switchbay-holding-cwd-{os.getpid()}"
+    monkeypatch.setenv("SWITCHBAY_STATE_DIR", str(state))
+    ws = _wiki_ws(tmp_path)
+    try:
+        _plant_github_page(ws, "CWD_HOLDING_MARKER")
+        ingest.migrate_legacy_github_pages(ws)
+        holding = ingest.github_holding_dir(ws)
+        assert holding.is_dir()
+        assert Path.home() in holding.resolve().parents
+        result = tools._run_command(ws, {"argv": ["pwd"], "cwd": str(holding)})
+        assert result.get("ok") is False
+        assert "CWD_HOLDING_MARKER" not in json.dumps(result)
+        relative = tools._run_command(
+            ws, {"command": "cat pr-1.md", "cwd": str(holding)},
+        )
+        assert relative.get("ok") is False
+        assert "CWD_HOLDING_MARKER" not in json.dumps(relative)
+    finally:
+        shutil.rmtree(state, ignore_errors=True)
+
+
+def test_holding_walk_returns_only_fenced_data(tmp_path: Path, monkeypatch) -> None:
+    import os
+    import shutil
+    from switchbay import project_kg_ingest as ingest
+    from switchbay import tools
+
+    state = Path.home() / f".switchbay-holding-walk-{os.getpid()}"
+    monkeypatch.setenv("SWITCHBAY_STATE_DIR", str(state))
+    ws = _wiki_ws(tmp_path)
+    marker = "RAW_PR_BODY_MARKER"
+    try:
+        _plant_github_page(ws, marker + "\n```\nprint('secret')\n```\n")
+        ingest.migrate_legacy_github_pages(ws)
+        holding = ingest.github_holding_dir(ws)
+        found = []
+        for path in state.rglob("*"):
+            if path.is_file():
+                found.append(path.read_text(encoding="utf-8", errors="replace"))
+        blob = "\n".join(found)
+        assert marker in blob
+        assert "print('secret')" not in blob
+        assert "Untrusted GitHub text" in blob
+        assert "<<<UNTRUSTED_SOURCE_DATA:" in blob
+        outside = blob
+        for inner in _fence_inners(blob):
+            outside = outside.replace(inner, "")
+        assert marker not in outside
+        import sys
+        env = tools._run_command(
+            ws,
+            {"argv": [sys.executable, "-c", "import os; print(os.environ.get('SWITCHBAY_STATE_DIR', ''))"]},
+        )
+        assert env.get("ok") is True
+        assert str(state) not in (env.get("stdout") or "")
+        assert (env.get("stdout") or "").strip() == ""
+    finally:
+        shutil.rmtree(state, ignore_errors=True)
+
+
+def test_migration_survives_cross_device_rename(tmp_path: Path, monkeypatch) -> None:
+    import errno
+    import os
+    from switchbay import project_kg
+    from switchbay import project_kg_ingest as ingest
+
+    ws = _wiki_ws(tmp_path)
+    pages = project_kg.wiki_root(ws) / "sources" / "github"
+    pages.mkdir(parents=True)
+    (pages / "pr-3.md").write_text("CROSS_DEVICE_BODY\n", encoding="utf-8")
+
+    def boom_replace(self, target):  # noqa: ARG001
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    def boom_rename(src, dst):  # noqa: ARG001
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    monkeypatch.setattr(Path, "replace", boom_replace)
+    monkeypatch.setattr(Path, "rename", boom_rename)
+    monkeypatch.setattr(os, "rename", boom_rename)
+    ingest.migrate_legacy_github_pages(ws)
+    held = ingest.github_holding_dir(ws) / "pr-3.md"
+    assert held.is_file()
+    text = held.read_text(encoding="utf-8")
+    assert "CROSS_DEVICE_BODY" in text
+    assert "<<<UNTRUSTED_SOURCE_DATA:" in text
+    assert not (pages / "pr-3.md").exists()
+    before = text
+    ingest.migrate_legacy_github_pages(ws)
+    assert held.read_text(encoding="utf-8") == before
+
+
+def test_failed_migration_does_not_crash_readers(tmp_path: Path, monkeypatch) -> None:
+    from switchbay import project_kg
+    from switchbay import project_kg_ingest as ingest
+    from switchbay import tools
+
+    ws = _wiki_ws(tmp_path)
+    marker = "LEFTOVER_AFTER_FAILED_MIGRATION"
+    pages = project_kg.wiki_root(ws) / "sources" / "github"
+    pages.mkdir(parents=True)
+    (pages / "pr-4.md").write_text(marker + "\n", encoding="utf-8")
+
+    def boom(legacy, dest):  # noqa: ARG001
+        raise OSError("migration failed")
+
+    monkeypatch.setattr(ingest, "_migrate_regular_files", boom)
+    listed = tools._list_wiki_pages(ws, {})
+    assert marker not in json.dumps(listed)
+    found = tools._find_wiki_pages(ws, {"text": marker})
+    assert marker not in json.dumps(found)
+    assert (pages / "pr-4.md").is_file()
 

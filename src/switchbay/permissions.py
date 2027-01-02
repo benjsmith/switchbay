@@ -1133,7 +1133,9 @@ _GITHUB_PATH_KEYS = (
 )
 
 
-def _github_path_denied(workspace: Path | None, raw: str) -> bool:
+def _github_path_denied(
+    workspace: Path | None, raw: str, cwd: Path | None = None,
+) -> bool:
     text = (raw or "").replace("\\", "/")
     if not text:
         return False
@@ -1144,7 +1146,8 @@ def _github_path_denied(workspace: Path | None, raw: str) -> bool:
     from . import project_kg_ingest
     candidate = Path(raw)
     if not candidate.is_absolute():
-        candidate = Path(workspace) / candidate
+        base = Path(cwd) if cwd is not None else Path(workspace)
+        candidate = base / candidate
     try:
         resolved = candidate.resolve()
     except (OSError, ValueError):
@@ -1166,15 +1169,22 @@ def _github_path_denied(workspace: Path | None, raw: str) -> bool:
 
 
 def github_tool_deny_reason(
-    tool: str, tool_input: dict[str, Any], workspace: Path | None = None,
+    tool: str,
+    tool_input: dict[str, Any],
+    workspace: Path | None = None,
+    cwd: Path | None = None,
 ) -> str | None:
     """Refuse Read/Grep/Glob/Bash aimed at GitHub holding or leftover pages."""
     name = _tool_basename(tool)
     if name not in _GITHUB_PATH_TOOLS and tool not in _GITHUB_PATH_TOOLS:
         return None
+    if workspace is not None and cwd is not None:
+        from . import project_kg_ingest
+        if project_kg_ingest.cwd_is_github_material(workspace, Path(cwd)):
+            return _GITHUB_PATH_DENY
     for key in _GITHUB_PATH_KEYS:
         val = tool_input.get(key)
-        if isinstance(val, str) and _github_path_denied(workspace, val.strip()):
+        if isinstance(val, str) and _github_path_denied(workspace, val.strip(), cwd):
             return _GITHUB_PATH_DENY
     cmd = str(tool_input.get("command") or tool_input.get("cmd") or "").strip()
     if not cmd:
@@ -1198,7 +1208,7 @@ def github_tool_deny_reason(
         cleaned = token.strip("'\"")
         if cleaned.startswith("-"):
             continue
-        if _github_path_denied(workspace, cleaned):
+        if _github_path_denied(workspace, cleaned, cwd):
             return _GITHUB_PATH_DENY
     return None
 
@@ -1207,6 +1217,7 @@ def hard_deny_reason(
     tool: str,
     tool_input: dict[str, Any],
     workspace: Path | None = None,
+    cwd: Path | None = None,
 ) -> str | None:
     """Return a human reason if this tool call is always denied.
 
@@ -1219,7 +1230,7 @@ def hard_deny_reason(
     frame is denied here too. Shell commands are not. A search for
     the word captcha, or a filename that says keychain, stays allowed.
     """
-    github_deny = github_tool_deny_reason(tool, tool_input, workspace)
+    github_deny = github_tool_deny_reason(tool, tool_input, workspace, cwd)
     if github_deny:
         return github_deny
     from . import act_tiers

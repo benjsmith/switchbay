@@ -750,9 +750,6 @@ def _run_command(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     blocked = playwright_cli.shell_block_reason(cmd)
     if blocked:
         return {"ok": False, "error": blocked}
-    deny = permissions.hard_deny_reason("Bash", {"command": display}, workspace)
-    if deny:
-        return {"ok": False, "error": deny}
     cwd = workspace
     extra = str(payload.get("cwd") or "").strip()
     if extra:
@@ -760,6 +757,14 @@ def _run_command(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
         if not workspaces.is_within_home(cand):
             return {"ok": False, "error": "cwd must stay under the user home"}
         cwd = cand
+    from . import project_kg_ingest
+    if project_kg_ingest.cwd_is_github_material(workspace, cwd):
+        return {"ok": False, "error": "GitHub holding pages are not readable from the workspace."}
+    deny = permissions.hard_deny_reason(
+        "Bash", {"command": display}, workspace, cwd,
+    )
+    if deny:
+        return {"ok": False, "error": deny}
     from . import run_children
     if run_children.is_cancelled():
         return {"ok": False, "error": "run stopped"}
@@ -769,7 +774,9 @@ def _run_command(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
             cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
             env={k: v for k, v in os.environ.items()
-                 if k not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")},
+                 if k not in (
+                     "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "SWITCHBAY_STATE_DIR",
+                 )},
             **run_children.popen_kwargs(),
         )
         run_children.register(proc)
