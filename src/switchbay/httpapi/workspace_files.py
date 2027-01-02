@@ -40,6 +40,8 @@ def _walk_tree(workspace: Path) -> list[str]:
     # + a 100k-file .curator), ~14s of stat() churn on iCloud storage
     # for ~2k files of real content. os.walk lets us skip those subtrees
     # entirely.
+    from switchbay import project_kg_ingest
+    project_kg_ingest.migrate_legacy_github_pages(workspace)
     out: list[str] = []
     ws = str(workspace)
     for root, dirnames, filenames in os.walk(workspace):
@@ -49,6 +51,9 @@ def _walk_tree(workspace: Path) -> list[str]:
         ]
         for fn in filenames:
             if fn.startswith("."):
+                continue
+            full = Path(root) / fn
+            if project_kg_ingest.github_material_blocked(workspace, full):
                 continue
             out.append(os.path.relpath(os.path.join(root, fn), ws))
     out.sort()
@@ -113,6 +118,9 @@ async def handle_file(request: web.Request) -> web.Response:
     if not rel:
         return web.json_response({"error": "missing path"}, status=400)
     target = _daemon_ns._safe_resolve(workspace, rel)
+    from switchbay import project_kg_ingest
+    if target is not None and project_kg_ingest.github_material_blocked(workspace, target):
+        return web.json_response({"error": "not found"}, status=404)
     if target is None or not target.is_file():
         # Vault extracts: fall back to FTS body in vault/vault.db when the
         # on-disk *.extracted.md is absent (wiki-only tip checkouts).

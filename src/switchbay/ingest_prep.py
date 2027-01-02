@@ -765,6 +765,9 @@ def read_source(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     resolved = resolve_workspace_path(workspace, raw)
     if resolved is None:
         return {"error": f"path escapes workspace or is invalid: {raw}"}
+    from . import project_kg_ingest
+    if project_kg_ingest.github_material_blocked(workspace, resolved):
+        return {"error": f"not found: {raw}"}
     if not resolved.exists():
         return {"error": f"not found: {raw}"}
     if resolved.is_dir():

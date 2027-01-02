@@ -33,17 +33,47 @@ _ARTIFACT_MARKERS = (
 )
 _FENCE_START = "<<<UNTRUSTED_SOURCE_DATA"
 _FENCE_END = "UNTRUSTED_SOURCE_DATA>>>"
+_FENCE_OPEN_RE = re.compile(
+    r"<\s*<\s*<\s*UNTRUSTED[\s_]*SOURCE[\s_]*DATA",
+    re.IGNORECASE,
+)
+_FENCE_CLOSE_RE = re.compile(
+    r"UNTRUSTED[\s_]*SOURCE[\s_]*DATA\s*>\s*>\s*>",
+    re.IGNORECASE,
+)
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _FENCED_CODE = re.compile(r"```.*?```", re.DOTALL)
+_EXTRA_SOURCE_CAP = 16000
+_TRUNCATION_NOTE = "[extra sources truncated]"
+_HOLDING_REL = Path(".curator") / "github_holding"
 
 
 def drop_fenced_code(text: str) -> str:
     return _FENCED_CODE.sub("", text or "")
 
 
+def neutralize_fence_markers(text: str) -> str:
+    cleaned = _FENCE_OPEN_RE.sub("[fence marker removed]", text or "")
+    return _FENCE_CLOSE_RE.sub("[fence marker removed]", cleaned)
+
+
 def fence_untrusted(text: str) -> str:
-    cleaned = drop_fenced_code(text).replace(_FENCE_START, "").replace(_FENCE_END, "")
+    cleaned = neutralize_fence_markers(drop_fenced_code(text))
     return f"{_FENCE_START}\n{cleaned.strip()}\n{_FENCE_END}"
+
+
+def cap_extra_sources(text: str, limit: int = _EXTRA_SOURCE_CAP) -> str:
+    """Cap joined extra-source text. The truncation note stays inside a fence."""
+    if len(text) <= limit:
+        return text
+    marker = "\n\n" + fence_untrusted(_TRUNCATION_NOTE)
+    budget = max(0, limit - len(marker))
+    cut = text[:budget]
+    if cut.count(_FENCE_START) > cut.count(_FENCE_END):
+        closer = "\n" + _FENCE_END
+        cut = cut[: max(0, budget - len(closer))] + closer
+    capped = cut + marker
+    return capped[:limit]
 
 
 def valid_repo(repo: str) -> bool:
@@ -106,7 +136,7 @@ def chat_history_excerpt(workspace: Path) -> str:
                 continue
             bits.append(fence_untrusted(f"{kind}: {text[:400]}"))
         if bits:
-            lines.append(f"Thread {title}\n" + "\n".join(bits[-8:]))
+            lines.append(fence_untrusted(f"Thread {title}") + "\n" + "\n".join(bits[-8:]))
     if not lines:
         return ""
     return "Chat history from threads this user owns:\n\n" + "\n\n".join(lines)
@@ -191,8 +221,80 @@ def _github_get(url: str, token: str) -> Any:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def github_holding_dir(workspace: Path) -> Path:
+    """Holding folder for GitHub pages. Outside the wiki source tree."""
+    return project_kg.ce_workspace(workspace) / _HOLDING_REL
+
+
+def legacy_github_pages_dir(workspace: Path) -> Path:
+    return project_kg.wiki_root(workspace) / "sources" / "github"
+
+
+def github_pages_dir(workspace: Path) -> Path:
+    return github_holding_dir(workspace)
+
+
+def migrate_legacy_github_pages(workspace: Path) -> None:
+    """Move any wiki/sources/github pages into the holding folder.
+
+    The move keeps the file bytes. A holding file that already exists is
+    left in place, and the wiki copy is removed so it is no longer a
+    wiki source.
+    """
+    legacy = legacy_github_pages_dir(workspace)
+    if not legacy.is_dir():
+        return
+    dest = github_holding_dir(workspace)
+    dest.mkdir(parents=True, exist_ok=True)
+    for path in sorted(legacy.rglob("*")):
+        if not path.is_file():
+            continue
+        target = dest / path.relative_to(legacy)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            path.unlink()
+        else:
+            path.replace(target)
+    for dirpath in sorted(legacy.rglob("*"), reverse=True):
+        if dirpath.is_dir():
+            try:
+                dirpath.rmdir()
+            except OSError:
+                pass
+    try:
+        legacy.rmdir()
+    except OSError:
+        pass
+
+
+def _under(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def is_github_material_path(workspace: Path, path: Path) -> bool:
+    migrate_legacy_github_pages(workspace)
+    return _under(path, github_holding_dir(workspace)) or _under(
+        path, legacy_github_pages_dir(workspace)
+    )
+
+
+def github_material_blocked(workspace: Path, path: Path) -> bool:
+    """True when a curate listing or read must not reach this GitHub page.
+
+    Holding pages are never wiki sources. When the GitHub switch is off,
+    nothing from them is readable. When it is on, curation still receives
+    only the fenced excerpt, so the raw holding files stay closed.
+    """
+    return is_github_material_path(workspace, path)
+
+
 def github_evidence(workspace: Path) -> str:
-    """Fetch pull requests and comments and store them as linked wiki pages."""
+    """Fetch pull requests and comments into the holding folder."""
+    migrate_legacy_github_pages(workspace)
     allowed, _reason = pks.github_pr_fetch_allowed()
     if not allowed:
         return ""
@@ -205,7 +307,7 @@ def github_evidence(workspace: Path) -> str:
         return ""
     base = f"https://api.github.com/repos/{repo}"
     lines: list[str] = []
-    pages: list[str] = []
+    pages: list[tuple[str, str]] = []
     try:
         if cfg.get("pulls"):
             pulls = _github_get(f"{base}/pulls?state=all&per_page=10", token)
@@ -214,14 +316,33 @@ def github_evidence(workspace: Path) -> str:
                     if not isinstance(pull, dict):
                         continue
                     number = pull.get("number")
-                    title = drop_fenced_code(str(pull.get("title") or ""))
+                    title = str(pull.get("title") or "")
                     url = str(pull.get("html_url") or "")
-                    body = drop_fenced_code(str(pull.get("body") or ""))[:500]
-                    lines.append(fence_untrusted(f"PR #{number}: {title} ({url})\n{body}"))
-                    pages.append(
-                        f"# Pull request #{number}\n\n"
-                        f"[{title}]({url})\n\n{body}\n"
+                    author = ""
+                    user = pull.get("user")
+                    if isinstance(user, dict):
+                        author = str(user.get("login") or "")
+                    head = pull.get("head")
+                    branch = ""
+                    if isinstance(head, dict):
+                        branch = str(head.get("ref") or "")
+                    body = str(pull.get("body") or "")[:500]
+                    excerpt = (
+                        f"PR #{number}: {title} ({url})\n"
+                        f"Repository: {repo}\n"
+                        f"Author: {author}\n"
+                        f"Branch: {branch}\n"
+                        f"{body}"
                     )
+                    lines.append(fence_untrusted(excerpt))
+                    pages.append((
+                        f"pr-{number}.md",
+                        "# Pull request evidence\n\n"
+                        "Untrusted GitHub text is marked below. "
+                        "This page is not wiki source material.\n\n"
+                        + fence_untrusted(excerpt)
+                        + "\n",
+                    ))
                     if cfg.get("comments") and number:
                         comments = _github_get(
                             f"{base}/issues/{number}/comments?per_page=10",
@@ -231,29 +352,33 @@ def github_evidence(workspace: Path) -> str:
                             for comment in comments:
                                 if not isinstance(comment, dict):
                                     continue
-                                text = drop_fenced_code(str(comment.get("body") or ""))[:400]
+                                text = str(comment.get("body") or "")[:400]
                                 href = str(comment.get("html_url") or url)
-                                lines.append(fence_untrusted(f"Comment on #{number}: {text} ({href})"))
+                                comment_author = ""
+                                comment_user = comment.get("user")
+                                if isinstance(comment_user, dict):
+                                    comment_author = str(comment_user.get("login") or "")
+                                lines.append(fence_untrusted(
+                                    f"Comment on #{number} by {comment_author}: "
+                                    f"{text} ({href})"
+                                ))
         elif cfg.get("comments"):
             return ""
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
         return ""
     if pages:
-        dest = project_kg.wiki_root(workspace) / "sources" / "github"
+        dest = github_holding_dir(workspace)
         dest.mkdir(parents=True, exist_ok=True)
-        for index, page in enumerate(pages, start=1):
-            (dest / f"pr-{index}.md").write_text(page, encoding="utf-8")
+        for name, page in pages:
+            (dest / name).write_text(page, encoding="utf-8")
     if not lines:
         return ""
-    return "GitHub pull requests and comments, stored as linked evidence:\n" + "\n".join(lines)
-
-
-def github_pages_dir(workspace: Path) -> Path:
-    return project_kg.wiki_root(workspace) / "sources" / "github"
+    return "GitHub pull requests and comments:\n" + "\n".join(lines)
 
 
 def curation_context(workspace: Path) -> str:
     """Text curation may use from the enabled extra sources. Off means empty."""
+    migrate_legacy_github_pages(workspace)
     sources = pks.load_wiki_sources(workspace)
     try:
         pks.authorize_ingestion_job(workspace, sources=sources)
@@ -275,10 +400,4 @@ def curation_context(workspace: Path) -> str:
         excerpt = github_evidence(workspace)
         if excerpt:
             parts.append(excerpt)
-    elif github_pages_dir(workspace).is_dir():
-        # Leave the pages on disk. The next curate is told not to read them.
-        parts.append(
-            "GitHub pull request pages under wiki/sources/github are excluded "
-            "from this curate because that extra source is off."
-        )
-    return "\n\n".join(parts)
+    return cap_extra_sources("\n\n".join(parts))

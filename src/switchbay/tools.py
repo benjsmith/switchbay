@@ -2493,11 +2493,15 @@ def _wiki_base(workspace: Path) -> Path:
 
 
 def _iter_wiki_pages(workspace: Path):
+    from . import project_kg_ingest
+    project_kg_ingest.migrate_legacy_github_pages(workspace)
     root = _wiki_root(workspace)
     if not root.is_dir():
         return
     base = _wiki_base(workspace)
     for p in sorted(root.rglob("*.md")):
+        if project_kg_ingest.github_material_blocked(workspace, p):
+            continue
         yield p.relative_to(base).as_posix(), p
 
 
@@ -2616,6 +2620,9 @@ def _read_wiki_page(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     if hit is None:
         return {"error": f"no wiki page matching {payload.get('page')!r} — try search_wiki"}
     rel, p = hit
+    from . import project_kg_ingest
+    if project_kg_ingest.github_material_blocked(workspace, p):
+        return {"error": f"no wiki page matching {payload.get('page')!r} — try search_wiki"}
     try:
         text = p.read_text(encoding="utf-8", errors="replace")
     except OSError as e:
