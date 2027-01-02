@@ -1241,6 +1241,10 @@ def test_run_command_refuses_default_state_root_references(tmp_path: Path) -> No
         {"argv": ["pwd"], "cwd": str(home / ".local" / "state" / "switchbay")},
     )
     assert cwd.get("ok") is False
-    allowed = tools._run_command(ws, {"command": "pwd"})
+    import sys
+
+    allowed = tools._run_command(
+        ws, {"argv": [sys.executable, "-c", "print('ok')"]},
+    )
     assert allowed.get("ok") is True
 
