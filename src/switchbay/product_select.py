@@ -109,6 +109,15 @@ def apply_new_workspace(workspace: Path) -> str:
             return selected_id(workspace)
         ident = product_load.admin_locked_id() or last_definition()
         write_workspace_selection(workspace, ident, scope="global")
+        if ident == "coding":
+            from . import modestore
+            from . import project_kg_sources
+            saved = (modestore.load(workspace) or {}).get("wiki")
+            sources = saved.get("sources") if isinstance(saved, dict) else None
+            if sources is None:
+                project_kg_sources.save_wiki_sources(
+                    workspace, project_kg_sources.coder_wiki_sources(), partial=False,
+                )
         log.info("new workspace %s product definition %s", workspace, ident)
         return ident
 

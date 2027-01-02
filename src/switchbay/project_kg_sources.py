@@ -398,15 +398,18 @@ def classify_ingestion_candidate(
 
 
 def default_wiki_sources(workspace: Path | None = None) -> dict[str, bool]:
-    """Extras off, except a workspace whose product profile is Coder."""
-    if workspace is not None:
-        try:
-            from . import product_resolve
-            if str(product_resolve.resolve(workspace).get("id") or "") == "coding":
-                return dict(CODER_WIKI_SOURCES)
-        except Exception:  # noqa: BLE001
-            pass
+    """Extras stay off until a map is saved.
+
+    Coder defaults are written only when a new Coder workspace is
+    created. An existing workspace with no saved map stays off, even
+    when its profile is Coder.
+    """
+    del workspace
     return dict(DEFAULT_WIKI_SOURCES)
+
+
+def coder_wiki_sources() -> dict[str, bool]:
+    return dict(CODER_WIKI_SOURCES)
 
 
 def sanitize_wiki_sources(
@@ -461,7 +464,7 @@ def parse_stored_wiki_sources(
     """
     if isinstance(raw, dict) and _legacy_sources(raw):
         return dict(DEFAULT_WIKI_SOURCES)
-    out = default_wiki_sources(workspace)
+    out = default_wiki_sources()
     if not isinstance(raw, dict):
         return out
     for key in SOURCE_KEYS:
@@ -487,7 +490,7 @@ def load_wiki_sources(workspace: Path) -> dict[str, bool]:
     data = modestore.load(workspace)
     raw = _wiki_obj(data).get("sources")
     if raw is None:
-        return default_wiki_sources(workspace)
+        return default_wiki_sources()
     return parse_stored_wiki_sources(raw, workspace=workspace)
 
 

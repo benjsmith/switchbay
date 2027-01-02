@@ -11,6 +11,7 @@ Run: python -m switchbay serve --workspace PATH
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -30,14 +31,34 @@ _ARTIFACT_MARKERS = (
     "alternative",
     "we should",
 )
+_FENCE_START = "<<<UNTRUSTED_SOURCE_DATA"
+_FENCE_END = "UNTRUSTED_SOURCE_DATA>>>"
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_FENCED_CODE = re.compile(r"```.*?```", re.DOTALL)
+
+
+def drop_fenced_code(text: str) -> str:
+    return _FENCED_CODE.sub("", text or "")
+
+
+def fence_untrusted(text: str) -> str:
+    cleaned = drop_fenced_code(text).replace(_FENCE_START, "").replace(_FENCE_END, "")
+    return f"{_FENCE_START}\n{cleaned.strip()}\n{_FENCE_END}"
+
+
+def valid_repo(repo: str) -> bool:
+    return bool(_REPO_RE.fullmatch(repo or ""))
 
 
 def _owned_thread(workspace: Path, thread_id: str) -> bool:
-    """Local threads and shared threads this user owns. Joined threads stay out."""
+    """Local threads and shared threads this user owns. Joined threads stay out.
+
+    If the sync store cannot be read, the thread is excluded.
+    """
     try:
         row = LocalStore(workspace).thread_by_local(thread_id)
     except Exception:  # noqa: BLE001
-        return True
+        return False
     if not row:
         return True
     return str(row.get("role") or "") == "owner"
@@ -83,7 +104,7 @@ def chat_history_excerpt(workspace: Path) -> str:
             text = _event_text(event)
             if not text:
                 continue
-            bits.append(f"{kind}: {text[:400]}")
+            bits.append(fence_untrusted(f"{kind}: {text[:400]}"))
         if bits:
             lines.append(f"Thread {title}\n" + "\n".join(bits[-8:]))
     if not lines:
@@ -109,7 +130,7 @@ def thread_artifact_excerpt(workspace: Path) -> str:
             looks_like_decision = any(marker in lower for marker in _ARTIFACT_MARKERS)
             if not (looks_like_doc or looks_like_decision):
                 continue
-            lines.append(f"From thread {title}:\n{text[:800]}")
+            lines.append(fence_untrusted(f"From thread {title}:\n{text[:800]}"))
     if not lines:
         return ""
     return (
@@ -172,14 +193,16 @@ def _github_get(url: str, token: str) -> Any:
 
 def github_evidence(workspace: Path) -> str:
     """Fetch pull requests and comments and store them as linked wiki pages."""
-    allowed, reason = pks.github_pr_fetch_allowed()
+    allowed, _reason = pks.github_pr_fetch_allowed()
     if not allowed:
-        return f"GitHub pull requests were not fetched: {reason}"
+        return ""
     cfg = pks.load_github_config(workspace)
     repo = _repo_slug(workspace, str(cfg.get("repo") or ""))
-    if not repo:
-        return "GitHub pull requests were not fetched: no repository is configured and this folder has no GitHub origin."
+    if not valid_repo(repo):
+        return ""
     token = _gh_token()
+    if not token:
+        return ""
     base = f"https://api.github.com/repos/{repo}"
     lines: list[str] = []
     pages: list[str] = []
@@ -191,10 +214,10 @@ def github_evidence(workspace: Path) -> str:
                     if not isinstance(pull, dict):
                         continue
                     number = pull.get("number")
-                    title = str(pull.get("title") or "")
+                    title = drop_fenced_code(str(pull.get("title") or ""))
                     url = str(pull.get("html_url") or "")
-                    body = str(pull.get("body") or "")[:500]
-                    lines.append(f"PR #{number}: {title} ({url})")
+                    body = drop_fenced_code(str(pull.get("body") or ""))[:500]
+                    lines.append(fence_untrusted(f"PR #{number}: {title} ({url})\n{body}"))
                     pages.append(
                         f"# Pull request #{number}\n\n"
                         f"[{title}]({url})\n\n{body}\n"
@@ -208,13 +231,13 @@ def github_evidence(workspace: Path) -> str:
                             for comment in comments:
                                 if not isinstance(comment, dict):
                                     continue
-                                text = str(comment.get("body") or "")[:400]
+                                text = drop_fenced_code(str(comment.get("body") or ""))[:400]
                                 href = str(comment.get("html_url") or url)
-                                lines.append(f"Comment on #{number}: {text} ({href})")
+                                lines.append(fence_untrusted(f"Comment on #{number}: {text} ({href})"))
         elif cfg.get("comments"):
-            return "GitHub comments were requested without pull requests, so nothing was fetched."
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
-        return f"GitHub pull requests were not fetched: {exc}"
+            return ""
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return ""
     if pages:
         dest = project_kg.wiki_root(workspace) / "sources" / "github"
         dest.mkdir(parents=True, exist_ok=True)
@@ -223,6 +246,10 @@ def github_evidence(workspace: Path) -> str:
     if not lines:
         return ""
     return "GitHub pull requests and comments, stored as linked evidence:\n" + "\n".join(lines)
+
+
+def github_pages_dir(workspace: Path) -> Path:
+    return project_kg.wiki_root(workspace) / "sources" / "github"
 
 
 def curation_context(workspace: Path) -> str:
@@ -248,4 +275,10 @@ def curation_context(workspace: Path) -> str:
         excerpt = github_evidence(workspace)
         if excerpt:
             parts.append(excerpt)
+    elif github_pages_dir(workspace).is_dir():
+        # Leave the pages on disk. The next curate is told not to read them.
+        parts.append(
+            "GitHub pull request pages under wiki/sources/github are excluded "
+            "from this curate because that extra source is off."
+        )
     return "\n\n".join(parts)
