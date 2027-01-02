@@ -251,21 +251,19 @@ export default function HelpModal({ open, onClose, topic = null }: Props) {
             checkouts of the same project share it.
           </p>
           <p>
-            The project graph switches are saved for this workspace. Chat
-            threads means conversations in this workspace. Documents in this
-            workspace means files kept with the workspace, including the vault.
-            People and organisations are names and relationships taken from
-            those conversations and documents; there is no separate contacts
-            list. Design choices are decisions and rejected alternatives taken
-            from conversations, documents, and wiki pages. GitHub pull requests
-            means titles, descriptions, and reviews, kept as links. That switch
-            stays off until you turn it on, and an organisation policy can lock
-            it. Source code is never copied into the graph.
+            The project graph is built from the wiki sources folder, or from
+            vault/raw when those files still need processing, and from folders
+            registered for this workspace outside the wiki sources. Extra
+            sources are Chat history, Design decisions and documents the model
+            writes in threads, and GitHub pull requests and comments. Chat and
+            thread notes come only from threads you own. GitHub items are
+            stored as links. A repository can be set, or left blank to use this
+            folder's origin. These extras are off unless the workspace uses the
+            Coder profile. An organisation policy can lock GitHub. Source code
+            is never copied into the graph.
           </p>
           <p>
-            Curation does not read these switches yet. Turning one off does not
-            change what curation writes today. Wiki pages are written when you
-            curate. Workspaces home is the folder where new workspaces are
+            Wiki pages are written when you curate. Workspaces home is the folder where new workspaces are
             created. The curator profile is a set of rules for this workspace.
             The first line is also used to route incoming messages. Watch
             folders copy new files into the workspace. Files already in the

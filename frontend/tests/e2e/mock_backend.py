@@ -829,12 +829,11 @@ async def handle_json(request: web.Request) -> web.Response:
         })
     if path == "/api/workspaces/wiki/sources":
         sources = STATE.setdefault("wiki_sources", {
-            "chat_insights": True,
-            "local_docs": True,
-            "stakeholders": True,
-            "design_decisions": True,
+            "chat_history": False,
+            "thread_artifacts": False,
             "github_pr_evidence": False,
         })
+        github = STATE.setdefault("wiki_github", {"repo": "", "pulls": True, "comments": True})
         if request.method in ("POST", "PATCH"):
             body = await request.json()
             patch = body.get("sources", body) if isinstance(body, dict) else {}
@@ -842,9 +841,17 @@ async def handle_json(request: web.Request) -> web.Response:
                 for key, value in patch.items():
                     if key in sources and isinstance(value, bool):
                         sources[key] = value
+            if isinstance(body, dict) and isinstance(body.get("github"), dict):
+                github.update(body["github"])
         return web.json_response({
             "sources": dict(sources),
             "effective_sources": dict(sources),
+            "github": dict(github),
+            "locations": {
+                "sources": "/tmp/switchbay-e2e-mock-ws/wiki/sources",
+                "raw": "/tmp/switchbay-e2e-mock-ws/vault/raw",
+                "registered_folders": [],
+            },
             "code_ingestion": {
                 "allowed": False,
                 "note": "Source code is never copied into the graph. Pages link to code by file path and commit.",
@@ -1339,12 +1346,11 @@ async def handle_e2e_seed(request: web.Request) -> web.Response:
             STATE["product_locked"] = bool(body.get("product_locked"))
         if body.get("reset_product"):
             STATE["wiki_sources"] = {
-                "chat_insights": True,
-                "local_docs": True,
-                "stakeholders": True,
-                "design_decisions": True,
+                "chat_history": False,
+                "thread_artifacts": False,
                 "github_pr_evidence": False,
             }
+            STATE["wiki_github"] = {"repo": "", "pulls": True, "comments": True}
             STATE["thrusters"] = False
             STATE["product_id"] = "full"
             STATE["product_defs"] = {}

@@ -102,7 +102,7 @@ async def handle_permission_request(request: web.Request) -> web.Response:
     # Hard deny home/FS-wide scans BEFORE pre-approve / cards — agents
     # must not be able to "Approve + remember" a `find /Users` that
     # trips macOS "access data from other apps" dialogs.
-    deny_reason = permissions.hard_deny_reason(tool, tool_input)
+    deny_reason = permissions.hard_deny_reason(tool, tool_input, workspace)
     if deny_reason:
         log.warning(
             "hard-denied %s tool=%s: %s",

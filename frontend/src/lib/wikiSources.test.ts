@@ -9,19 +9,15 @@ import {
   WIKI_SOURCE_KEYS,
 } from "./wikiSources.ts";
 
-test("wiki source defaults keep the first four on and GitHub PR evidence off", () => {
+test("extra sources default off", () => {
   assert.deepEqual(DEFAULT_WIKI_SOURCES, {
-    chat_insights: true,
-    local_docs: true,
-    stakeholders: true,
-    design_decisions: true,
+    chat_history: false,
+    thread_artifacts: false,
     github_pr_evidence: false,
   });
   assert.deepEqual([...WIKI_SOURCE_KEYS], [
-    "chat_insights",
-    "local_docs",
-    "stakeholders",
-    "design_decisions",
+    "chat_history",
+    "thread_artifacts",
     "github_pr_evidence",
   ]);
 });
@@ -35,8 +31,8 @@ test("normalizeWikiSources fills missing keys from the defaults", () => {
 });
 
 test("wikiSourcesPatch sends one boolean source key", () => {
-  assert.deepEqual(wikiSourcesPatch("local_docs", false), {
-    sources: { local_docs: false },
+  assert.deepEqual(wikiSourcesPatch("chat_history", true), {
+    sources: { chat_history: true },
   });
 });
 

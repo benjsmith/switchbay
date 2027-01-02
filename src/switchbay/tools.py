@@ -750,9 +750,6 @@ def _run_command(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     blocked = playwright_cli.shell_block_reason(cmd)
     if blocked:
         return {"ok": False, "error": blocked}
-    deny = permissions.hard_deny_reason("Bash", {"command": display})
-    if deny:
-        return {"ok": False, "error": deny}
     cwd = workspace
     extra = str(payload.get("cwd") or "").strip()
     if extra:
@@ -760,6 +757,21 @@ def _run_command(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
         if not workspaces.is_within_home(cand):
             return {"ok": False, "error": "cwd must stay under the user home"}
         cwd = cand
+    from . import github_holding
+    from . import project_kg_ingest
+    if project_kg_ingest.cwd_is_github_material(workspace, cwd):
+        return {"ok": False, "error": "GitHub holding pages are not readable from the workspace."}
+    # Defence in depth. No string check blocks every obfuscated read by
+    # an uncarded shell. The primary guarantee is that holding pages on
+    # disk are fenced, neutralised data, the same kind of data curation
+    # receives in the prompt when the GitHub switch is on.
+    if github_holding.command_references_state_root(display, cwd):
+        return {"ok": False, "error": "GitHub holding pages are not readable from the workspace."}
+    deny = permissions.hard_deny_reason(
+        "Bash", {"command": display}, workspace, cwd,
+    )
+    if deny:
+        return {"ok": False, "error": deny}
     from . import run_children
     if run_children.is_cancelled():
         return {"ok": False, "error": "run stopped"}
@@ -768,8 +780,10 @@ def _run_command(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
         proc = subprocess.Popen(
             cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
-            env={k: v for k, v in os.environ.items()
-                 if k not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")},
+            env=github_holding.child_env_without_state_paths({
+                k: v for k, v in os.environ.items()
+                if k not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
+            }),
             **run_children.popen_kwargs(),
         )
         run_children.register(proc)
@@ -2493,11 +2507,15 @@ def _wiki_base(workspace: Path) -> Path:
 
 
 def _iter_wiki_pages(workspace: Path):
+    from . import project_kg_ingest
+    project_kg_ingest.migrate_legacy_github_pages(workspace)
     root = _wiki_root(workspace)
     if not root.is_dir():
         return
     base = _wiki_base(workspace)
     for p in sorted(root.rglob("*.md")):
+        if project_kg_ingest.github_material_blocked(workspace, p):
+            continue
         yield p.relative_to(base).as_posix(), p
 
 
@@ -2616,6 +2634,9 @@ def _read_wiki_page(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
     if hit is None:
         return {"error": f"no wiki page matching {payload.get('page')!r} — try search_wiki"}
     rel, p = hit
+    from . import project_kg_ingest
+    if project_kg_ingest.github_material_blocked(workspace, p):
+        return {"error": f"no wiki page matching {payload.get('page')!r} — try search_wiki"}
     try:
         text = p.read_text(encoding="utf-8", errors="replace")
     except OSError as e:
@@ -2808,6 +2829,8 @@ def _find_filters(payload: dict[str, Any]) -> tuple[dict[str, str], list[str], s
 def _wiki_files(workspace: Path, prefix: str):
     """(workspace-relative path, absolute path) of every wiki page under
     `prefix`, in path order. Hidden folders are skipped."""
+    from . import project_kg_ingest
+    project_kg_ingest.migrate_legacy_github_pages(workspace)
     top = _wiki_root(workspace)
     start = top / prefix if prefix else top
     if not start.is_dir():
@@ -2826,6 +2849,8 @@ def _wiki_files(workspace: Path, prefix: str):
                     subdirs.append(Path(e.path))
             elif e.name.endswith(".md"):
                 p = Path(e.path)
+                if project_kg_ingest.github_material_blocked(workspace, p):
+                    continue
                 yield p.relative_to(_wiki_base(workspace)).as_posix(), p
         stack.extend(reversed(subdirs))
 

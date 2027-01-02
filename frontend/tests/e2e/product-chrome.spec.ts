@@ -512,22 +512,20 @@ test("Workspace project graph names each source and where it is read", async ({ 
   await modal.getByTestId("settings-section-workspace").click();
   const block = modal.locator(".sy-wiki-sources");
   await expect(block.getByRole("heading", { name: "Project graph" })).toBeVisible();
-  await expect(block).toContainText("Open the Wiki tab");
-  await expect(block).toContainText("Curation does not read them yet");
-  await expect(block.getByText("Chat threads", { exact: true })).toBeVisible();
-  await expect(block).toContainText("conversations");
-  await expect(block.getByText("Documents in this workspace", { exact: true })).toBeVisible();
-  await expect(block).toContainText("vault");
-  await expect(block.getByText("People and organisations", { exact: true })).toBeVisible();
-  await expect(block).toContainText("no separate contacts list");
-  await expect(block.getByText("Design choices", { exact: true })).toBeVisible();
-  await expect(block.getByText("GitHub pull requests", { exact: true })).toBeVisible();
-  await expect(block).not.toContainText("invoices");
-  await expect(block).not.toContainText("Stakeholder networks");
-  const docs = block.getByRole("checkbox", { name: /Documents in this workspace/ });
-  await expect(docs).toBeChecked();
-  await docs.click();
-  await expect(docs).not.toBeChecked();
+  await expect(block).toContainText("wiki/sources");
+  await expect(block).toContainText("vault/raw");
+  await expect(block.getByRole("heading", { name: "Extra sources" })).toBeVisible();
+  await expect(block.getByText("Chat history", { exact: true })).toBeVisible();
+  await expect(block.getByText("Design decisions and documents the model writes in threads", { exact: true })).toBeVisible();
+  await expect(block.getByText("GitHub pull requests and comments", { exact: true })).toBeVisible();
+  await expect(block).not.toContainText("People and organisations");
+  await expect(block).not.toContainText("Documents in this workspace");
+  const chat = block.getByRole("checkbox", { name: /Chat history/ });
+  await expect(chat).not.toBeChecked();
+  await chat.click();
+  await expect(chat).toBeChecked();
+  await block.getByRole("checkbox", { name: /GitHub pull requests and comments/ }).click();
+  await expect(block.getByPlaceholder("owner/name, or leave blank for this folder's origin")).toBeVisible();
 });
 
 test("Sharing and history no longer opens saved prompts", async ({ page }) => {

@@ -226,6 +226,8 @@ def inventory(workspace: Path) -> list[dict]:
     # into .git / .venv / .curator / node_modules. rglob visited all of
     # them — 150k+ files on a CE workspace — before discarding by the
     # dotfile check, which is the bulk of a multi-second inventory.
+    from . import project_kg_ingest
+    project_kg_ingest.migrate_legacy_github_pages(workspace)
     out: list[dict] = []
     ws = str(workspace)
     for root, dirnames, filenames in os.walk(workspace):
@@ -237,6 +239,8 @@ def inventory(workspace: Path) -> list[dict]:
             if fn.startswith("."):
                 continue
             full = os.path.join(root, fn)
+            if project_kg_ingest.github_material_blocked(workspace, Path(full)):
+                continue
             try:
                 s = os.stat(full)
             except OSError:

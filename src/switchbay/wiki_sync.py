@@ -67,12 +67,16 @@ def _wiki_dir(workspace: Path) -> Path:
 
 
 def _iter_wiki_md(workspace: Path) -> list[Path]:
+    from . import project_kg_ingest
+    project_kg_ingest.migrate_legacy_github_pages(workspace)
     wiki = _wiki_dir(workspace)
     if not wiki.is_dir():
         return []
     out: list[Path] = []
     for p in wiki.rglob("*.md"):
         if any(part in _SKIP_DIR_PARTS or part.startswith(".") for part in p.parts):
+            continue
+        if project_kg_ingest.github_material_blocked(workspace, p):
             continue
         out.append(p)
     return out

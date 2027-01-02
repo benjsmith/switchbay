@@ -1,12 +1,10 @@
-/** Per-workspace project-KG ingestion source toggles. */
+/** Per-workspace extra sources for the project graph. */
 
 export const WIKI_SOURCES_URL = "/api/workspaces/wiki/sources";
 
 export const WIKI_SOURCE_KEYS = [
-  "chat_insights",
-  "local_docs",
-  "stakeholders",
-  "design_decisions",
+  "chat_history",
+  "thread_artifacts",
   "github_pr_evidence",
 ] as const;
 
@@ -15,27 +13,21 @@ export type WikiSourceKey = (typeof WIKI_SOURCE_KEYS)[number];
 export type WikiSourcesMap = Record<WikiSourceKey, boolean>;
 
 export const DEFAULT_WIKI_SOURCES: WikiSourcesMap = {
-  chat_insights: true,
-  local_docs: true,
-  stakeholders: true,
-  design_decisions: true,
+  chat_history: false,
+  thread_artifacts: false,
   github_pr_evidence: false,
 };
 
 export const WIKI_SOURCE_LABELS: Record<WikiSourceKey, string> = {
-  chat_insights: "Chat threads",
-  local_docs: "Documents in this workspace",
-  stakeholders: "People and organisations",
-  design_decisions: "Design choices",
-  github_pr_evidence: "GitHub pull requests",
+  chat_history: "Chat history",
+  thread_artifacts: "Design decisions and documents the model writes in threads",
+  github_pr_evidence: "GitHub pull requests and comments",
 };
 
 export const WIKI_SOURCE_DETAILS: Record<WikiSourceKey, string> = {
-  chat_insights: "Decisions, constraints, and preferences written in this workspace's conversations.",
-  local_docs: "Documents kept with this workspace, including files in the vault. Source code is left out.",
-  stakeholders: "Names and relationships taken from those conversations and documents. There is no separate contacts list.",
-  design_decisions: "Choices, including rejected alternatives and why, taken from conversations, documents, and wiki pages.",
-  github_pr_evidence: "Pull request titles, descriptions, and reviews, stored as links on graph pages. Off until you turn this on.",
+  chat_history: "Conversations in threads you own. Shared threads from other people stay out.",
+  thread_artifacts: "Decisions and documents the model wrote in those threads.",
+  github_pr_evidence: "Pull request titles, descriptions, and comments, stored as links. Source code is not copied.",
 };
 
 export const CODE_CONTENT_NOTE =
@@ -48,6 +40,12 @@ export type WikiSourcesPolicy = {
   residency?: string;
 };
 
+export type WikiGithubConfig = {
+  repo?: string;
+  pulls?: boolean;
+  comments?: boolean;
+};
+
 export type WikiSourcesBody = {
   sources: WikiSourcesMap;
   effective_sources?: WikiSourcesMap;
@@ -55,6 +53,12 @@ export type WikiSourcesBody = {
   labels?: Partial<Record<WikiSourceKey, string>>;
   code_ingestion?: { allowed?: boolean; note?: string };
   policy?: WikiSourcesPolicy;
+  github?: WikiGithubConfig;
+  locations?: {
+    sources?: string;
+    raw?: string;
+    registered_folders?: string[];
+  };
 };
 
 export function normalizeWikiSources(raw: unknown): WikiSourcesMap {
