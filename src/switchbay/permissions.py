@@ -1189,6 +1189,11 @@ def github_tool_deny_reason(
     cmd = str(tool_input.get("command") or tool_input.get("cmd") or "").strip()
     if not cmd:
         return None
+    from . import github_holding
+    # Defence in depth for the default app-data state root. Holding
+    # pages on disk are already fenced, neutralised data.
+    if github_holding.command_references_state_root(cmd, cwd):
+        return _GITHUB_PATH_DENY
     normalized = cmd.replace("\\", "/")
     if (
         "wiki/sources/github" in normalized

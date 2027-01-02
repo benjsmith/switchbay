@@ -757,8 +757,15 @@ def _run_command(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
         if not workspaces.is_within_home(cand):
             return {"ok": False, "error": "cwd must stay under the user home"}
         cwd = cand
+    from . import github_holding
     from . import project_kg_ingest
     if project_kg_ingest.cwd_is_github_material(workspace, cwd):
+        return {"ok": False, "error": "GitHub holding pages are not readable from the workspace."}
+    # Defence in depth. No string check blocks every obfuscated read by
+    # an uncarded shell. The primary guarantee is that holding pages on
+    # disk are fenced, neutralised data, the same kind of data curation
+    # receives in the prompt when the GitHub switch is on.
+    if github_holding.command_references_state_root(display, cwd):
         return {"ok": False, "error": "GitHub holding pages are not readable from the workspace."}
     deny = permissions.hard_deny_reason(
         "Bash", {"command": display}, workspace, cwd,
@@ -773,10 +780,10 @@ def _run_command(workspace: Path, payload: dict[str, Any]) -> dict[str, Any]:
         proc = subprocess.Popen(
             cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
-            env={k: v for k, v in os.environ.items()
-                 if k not in (
-                     "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "SWITCHBAY_STATE_DIR",
-                 )},
+            env=github_holding.child_env_without_state_paths({
+                k: v for k, v in os.environ.items()
+                if k not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
+            }),
             **run_children.popen_kwargs(),
         )
         run_children.register(proc)
