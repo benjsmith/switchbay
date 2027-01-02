@@ -67,9 +67,9 @@ PROVIDER = {
     "default_model": DEFAULT_MODEL,
     "binary": BINARY,
     "auth_help": (
-        "Install Muse Code (`curl -fsSL https://dev.meta.ai/install.sh | "
-        "sh`) and sign in (`muse` → browser or paste a Meta API key). "
-        "Headless/CI can set META_API_KEY. Needs the `muse` binary on PATH."
+        "Needs a Muse Code account. Install with "
+        "`curl -fsSL https://dev.meta.ai/install.sh | sh`. "
+        "Sign in by running `muse`. After you sign in, choose Test."
     ),
     "model_suggestions": [
         "muse-spark-1.2",

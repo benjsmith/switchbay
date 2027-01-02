@@ -87,6 +87,7 @@ test("settings stores an exclusion rule", async ({ page }) => {
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("sy:open-settings")));
   const modal = page.locator(".sy-settings").first();
   await expect(modal).toBeVisible();
+  await modal.getByTestId("settings-section-agents").click();
   const panel = modal.locator("[data-testid='exclusion-rules']");
   await panel.scrollIntoViewIfNeeded();
   await panel.getByLabel("Exclusion rule").fill("export the customer list");
@@ -108,6 +109,7 @@ test("public write dialog remembers a global allow", async ({ page }) => {
   await dialog.getByRole("button", { name: "Always allow" }).click();
   await expect(dialog).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("sy:open-settings")));
+  await page.getByTestId("settings-section-agents").click();
   const setting = page.locator("[data-testid='presidio-setting']");
   await setting.scrollIntoViewIfNeeded();
   await expect(setting.locator(".sy-class-badge[data-label='global']")).toBeVisible();

@@ -219,10 +219,9 @@ PROVIDER = {
     "default_model": DEFAULT_MODEL,
     "binary": BINARY,
     "auth_help": (
-        "Install with `curl -fsSL https://x.ai/cli/install.sh | bash`. "
-        "Sign in with `grok login`, or `grok login --device-auth` when "
-        "this machine has no browser. That subscription login is the "
-        "only credential Switch Bay uses. Then Settings → Make default."
+        "Needs a Grok subscription. Install with "
+        "`curl -fsSL https://x.ai/cli/install.sh | bash`. "
+        "Sign in with `grok login`. After you sign in, choose Test."
     ),
     # Seed only — list_models() reads `grok models` / ~/.grok/models_cache.json
     # so the picker tracks the installed CLI. grok-build-0.1 is API-only.

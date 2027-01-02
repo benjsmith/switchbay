@@ -236,3 +236,50 @@ async def test_proxy_gzips_large_json(monkeypatch):
             assert len(buf) < len(raw) or decoded == raw
     finally:
         await up_server.close()
+
+
+@pytest.mark.asyncio
+async def test_proxied_html_refuses_framing(monkeypatch):
+    """Graph and Agents mount this HTML in the app document. A foreign
+    page must not be able to frame it and then call the daemon API."""
+
+    async def upstream_handler(request: web.Request) -> web.Response:
+        if request.path.endswith(".json"):
+            return web.json_response({"ok": True})
+        return web.Response(
+            text="<!doctype html><title>embed</title><p>viewer</p>",
+            content_type="text/html",
+            headers={"Content-Security-Policy": "default-src 'self'; frame-ancestors *"},
+        )
+
+    up_app = web.Application()
+    up_app.router.add_get("/", upstream_handler)
+    up_app.router.add_get("/index.html", upstream_handler)
+    up_app.router.add_get("/observer/", upstream_handler)
+    up_app.router.add_get("/data.json", upstream_handler)
+    up_server = TestServer(up_app)
+    await up_server.start_server()
+    try:
+        base = f"http://127.0.0.1:{up_server.port}"
+        monkeypatch.setenv("SWITCHBAY_CE_UPSTREAM", base)
+        monkeypatch.setenv("SWITCHBAY_OKSTRATR_UPSTREAM", base)
+        app = web.Application()
+        embed_proxy.register_routes(app)
+        async with TestClient(TestServer(app)) as client:
+            for path in (
+                "/embed/ce/",
+                "/embed/ce/index.html",
+                "/embed/okstratr/",
+                "/embed/okstratr/observer/",
+            ):
+                resp = await client.get(path)
+                assert resp.status == 200, path
+                policy = resp.headers.get("Content-Security-Policy", "")
+                assert "frame-ancestors 'none'" in policy, path
+                assert "frame-ancestors *" not in policy, path
+                assert "default-src 'self'" in policy, path
+            data = await client.get("/embed/ce/data.json")
+            assert data.status == 200
+            assert "frame-ancestors" not in (data.headers.get("Content-Security-Policy") or "")
+    finally:
+        await up_server.close()

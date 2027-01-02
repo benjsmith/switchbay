@@ -104,8 +104,8 @@ export function registerBuiltinTabs(): void {
   registerTabKind("html-deck", (() => <HtmlDeckTab />) as TabComponent, {
     bare: true,
   });
-  // Mars Hopper easter egg (Settings → "fire thrusters?"). Vendored
-  // static game in a sandboxed iframe — not an external page.
+  // Mars Hopper easter egg (Settings → "fire thrusters?"). Frames the
+  // public GitHub Pages game.
   registerTabKind("thrusters", (() => <ThrustersTab />) as TabComponent, {
     bare: true,
   });

@@ -226,6 +226,9 @@ test.describe("phone layout", () => {
     expect(box!.height).toBeGreaterThanOrEqual(800);
     expect(box!.x + box!.width).toBeLessThanOrEqual(390.5);
     expect(box!.y + box!.height).toBeLessThanOrEqual(844.5);
+    const picker = sheet.getByTestId("settings-phone-picker");
+    await expect(picker).toBeVisible();
+    await expect(sheet.getByTestId("settings-catalog")).toBeHidden();
     const close = page.getByRole("button", { name: "Close", exact: true });
     await expect(close).toBeVisible();
     const closeBox = await close.boundingBox();

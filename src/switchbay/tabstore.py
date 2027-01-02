@@ -201,7 +201,7 @@ HISTORY_TAB_KIND = "history"
 HISTORY_TAB_ID = "thread-history"
 MARKDOWN_TAB_KIND = "markdown"
 # Easter egg: Settings → "fire thrusters?" opens a temporary Hopper tab
-# hosting the bundled Mars Hopper game (static/mars-hopper/).
+# that frames https://benjsmith.github.io/mars-hopper/.
 THRUSTERS_TAB_KIND = "thrusters"
 THRUSTERS_TAB_ID = "thrusters"
 

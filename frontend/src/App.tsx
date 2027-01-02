@@ -236,14 +236,12 @@ export default function App() {
   const [graphReloadTick, setGraphReloadTick] = useState(0);
   const [selection, setSelectionLocal] = useState<Selection | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsFocus, setSettingsFocus] = useState<string | null>(null);
   useEffect(() => {
     const onOpen = (ev: Event) => {
       setSettingsOpen(true);
-      const section = (ev as CustomEvent<{ section?: string }>).detail?.section;
-      if (section !== "permissions") return;
-      window.setTimeout(() => {
-        document.getElementById("sy-permissions")?.scrollIntoView({ block: "start" });
-      }, 60);
+      const section = (ev as CustomEvent<{ section?: string }>).detail?.section ?? null;
+      setSettingsFocus(section);
     };
     window.addEventListener("sy:open-settings", onOpen);
     return () => window.removeEventListener("sy:open-settings", onOpen);
@@ -252,6 +250,7 @@ export default function App() {
   // switches the whole app to a "stopped" overlay and halts reconnects.
   const [stopped, setStopped] = useState<{ reason?: string } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [helpTopic, setHelpTopic] = useState<string | null>(null);
   const [walkthroughOpen, setWalkthroughOpen] = useState(false);
   const walkthroughAutoTriedRef = useRef(false);
   // False until we know the first-install tour is neither pending nor
@@ -2345,6 +2344,24 @@ export default function App() {
     // Library / Report iframes are sandboxed; [[wikilink]] clicks
     // postMessage {type:'sy-open-wiki', target} from the child.
     const onMsg = (ev: MessageEvent) => {
+      // A same-origin wiki message is accepted only from this window.
+      // Sandboxed report and library frames post from an opaque origin;
+      // accept those only from a direct child iframe. The Hopper frame is
+      // marked and must never open a wiki page, including after it has
+      // navigated onto this app's origin.
+      if (ev.source === window) {
+        if (ev.origin !== window.location.origin) return;
+      } else {
+        if (ev.origin !== "null" || !ev.source) return;
+        let owned = false;
+        for (const frame of document.querySelectorAll("iframe")) {
+          if (frame.contentWindow !== ev.source) continue;
+          if (frame.hasAttribute("data-hopper-frame")) return;
+          owned = frame.hasAttribute("sandbox");
+          break;
+        }
+        if (!owned) return;
+      }
       const d = ev.data;
       if (!d || typeof d !== "object") return;
       if ((d as { type?: string }).type !== "sy-open-wiki") return;
@@ -2964,10 +2981,19 @@ export default function App() {
         switchToKindRef.current?.("markdown");
       })();
     };
+    const onOpenHelp = (event: Event) => {
+      const topic = String(
+        (event as CustomEvent<{ topic?: string }>).detail?.topic || "",
+      ).trim();
+      setHelpTopic(topic || null);
+      setHelpOpen(true);
+    };
     window.addEventListener("sy:settings-more-info", onMore);
+    window.addEventListener("sy:open-help", onOpenHelp);
     window.addEventListener("sy:open-prompts-file", onOpenPrompts);
     return () => {
       window.removeEventListener("sy:settings-more-info", onMore);
+      window.removeEventListener("sy:open-help", onOpenHelp);
       window.removeEventListener("sy:open-prompts-file", onOpenPrompts);
     };
   }, [onNewThread, onSubmit, setSelection]);
@@ -3341,7 +3367,7 @@ export default function App() {
             loadingOlder={loadingOlder}
             onLoadOlder={onLoadOlder}
             onOpenSettings={() => setSettingsOpen(true)}
-            onOpenHelp={() => setHelpOpen(true)}
+            onOpenHelp={() => { setHelpTopic(null); setHelpOpen(true); }}
             onReset={onReset}
             otherPerms={otherPerms}
             pinnedAction={noWikiAction}
@@ -3386,7 +3412,7 @@ export default function App() {
               product={product}
               onProduct={applyProduct}
               onOpenSettings={() => setSettingsOpen(true)}
-              onOpenHelp={() => setHelpOpen(true)}
+              onOpenHelp={() => { setHelpTopic(null); setHelpOpen(true); }}
             />
           }
           sidebar={
@@ -3483,13 +3509,14 @@ export default function App() {
         )}
         <SettingsModal
           open={settingsOpen}
-          onClose={() => setSettingsOpen(false)}
+          focusSection={settingsFocus}
+          onClose={() => { setSettingsOpen(false); setSettingsFocus(null); }}
           onQuit={requestQuit}
           onRestart={requestRestart}
           onUpdate={requestUpdate}
           hiddenGroups={product.settings_hide ?? product.settings?.hide ?? []}
         />
-        <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+        <HelpModal open={helpOpen} topic={helpTopic} onClose={() => { setHelpOpen(false); setHelpTopic(null); }} />
         <UploadVaultDialog />
         <PublicWriteDialog />
         {!popoutBind && <Walkthrough
@@ -3517,7 +3544,7 @@ export default function App() {
           graphError={graphError}
           ready={walkthroughSettled && !walkthroughOpen}
           onOpenSettings={() => setSettingsOpen(true)}
-          onOpenHelp={() => setHelpOpen(true)}
+          onOpenHelp={() => { setHelpTopic(null); setHelpOpen(true); }}
         />
         )}
         {!popoutBind && <CommandPalette

@@ -215,6 +215,9 @@ async function boot(): Promise<void> {
   }
   const deliver = installFetchBridge(window, (m: BridgeRequest) => vscode.postMessage(m));
   window.addEventListener("message", (ev: MessageEvent) => {
+    // Ignore messages posted by a nested frame. Extension-host messages
+    // arrive with this webview as the source, or with no source.
+    if (ev.source && ev.source !== window) return;
     if (deliver(ev.data)) return;
     if (ev.data?.type === "refresh") void refresh();
   });

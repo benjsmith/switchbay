@@ -79,8 +79,14 @@ async def _serve_static(path: Path) -> web.Response:
     ctype, _ = mimetypes.guess_type(str(path))
     resp = web.Response(body=data, content_type=ctype or "application/octet-stream")
     name = path.name.lower()
-    if name.endswith(".html"):
+    if name.endswith(".html") or name.endswith(".htm") or (ctype or "").startswith("text/html"):
         resp.headers["Cache-Control"] = "no-store, must-revalidate"
+        resp.headers["Content-Security-Policy"] = (
+            "frame-src 'self' https://benjsmith.github.io "
+            "https://embed.diagrams.net http://127.0.0.1:* "
+            "http://localhost:* http://[::1]:*; "
+            "frame-ancestors 'none'"
+        )
     elif path.parent.name == "assets":
         # Content-hashed filenames → safe to cache forever.
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
@@ -98,7 +104,10 @@ def _frontend_missing_response() -> web.Response:
         text=_daemon_ns._FRONTEND_MISSING_HTML,
         status=503,
         content_type="text/html",
-        headers={"Cache-Control": "no-store, must-revalidate"},
+        headers={
+            "Cache-Control": "no-store, must-revalidate",
+            "Content-Security-Policy": "frame-ancestors 'none'",
+        },
     )
 
 async def handle_spa(request: web.Request) -> web.StreamResponse:

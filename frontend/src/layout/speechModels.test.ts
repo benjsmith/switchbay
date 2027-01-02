@@ -70,7 +70,7 @@ test("option labels name the model, disk state, and never render empty", () => {
     default: false,
   });
   assert.match(label, /Whisper small/);
-  assert.match(label, /small-q5_1/);
-  assert.match(label, /not on disk/);
+  assert.match(label, /181 MB/);
+  assert.match(label, /not downloaded/);
   assert.ok(label.trim().length > 0);
 });

@@ -222,6 +222,7 @@ test("web policy toggles, remote updates, workspace switch, failed save", async 
   await chrome.getByRole("button", { name: "Settings", exact: true }).click();
   const modal = page.locator(".sy-settings").first();
   await expect(modal).toBeVisible({ timeout: 10_000 });
+  await modal.getByTestId("settings-section-agents").click();
   const settingsWeb = modal.locator(".sy-web-policy").first();
   await expect(settingsWeb).toBeVisible({ timeout: 10_000 });
   await settingsWeb.scrollIntoViewIfNeeded();

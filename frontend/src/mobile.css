@@ -344,6 +344,8 @@
     padding-bottom: var(--sy-safe-bottom);
   }
   .sy-settings-jump-btn,
+  .sy-settings-catalog-item,
+  .sy-settings-phone-picker,
   .sy-confirm-btn,
   .sy-product-foot-btn,
   .sy-product-item,

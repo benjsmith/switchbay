@@ -17,7 +17,7 @@ import {
 } from "./desks";
 import { offerKeepRunning } from "./keepAlive";
 import { applyOrchestrationReport, clearFinishedRuns, finishRun, listRuns, recordMcpActivity, runsRoot, stopRun } from "./orch";
-import { hopperDir, workspaceFolder } from "./paths";
+import { MARS_HOPPER_SRC, workspaceFolder } from "./paths";
 import { wikiFolderUri } from "./wikiRoot";
 import { setPreference } from "./preference";
 import { openWikiPage } from "./preview";
@@ -282,25 +282,32 @@ export function openGraph(context: vscode.ExtensionContext, opts?: GraphOpts): v
 }
 
 export function openHopper(context: vscode.ExtensionContext): void {
-  const dir = hopperDir(context);
-  if (!fs.existsSync(path.join(dir, "index.html"))) {
-    void vscode.window.showErrorMessage("Mars Hopper assets are not bundled in this install.");
-    return;
-  }
-  const root = vscode.Uri.file(dir);
   const panel = vscode.window.createWebviewPanel(
     "switchbay.thrusters",
     "Mars Hopper",
     vscode.ViewColumn.One,
-    { enableScripts: true, localResourceRoots: [root] },
+    { enableScripts: true },
   );
-  const css = panel.webview.asWebviewUri(vscode.Uri.joinPath(root, "style.css"));
-  const js = panel.webview.asWebviewUri(vscode.Uri.joinPath(root, "game.js"));
-  let html = fs.readFileSync(path.join(dir, "index.html"), "utf8");
-  html = html
-    .replace('href="/api/easter/mars-hopper/style.css"', `href="${css}"`)
-    .replace('src="/api/easter/mars-hopper/game.js"', `src="${js}"`);
-  panel.webview.html = html;
+  const hopperNonce = nonce();
+  panel.webview.html = `<!DOCTYPE html>
+<html><head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src https://benjsmith.github.io; style-src 'unsafe-inline'; script-src 'nonce-${hopperNonce}'" />
+<style>html,body,iframe{margin:0;height:100%;width:100%;border:0}</style>
+</head><body>
+<iframe id="hopper" src="${MARS_HOPPER_SRC}" sandbox="allow-scripts" referrerpolicy="no-referrer" allow=""></iframe>
+<script nonce="${hopperNonce}">
+const frame = document.getElementById("hopper");
+const home = ${JSON.stringify(MARS_HOPPER_SRC)};
+let seen = false;
+let resetting = false;
+frame.addEventListener("load", () => {
+  if (!seen) { seen = true; return; }
+  if (resetting) { resetting = false; return; }
+  resetting = true;
+  frame.src = home;
+});
+</script>
+</body></html>`;
   context.subscriptions.push(panel);
 }
 

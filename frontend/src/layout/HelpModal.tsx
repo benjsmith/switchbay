@@ -17,6 +17,7 @@ type VersionRow = {
 type Props = {
   open: boolean;
   onClose: () => void;
+  topic?: string | null;
 };
 
 function versionLine(row: VersionRow): string {
@@ -25,7 +26,7 @@ function versionLine(row: VersionRow): string {
   return `${row.label} installed`;
 }
 
-export default function HelpModal({ open, onClose }: Props) {
+export default function HelpModal({ open, onClose, topic = null }: Props) {
   const [versions, setVersions] = useState<VersionRow[] | null>(null);
 
   useEffect(() => {
@@ -50,6 +51,12 @@ export default function HelpModal({ open, onClose }: Props) {
       });
     return () => { cancelled = true; };
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !topic) return;
+    const node = document.getElementById(`sy-help-${topic}`);
+    node?.scrollIntoView({ block: "start" });
+  }, [open, topic]);
 
   if (!open) return null;
 
@@ -147,7 +154,7 @@ export default function HelpModal({ open, onClose }: Props) {
           <p className="sy-help-note">
             <strong>Kuzu and the Table tab are separate systems.</strong> Kuzu is CE's
             internal graph engine — it is <em>not</em> exposed as a query surface in
-            switchbay. The Table tab's <code>pages</code> table reflects the graph's
+            Switch Bay. The Table tab's <code>pages</code> table reflects the graph's
             <em> nodes</em> (metadata only — including each node's <code>degree</code>, its
             edge count), but it has no edges and no graph traversal: you can't write
             Kuzu/Cypher queries or follow relationships in SQL. DuckDB = tabular SQL over
@@ -161,6 +168,130 @@ export default function HelpModal({ open, onClose }: Props) {
             pulling in related pages — to ground its answer, alongside the
             conversation-history recall. So you query the graph in plain language by
             just asking; the agent does the traversal (you don't write Cypher).
+          </p>
+
+          <h4 id="sy-help-models">Settings: Models</h4>
+          <p>
+            Open Settings and choose Models to connect a chat model.
+            A subscription app needs its own sign-in. An API provider needs
+            a key saved on this computer. After a provider is ready, choose
+            Test, then Make default if chat should use it. The model picker
+            in the chat header can still switch models later.
+          </p>
+          <p>
+            Claude Code needs a Claude Pro or Max subscription. Install it,
+            then run <code>claude auth login</code>.
+            Grok Build needs a Grok subscription. Install with
+            <code>curl -fsSL https://x.ai/cli/install.sh | bash</code>, then
+            run <code>grok login</code>. If this computer has no browser,
+            use <code>grok login --device-auth</code>.
+            Muse Code needs a Muse account. Install with
+            <code>curl -fsSL https://dev.meta.ai/install.sh | sh</code>, then
+            run <code>muse</code>. A machine with no browser can set
+            <code>META_API_KEY</code>.
+            OpenAI Codex needs ChatGPT Plus or Pro. Install Codex, then run
+            <code>codex login</code>.
+            GitHub Copilot needs an active Copilot subscription. Choose
+            Sign in with GitHub. Enterprise accounts choose Enterprise first.
+          </p>
+          <p>
+            Local models run on this computer. Pick llama.cpp, MLX, or Ollama,
+            then start a model. Local wiki updates use a smaller tool set
+            than a cloud model. Task models, under Advanced, choose which
+            model handles chat, Auto, and tiny edits.
+          </p>
+
+          <h4 id="sy-help-voice">Settings: Voice</h4>
+          <p>
+            Settings, then Voice, chooses how voice chat listens and speaks.
+            Auto uses Grok Voice when an xAI key is saved, then local models,
+            then the browser. Download a speech model before choosing Local.
+            The list shows the model name, size, and whether it is downloaded.
+            Dictation only types into the box.
+          </p>
+
+          <h4 id="sy-help-agents">Settings: Agents and tools</h4>
+          <p>
+            Settings, then Agents and tools, controls what the assistant may do.
+            New conversations start with Web, Browser use, and Computer use
+            off, or they copy the last conversation where you set them.
+          </p>
+          <p>
+            A saved approval can cover this reply, this conversation, or the
+            whole workspace. Promote widens it one step. Demote narrows it
+            one step. Remove makes the next matching action ask again.
+            Approve and remember saves it for the workspace. Allow all this
+            session lasts until Switch Bay restarts.
+          </p>
+          <p>
+            Web lets the assistant search and fetch. Each search or fetch may
+            ask once. Browser use and computer use are separate from Local
+            browser, which runs a browser on this computer. Codex file access
+            stays inside the workspace unless you raise it.
+          </p>
+          <p>
+            Extension packs add tabs and skills. Install from the list, a git
+            URL, or a folder. A pack for this workspace replaces a pack with
+            the same name installed for every workspace. An administrator can
+            point the pack list at another catalog.
+          </p>
+          <p>
+            The personal data scan checks public writes. Exclusion rules list
+            actions you may take that the assistant should not. Advanced holds
+            Pi, desk agents, extra tool servers, custom tabs, and which models
+            Auto may use.
+          </p>
+
+          <h4 id="sy-help-workspace">Settings: Workspace</h4>
+          <p>
+            Settings, then Workspace, covers this folder. Turn the wiki on to
+            organise pages. The project graph is that wiki. Open the Wiki tab
+            to read the pages, and the Graph tab to see how they link. On a
+            coding folder, the wiki is stored outside the repository, and
+            checkouts of the same project share it.
+          </p>
+          <p>
+            The project graph switches are saved for this workspace. Chat
+            threads means conversations in this workspace. Documents in this
+            workspace means files kept with the workspace, including the vault.
+            People and organisations are names and relationships taken from
+            those conversations and documents; there is no separate contacts
+            list. Design choices are decisions and rejected alternatives taken
+            from conversations, documents, and wiki pages. GitHub pull requests
+            means titles, descriptions, and reviews, kept as links. That switch
+            stays off until you turn it on, and an organisation policy can lock
+            it. Source code is never copied into the graph.
+          </p>
+          <p>
+            Curation does not read these switches yet. Turning one off does not
+            change what curation writes today. Wiki pages are written when you
+            curate. Workspaces home is the folder where new workspaces are
+            created. The curator profile is a set of rules for this workspace.
+            The first line is also used to route incoming messages. Watch
+            folders copy new files into the workspace. Files already in the
+            folder stay where they are.
+          </p>
+          <p>
+            Advanced holds chat-history storage and wiki health. Chat history
+            can stay on this computer or travel with the workspace.
+          </p>
+
+          <h4 id="sy-help-sharing">Settings: Sharing and history</h4>
+          <p>
+            Settings, then Sharing and history, is where you save a sync
+            server before sharing a thread. Use the address from the invite
+            or from the person who runs the sync server. The Switch Bay
+            window stays on this computer and is not shared. Messages and
+            files are encrypted on this computer before they leave.
+          </p>
+          <p>
+            Advanced holds incoming message streams and permanent deletion of
+            old conversations. Deleting a conversation cannot be undone.
+          </p>
+          <p>
+            Saved prompts are on the Agents tab. A saved prompt is a message
+            you keep so you can run it again with /prompts. Open saved prompts
+            shows the list so you can read or edit it.
           </p>
 
           <h4>Glossary</h4>

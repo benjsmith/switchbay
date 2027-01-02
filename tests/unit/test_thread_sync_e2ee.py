@@ -627,3 +627,12 @@ async def test_daemon_shutdown_closes_the_sync_client(home):
         await runner.cleanup()
     assert task.done()
     assert session.closed
+    for key in (
+        "conv_writer_task",
+        "_schedule_task",
+        "_power_task",
+        "_seed_graph_task",
+        "workspace_hydrate_task",
+    ):
+        background = app.get(key)
+        assert background is None or background.done()

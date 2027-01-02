@@ -373,17 +373,40 @@ test("Assistant keeps Chat on the simplified surface", async ({ page }) => {
 test("Assistant Settings hides packs, MCP, Pi, wiki health, and comms", async ({ page }) => {
   await openAssistant(page);
   await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByRole("heading", { name: "LLM providers" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Chat models" })).toBeVisible();
+  await page.getByTestId("settings-section-agents").click();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
   await expect(page.getByRole("heading", { name: "Extension packs" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "MCP servers" })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Optional rail harness · Pi" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Pi coding agent" })).toHaveCount(0);
+  await page.getByTestId("settings-section-workspace").click();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
   await expect(page.getByRole("heading", { name: "Wiki health" })).toHaveCount(0);
+  await page.getByTestId("settings-section-sharing").click();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
   await expect(page.getByRole("heading", { name: "Comms streams" })).toHaveCount(0);
+});
+
+test("Workbench Settings shows packs, MCP, Pi, wiki health, and comms after Advanced", async ({ page }) => {
+  await open(page, "power", "light", 1280);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByTestId("settings-section-agents").click();
+  await expect(page.getByRole("heading", { name: "Extension packs" })).toBeVisible();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
+  await expect(page.getByRole("heading", { name: "MCP servers" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pi coding agent" })).toBeVisible();
+  await page.getByTestId("settings-section-workspace").click();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
+  await expect(page.getByRole("heading", { name: "Wiki health" })).toBeVisible();
+  await page.getByTestId("settings-section-sharing").click();
+  await page.locator(".sy-settings-detail > div:not([hidden])").getByTestId("settings-advanced").click();
+  await expect(page.getByRole("heading", { name: "Comms streams" })).toBeVisible();
 });
 
 test("Assistant keeps Sharing available", async ({ page }) => {
   await openAssistant(page);
   await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByTestId("settings-section-sharing").click();
   await expect(page.getByRole("heading", { name: "Sharing and history" })).toBeVisible();
 });
 
@@ -479,6 +502,310 @@ test("custom create, edit, restore, undo, and delete stay inside the modal", asy
   await page.getByTestId("product-delete-custom").click();
   await page.getByTestId("product-delete-yes").click();
   await expect(page.getByTestId("product-brand")).toContainText("Workbench");
+});
+
+test("Workspace project graph names each source and where it is read", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const modal = page.locator(".sy-confirm.sy-settings");
+  await modal.getByTestId("settings-section-workspace").click();
+  const block = modal.locator(".sy-wiki-sources");
+  await expect(block.getByRole("heading", { name: "Project graph" })).toBeVisible();
+  await expect(block).toContainText("Open the Wiki tab");
+  await expect(block).toContainText("Curation does not read them yet");
+  await expect(block.getByText("Chat threads", { exact: true })).toBeVisible();
+  await expect(block).toContainText("conversations");
+  await expect(block.getByText("Documents in this workspace", { exact: true })).toBeVisible();
+  await expect(block).toContainText("vault");
+  await expect(block.getByText("People and organisations", { exact: true })).toBeVisible();
+  await expect(block).toContainText("no separate contacts list");
+  await expect(block.getByText("Design choices", { exact: true })).toBeVisible();
+  await expect(block.getByText("GitHub pull requests", { exact: true })).toBeVisible();
+  await expect(block).not.toContainText("invoices");
+  await expect(block).not.toContainText("Stakeholder networks");
+  const docs = block.getByRole("checkbox", { name: /Documents in this workspace/ });
+  await expect(docs).toBeChecked();
+  await docs.click();
+  await expect(docs).not.toBeChecked();
+});
+
+test("Sharing and history no longer opens saved prompts", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const modal = page.locator(".sy-confirm.sy-settings");
+  await modal.getByTestId("settings-section-sharing").click();
+  await expect(modal.getByRole("heading", { name: "Sharing and history" })).toBeVisible();
+  await expect(modal.getByText("Saved prompts")).toHaveCount(0);
+  await expect(modal.getByRole("button", { name: "Open saved prompts" })).toHaveCount(0);
+  await expect(modal.getByText("JSONL")).toHaveCount(0);
+});
+
+test("Agents tab lists saved prompts and opens them", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.getByRole("tab", { name: "Agents" }).click();
+  await expect(page.getByRole("heading", { name: "Saved prompts" })).toBeVisible();
+  await expect(page.getByText("Saved prompts are messages you keep so you can run them again.")).toBeVisible();
+  await expect(page.getByText("JSONL")).toHaveCount(0);
+  await page.getByRole("button", { name: "Open saved prompts" }).click();
+  await expect(page.getByText("switchbay-config/prompts.jsonl")).toBeVisible();
+});
+
+test("main Settings catalog lists the top-level sections", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const modal = page.locator(".sy-confirm.sy-settings");
+  await expect(modal).toBeVisible();
+  await expect(modal.getByTestId("settings-catalog")).toBeVisible();
+  await expect(modal.getByTestId("settings-section-models")).toHaveText("Models");
+  await expect(modal.getByTestId("settings-section-voice")).toHaveText("Voice");
+  await expect(modal.getByTestId("settings-section-agents")).toHaveText("Agents and tools");
+  await expect(modal.getByTestId("settings-section-workspace")).toHaveText("Workspace");
+  await expect(modal.getByTestId("settings-section-sharing")).toHaveText("Sharing and history");
+  await expect(modal.getByRole("heading", { name: "Chat models" })).toBeVisible();
+  await modal.getByTestId("settings-section-agents").click();
+  await expect(modal.getByRole("heading", { name: "Permissions" })).toBeVisible();
+  await expect(modal.getByRole("heading", { name: "Chat models" })).toBeHidden();
+  const metrics = await modal.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(metrics.scrollWidth).toBe(metrics.clientWidth);
+  const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(pageOverflow).toBeLessThanOrEqual(0);
+});
+
+test("main Settings provider cards show access type without a model version", async ({ page }) => {
+  const providers = [
+    { id: "claude-code", label: "Claude Code", category: "subscription", default_model: "sonnet", has_key: false, installed: false, binary: "claude", auth_help: "Run `claude auth login` in a terminal to authenticate with your Pro/Max subscription." },
+    { id: "grok-build", label: "Grok Build", category: "subscription", default_model: "grok-4.7", has_key: false, installed: false, binary: "grok", auth_help: "Install with `curl -fsSL https://x.ai/cli/install.sh | bash`." },
+    { id: "muse-code", label: "Muse Code", category: "subscription", default_model: "muse-spark-1.2", has_key: false, installed: false, binary: "muse", auth_help: "Install Muse Code and sign in." },
+    { id: "openai-codex", label: "OpenAI Codex", category: "subscription", default_model: "gpt-6.2-sol", has_key: false, installed: false, binary: "codex", auth_help: "Install the codex CLI and sign in." },
+    { id: "github_copilot", label: "GitHub Copilot", category: "subscription", default_model: "gpt-5.4", has_key: false, installed: false, auth_flow: "github_device" },
+    { id: "anthropic", label: "Claude (API)", category: "byok", default_model: "claude-sonnet-4-6", has_key: false, key_placeholder: "sk-ant-…", key_help_url: "https://console.anthropic.com/settings/keys" },
+    { id: "xai", label: "xAI Grok", category: "byok", default_model: "grok-4.5", has_key: false, key_placeholder: "xai-…", key_help_url: "https://console.x.ai" },
+    { id: "meta", label: "Meta (Muse Spark)", category: "byok", default_model: "muse-spark-1.2", has_key: false, key_placeholder: "LLM|…", key_help_url: "https://dev.meta.ai/" },
+    { id: "openai", label: "OpenAI", category: "byok", default_model: "gpt-4.1", has_key: false, key_placeholder: "sk-…", key_help_url: "https://platform.openai.com/api-keys" },
+    { id: "gemini", label: "Google Gemini", category: "byok", default_model: "gemini-2.5-pro", has_key: false, key_placeholder: "AIza…", key_help_url: "https://aistudio.google.com/app/apikey" },
+  ].map((p) => ({
+    ...p,
+    capabilities: { chat: true, streaming: true, tools: true },
+    models_fresh: true,
+  }));
+  await page.route((url) => url.pathname === "/api/llm/providers", async (route) => {
+    await route.fulfill({
+      json: {
+        providers,
+        keychain_available: true,
+        keychain_backend: "e2e",
+        default_provider: "anthropic",
+        default_model: "claude-sonnet-4-6",
+      },
+    });
+  });
+  await open(page, "power", "light", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const modal = page.locator(".sy-confirm.sy-settings");
+  await expect(modal.getByRole("heading", { name: "Chat models" })).toBeVisible();
+  const modelsPane = modal.locator(".sy-settings-detail > div").filter({ has: page.locator("#sy-settings-models") });
+  const cards = modelsPane.locator(".sy-settings-provider");
+  await expect(cards).toHaveCount(10);
+  const stale = ["sonnet", "grok-4.7", "muse-spark-1.2", "gpt-6.2-sol", "gpt-5.4", "claude-sonnet-4-6", "grok-4.5", "gpt-4.1", "gemini-2.5-pro", "byok"];
+  for (const p of providers) {
+    const label = p.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const card = cards.filter({ has: page.locator(".sy-settings-provider-label", { hasText: new RegExp(`^${label}$`) }) });
+    await expect(card).toHaveCount(1);
+    const meta = card.locator(".sy-settings-provider-meta");
+    await expect(meta).toHaveText(p.category === "byok" ? "API key" : "subscription");
+    const metaText = (await meta.innerText()).trim();
+    expect(metaText.includes("·")).toBe(false);
+    for (const id of stale) expect(metaText.includes(id)).toBe(false);
+    await expect(card.getByRole("button", { name: "Test" })).toBeVisible();
+  }
+  await expect(modelsPane.locator(".sy-settings-provider-label", { hasText: /^Claude \(API\)$/ })).toBeVisible();
+  await expect(modelsPane.getByRole("button", { name: "Save" }).first()).toBeVisible();
+  await expect(modelsPane.getByRole("button", { name: "Sign in with GitHub" })).toBeVisible();
+  await expect(modelsPane.getByText("Get a key at https://console.anthropic.com/settings/keys")).toBeVisible();
+  await expect(modelsPane.locator(".sy-settings-badge", { hasText: /^default$/ })).toBeVisible();
+  await expect(modelsPane.locator(".sy-settings-badge", { hasText: /^no key$/ }).first()).toBeVisible();
+});
+
+test("main Settings shows Saved after an immediate change", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const modal = page.locator(".sy-confirm.sy-settings");
+  await modal.getByTestId("settings-section-agents").click();
+  const web = modal.locator(".sy-web-policy").first();
+  await web.getByRole("button", { name: "on", exact: true }).click();
+  await expect(modal.getByTestId("settings-save-status")).toHaveText("Saved");
+});
+
+test("phone Settings catalog keeps the section list off the first screen", async ({ page }) => {
+  await open(page, "power", "light", 390);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const modal = page.locator(".sy-confirm.sy-settings");
+  await expect(modal).toBeVisible();
+  await expect(modal.getByTestId("settings-phone-picker")).toBeVisible();
+  await expect(modal.getByTestId("settings-catalog")).toBeHidden();
+  await expect(modal.getByRole("heading", { name: "Chat models" })).toBeVisible();
+  await modal.getByTestId("settings-phone-picker").click();
+  await expect(modal.getByTestId("settings-catalog")).toBeVisible();
+  await modal.getByTestId("settings-section-voice").click();
+  await expect(modal.getByRole("heading", { name: "Local voice" })).toBeVisible();
+  await expect(modal.getByRole("button", { name: "Close", exact: true })).toBeVisible();
+});
+
+async function openHopper(page: Page) {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const modal = page.locator(".sy-confirm.sy-settings");
+  await modal.getByTestId("settings-section-sharing").click();
+  const egg = page.getByRole("switch", { name: "fire thrusters?" });
+  await egg.scrollIntoViewIfNeeded();
+  await egg.click();
+  const frame = page.locator('iframe[title="Mars Hopper"]');
+  await expect(frame).toBeVisible();
+  await expect(frame).toHaveAttribute("src", "https://benjsmith.github.io/mars-hopper/");
+  await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+  await expect(frame).toHaveAttribute("data-hopper-frame", "");
+  await expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
+  const sandbox = (await frame.getAttribute("sandbox")) || "";
+  expect(sandbox).not.toMatch(/allow-top-navigation|allow-popups|allow-forms|allow-modals|allow-downloads/);
+  await expect(page.locator(".sy-report-bar").getByRole("button", { name: "Close", exact: true })).toBeVisible();
+  await expect(page.locator(".sy-report-bar a")).toHaveCount(0);
+  const mode = await (await fetch(`${BASE}/api/mode`)).json() as { tabs?: { kind?: string; title?: string }[] };
+  expect((mode.tabs || []).some((tab) => tab.kind === "thrusters")).toBe(true);
+}
+
+test("fire thrusters opens the public Mars Hopper tab and closes it", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await openHopper(page);
+  await page.locator(".sy-report-bar").getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.locator('iframe[title="Mars Hopper"]')).toHaveCount(0);
+  const mode = await (await fetch(`${BASE}/api/mode`)).json() as { tabs?: { kind?: string }[] };
+  expect((mode.tabs || []).some((tab) => tab.kind === "thrusters")).toBe(false);
+});
+
+test("phone fire thrusters opens the Mars Hopper tab", async ({ page }) => {
+  await open(page, "power", "light", 390);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const modal = page.locator(".sy-confirm.sy-settings");
+  await modal.getByTestId("settings-phone-picker").click();
+  await modal.getByTestId("settings-section-sharing").click();
+  const egg = page.getByRole("switch", { name: "fire thrusters?" });
+  await egg.scrollIntoViewIfNeeded();
+  await egg.click();
+  const frame = page.locator('iframe[title="Mars Hopper"]');
+  await expect(frame).toBeVisible();
+  await expect(frame).toHaveAttribute("src", "https://benjsmith.github.io/mars-hopper/");
+  await page.locator(".sy-report-bar").getByRole("button", { name: "Close", exact: true }).click();
+  await expect(frame).toHaveCount(0);
+});
+
+test("Hopper frame cannot open a wiki page", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await openHopper(page);
+  await expect.poll(() => page.frames().some((frame) => frame.url().includes("/mars-hopper"))).toBe(true);
+  const hopper = page.frames().find((frame) => frame.url().includes("/mars-hopper"));
+  expect(hopper).toBeTruthy();
+  await hopper!.evaluate(() => {
+    parent.postMessage({ type: "sy-open-wiki", target: "hopper-break-probe" }, "*");
+  });
+  await page.waitForTimeout(800);
+  await expect(page.getByText("No wiki page matches")).toHaveCount(0);
+  await expect(page.locator(".sy-toast")).toHaveCount(0);
+});
+
+test("Hopper frame navigation returns to the game", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await openHopper(page);
+  const frameEl = page.locator('iframe[title="Mars Hopper"]');
+  await expect(frameEl).toHaveAttribute("src", "https://benjsmith.github.io/mars-hopper/");
+  await expect.poll(() => page.frames().some((frame) => frame.url().includes("/mars-hopper"))).toBe(true);
+  const hopper = page.frames().find((frame) => frame.url().includes("/mars-hopper"));
+  expect(hopper).toBeTruthy();
+  await hopper!.evaluate(() => {
+    location.href = "https://benjsmith.github.io/";
+  });
+  await expect.poll(() => {
+    const current = page.frames().find((frame) => frame !== page.mainFrame());
+    return current?.url() || "";
+  }, { timeout: 15_000 }).toMatch(/^https:\/\/benjsmith\.github\.io\/mars-hopper\/?/);
+  await expect(page.locator('iframe[title="Mars Hopper"]')).toHaveAttribute(
+    "src",
+    "https://benjsmith.github.io/mars-hopper/",
+  );
+});
+
+test("Hopper frame on the app origin cannot read the parent or open a wiki page", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await openHopper(page);
+  await expect.poll(() => page.frames().some((frame) => frame.url().includes("/mars-hopper"))).toBe(true);
+  const hopper = page.frames().find((frame) => frame.url().includes("/mars-hopper"));
+  expect(hopper).toBeTruthy();
+  await hopper!.evaluate((origin) => {
+    location.href = origin + "/";
+  }, BASE);
+  await page.waitForTimeout(1200);
+  const framed = page.frames().find((frame) => frame !== page.mainFrame() && frame.url().startsWith(BASE));
+  if (framed) {
+    const readable = await framed.evaluate(() => {
+      try {
+        return Boolean(parent.document);
+      } catch {
+        return false;
+      }
+    }).catch(() => false);
+    expect(readable).toBe(false);
+    await framed.evaluate(() => {
+      parent.postMessage({ type: "sy-open-wiki", target: "hopper-app-origin-probe" }, "*");
+    }).catch(() => undefined);
+  }
+  await page.waitForTimeout(800);
+  await expect(page.getByText("No wiki page matches")).toHaveCount(0);
+  await expect(page.locator(".sy-toast")).toHaveCount(0);
+  const shell = await page.request.get(BASE + "/");
+  expect(shell.headers()["content-security-policy"] || "").toContain("frame-ancestors 'none'");
+});
+
+test("same-origin wiki message from a child frame is ignored", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  await page.evaluate(() => {
+    const frame = document.createElement("iframe");
+    frame.srcdoc = "<script>parent.postMessage({type:'sy-open-wiki', target:'same-origin-probe'}, '*')</script>";
+    document.body.appendChild(frame);
+  });
+  await page.waitForTimeout(800);
+  await expect(page.getByText("No wiki page matches")).toHaveCount(0);
+  await expect(page.locator(".sy-toast")).toHaveCount(0);
+});
+
+test("Settings CSP blocks framing another origin", async ({ page }) => {
+  await open(page, "power", "light", 1440);
+  const blocked = await page.evaluate(async () => {
+    const csp = document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content") || "";
+    const violated = await new Promise<boolean>((resolve) => {
+      const timer = window.setTimeout(() => resolve(false), 1500);
+      document.addEventListener("securitypolicyviolation", (event) => {
+        if (event.blockedURI.startsWith("https://example.com")) {
+          window.clearTimeout(timer);
+          resolve(true);
+        }
+      }, { once: true });
+      const frame = document.createElement("iframe");
+      frame.src = "https://example.com/";
+      document.body.appendChild(frame);
+    });
+    return { csp, violated };
+  });
+  expect(blocked.csp).toContain("frame-src");
+  expect(blocked.csp).toContain("https://benjsmith.github.io");
+  expect(blocked.csp).not.toContain("https://example.com");
+  expect(blocked.csp).not.toMatch(/(^|\s)https:(\s|$)/);
+  expect(blocked.violated).toBe(true);
 });
 
 test("phone catalog uses a compact picker and keeps Restore defaults visible", async ({ page }) => {

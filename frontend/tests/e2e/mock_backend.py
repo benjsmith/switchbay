@@ -43,6 +43,7 @@ STATE: dict[str, Any] = {
     "admin_allows": True,
     "fail_save": False,
     "clients": set(),
+    "thrusters": False,
     "desk_max_live_workers": 8,
     # Curiosity Engine embed fixture: "absent" (no CE install) or "stub"
     # (a tiny fake CEEmbed under /embed/ce). graph_tab adds a Graph tab
@@ -157,6 +158,7 @@ def _tabs() -> list[dict[str, Any]]:
         ]
     tabs = [
         {"id": "wiki", "title": "Wiki", "kind": "wiki", "source": "core"},
+        {"id": "editor", "title": "Editor", "kind": "markdown", "source": "core"},
         {"id": "agents", "title": "Agents", "kind": "agents", "source": "system"},
         {"id": "comms", "title": "Comms", "kind": "comms", "source": "user"},
     ]
@@ -169,6 +171,8 @@ def _tabs() -> list[dict[str, Any]]:
     tabs.append({"id": "table", "title": "Table", "kind": "duckdb", "source": "core"})
     tabs.append({"id": "overview", "title": "Overview", "kind": "overview", "source": "core"})
     tabs.append({"id": "live-preview", "title": "Live Preview", "kind": "live-preview", "source": "core"})
+    if STATE.get("thrusters"):
+        tabs.append({"id": "thrusters", "title": "Hopper", "kind": "thrusters", "source": "user"})
     return tabs
 
 
@@ -803,12 +807,49 @@ async def handle_json(request: web.Request) -> web.Response:
     path = request.path
     if path.startswith("/api/graph"):
         return web.json_response(_empty_graph())
+    if path == "/api/easter/thrusters" and request.method == "GET":
+        return web.json_response({"armed": bool(STATE.get("thrusters"))})
+    if path == "/api/easter/thrusters" and request.method == "POST":
+        body = await request.json()
+        STATE["thrusters"] = bool((body or {}).get("armed"))
+        await _broadcast(_hello())
+        if STATE["thrusters"]:
+            await _broadcast({"type": "open_thrusters"})
+        return web.json_response({"ok": True, "armed": bool(STATE["thrusters"])})
+    if path == "/api/easter/thrusters/close" and request.method == "POST":
+        STATE["thrusters"] = False
+        await _broadcast(_hello())
+        return web.json_response({"ok": True, "removed": True})
     if path.startswith("/api/llm/reasoning"):
         return web.json_response({
             "provider": "",
             "model": None,
             "options": [],
             "selected": None,
+        })
+    if path == "/api/workspaces/wiki/sources":
+        sources = STATE.setdefault("wiki_sources", {
+            "chat_insights": True,
+            "local_docs": True,
+            "stakeholders": True,
+            "design_decisions": True,
+            "github_pr_evidence": False,
+        })
+        if request.method in ("POST", "PATCH"):
+            body = await request.json()
+            patch = body.get("sources", body) if isinstance(body, dict) else {}
+            if isinstance(patch, dict):
+                for key, value in patch.items():
+                    if key in sources and isinstance(value, bool):
+                        sources[key] = value
+        return web.json_response({
+            "sources": dict(sources),
+            "effective_sources": dict(sources),
+            "code_ingestion": {
+                "allowed": False,
+                "note": "Source code is never copied into the graph. Pages link to code by file path and commit.",
+            },
+            "policy": {"profile": "open", "github_pr_fetch_allowed": True},
         })
     if path.startswith("/api/workspaces"):
         return web.json_response({
@@ -879,7 +920,20 @@ async def handle_json(request: web.Request) -> web.Response:
     if path.startswith("/api/watch-folders"):
         return web.json_response({"folders": [], "pending": []})
     if path.startswith("/api/streams"):
-        return web.json_response({"streams": []})
+        return web.json_response({
+            "accounts": [],
+            "providers": {
+                "imap": {
+                    "label": "IMAP",
+                    "needs_secret": True,
+                    "auth": "password",
+                    "fields": [],
+                    "setup_help": "",
+                },
+            },
+            "redirect_uri": "",
+            "workspaces": [],
+        })
     if path.startswith("/api/orchestration"):
         return web.json_response({"runs": [], "policy": {}, "interrupted": []})
     if path.startswith("/api/llm"):
@@ -889,6 +943,13 @@ async def handle_json(request: web.Request) -> web.Response:
             "keychain_backend": "none",
             "default_provider": "",
             "default_model": "",
+            "policy": {
+                "profile": "open",
+                "features": {
+                    "user_mcp_servers": True,
+                    "comms_streams": True,
+                },
+            },
         })
     if path.startswith("/api/verbs"):
         return web.json_response({"verbs": []})
@@ -933,6 +994,13 @@ async def handle_json(request: web.Request) -> web.Response:
         return web.json_response({"desks": []})
     if path.startswith("/api/skills"):
         return web.json_response({"skills": []})
+    if path == "/api/prompts/ensure":
+        return web.json_response({"ok": True})
+    if path == "/api/prompts/file":
+        return web.json_response({
+            "content": "# Saved prompts\n",
+            "text": "# Saved prompts\n",
+        })
     if path.startswith("/api/proposals"):
         return web.json_response({"proposals": []})
     return web.json_response({})
@@ -1270,6 +1338,14 @@ async def handle_e2e_seed(request: web.Request) -> web.Response:
         if "product_locked" in body:
             STATE["product_locked"] = bool(body.get("product_locked"))
         if body.get("reset_product"):
+            STATE["wiki_sources"] = {
+                "chat_insights": True,
+                "local_docs": True,
+                "stakeholders": True,
+                "design_decisions": True,
+                "github_pr_evidence": False,
+            }
+            STATE["thrusters"] = False
             STATE["product_id"] = "full"
             STATE["product_defs"] = {}
             STATE["product_created"] = {}
@@ -1596,7 +1672,14 @@ def build_app(dist: pathlib.Path) -> web.Application:
         index = dist / "index.html"
         if not index.is_file():
             return web.Response(text="frontend dist missing", status=500)
-        return web.FileResponse(index)
+        resp = web.FileResponse(index)
+        resp.headers["Content-Security-Policy"] = (
+            "frame-src 'self' https://benjsmith.github.io "
+            "https://embed.diagrams.net http://127.0.0.1:* "
+            "http://localhost:* http://[::1]:*; "
+            "frame-ancestors 'none'"
+        )
+        return resp
 
     app.router.add_get("/api/health", handle_health)
     app.router.add_post("/api/e2e/seed", handle_e2e_seed)
@@ -1655,6 +1738,7 @@ def build_app(dist: pathlib.Path) -> web.Application:
     app.router.add_get("/ws", handle_ws)
     app.router.add_route("GET", "/api/{tail:.*}", handle_json)
     app.router.add_route("POST", "/api/{tail:.*}", handle_json)
+    app.router.add_route("PATCH", "/api/{tail:.*}", handle_json)
     app.router.add_get("/", handle_index)
     if dist.is_dir():
         app.router.add_static("/", dist, show_index=False)

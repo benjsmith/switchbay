@@ -83,7 +83,7 @@ vsix: vscode-compile
 	@test -f extensions/switchbay-vs/media/graph/webview-graph.html || \
 		(echo "missing graph webview — vscode-compile should have built it"; exit 1)
 	rm -rf $(VSIX_STAGING)
-	mkdir -p $(VSIX_STAGING)/out $(VSIX_STAGING)/static/mars-hopper
+	mkdir -p $(VSIX_STAGING)/out
 	rsync -a --exclude '*.map' extensions/switchbay-vs/out/ $(VSIX_STAGING)/out/
 	rsync -a extensions/switchbay-vs/media/ $(VSIX_STAGING)/media/
 	rsync -a extensions/switchbay-vs/agents/ $(VSIX_STAGING)/agents/
@@ -91,15 +91,13 @@ vsix: vscode-compile
 	cp extensions/switchbay-vs/package.json extensions/switchbay-vs/README.md \
 		extensions/switchbay-vs/.vscodeignore $(VSIX_STAGING)/
 	cp LICENSE $(VSIX_STAGING)/LICENSE
-	cp static/mars-hopper/index.html static/mars-hopper/style.css static/mars-hopper/game.js \
-		$(VSIX_STAGING)/static/mars-hopper/
 	mkdir -p dist
 	cd $(VSIX_STAGING) && $(CURDIR)/extensions/switchbay-vs/node_modules/.bin/vsce package \
 		--no-dependencies \
 		--out $(CURDIR)/dist/switchbay-vs-$(VSIX_VERSION).vsix
 	@echo "VSIX: dist/switchbay-vs-$(VSIX_VERSION).vsix"
 	@unzip -l dist/switchbay-vs-$(VSIX_VERSION).vsix | grep -E \
-		'out/extension.js|media/graph/webview-graph.html|static/mars-hopper/index.html|media/icon.png|LICENSE|README.md'
+		'out/extension.js|media/graph/webview-graph.html|media/icon.png|LICENSE|README.md'
 
 # Production build: the daemon serves frontend/dist at / (so the PWA
 # installs from the always-on daemon, no vite). Run this before

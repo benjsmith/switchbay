@@ -4,6 +4,7 @@ import {
   DEFAULT_WIKI_SOURCES,
   githubPrToggleLocked,
   normalizeWikiSources,
+  WIKI_SOURCE_DETAILS,
   WIKI_SOURCE_KEYS,
   WIKI_SOURCE_LABELS,
   WIKI_SOURCES_URL,
@@ -73,15 +74,19 @@ export default function WikiSourcesPanel({ wikiOn }: Props) {
 
   const githubLocked = githubPrToggleLocked(body?.policy);
   const note = body?.code_ingestion?.note || CODE_CONTENT_NOTE;
-  const labels = { ...WIKI_SOURCE_LABELS, ...(body?.labels || {}) };
 
   return (
     <section className="sy-overview-section sy-wiki-sources">
-      <h3>Project graph sources</h3>
+      <h3>Project graph</h3>
       <p className="sy-overview-hint">
-        These sources feed the companion project graph for this workspace.
-        GitHub pull requests stay off until you opt in, and they are stored
-        only as linked evidence.
+        The project graph is this workspace&apos;s wiki. Open the Wiki tab to
+        read the pages. On a coding folder, the wiki is stored outside the
+        repository, and checkouts of the same project share it.
+      </p>
+      <p className="sy-overview-hint">
+        These switches are saved for this workspace. Curation does not read
+        them yet, so turning one off does not change the wiki today. They
+        record which kinds of information a later graph update may use.
       </p>
       <ul className="sy-wiki-sources-list">
         {WIKI_SOURCE_KEYS.map((key) => {
@@ -95,7 +100,10 @@ export default function WikiSourcesPanel({ wikiOn }: Props) {
                   disabled={busyKey !== null || locked}
                   onChange={(e) => void setSource(key, e.target.checked)}
                 />
-                <span>{labels[key]}</span>
+                <span>
+                  <span className="sy-wiki-sources-title">{WIKI_SOURCE_LABELS[key]}</span>
+                  <span className="sy-wiki-sources-detail">{WIKI_SOURCE_DETAILS[key]}</span>
+                </span>
               </label>
               {locked && body?.policy?.github_pr_fetch_reason ? (
                 <p className="sy-overview-hint">{body.policy.github_pr_fetch_reason}</p>

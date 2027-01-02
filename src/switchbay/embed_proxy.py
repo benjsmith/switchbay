@@ -315,6 +315,37 @@ def filter_response_headers(headers: Mapping[str, str]) -> dict[str, str]:
     return out
 
 
+def _is_html_response(content_type: str, path: str) -> bool:
+    ctype = (content_type or "").split(";", 1)[0].strip().lower()
+    if ctype in {"text/html", "application/xhtml+xml"}:
+        return True
+    clean = (path or "").split("?", 1)[0].lower()
+    return clean.endswith(".html") or clean.endswith(".htm") or clean.endswith("/")
+
+
+def stamp_html_frame_ancestors(headers: dict[str, str], *, content_type: str, path: str) -> None:
+    """A proxied HTML page is same-origin with the daemon. Refuse framing
+    so a foreign page cannot load it and call `/api/health` or `/api/mode`.
+    Graph and Agents fetch this HTML and mount it in the app document, so
+    this header does not change that mount."""
+    if not _is_html_response(content_type, path):
+        return
+    existing = ""
+    for key, value in list(headers.items()):
+        if key.lower() == "content-security-policy":
+            existing = value
+            del headers[key]
+    kept: list[str] = []
+    if existing:
+        for part in existing.split(";"):
+            item = part.strip()
+            if not item or item.lower().startswith("frame-ancestors"):
+                continue
+            kept.append(item)
+    kept.append("frame-ancestors 'none'")
+    headers["Content-Security-Policy"] = "; ".join(kept)
+
+
 def _embed_error_response(rest: str, body: dict) -> web.Response:
     """Keep stylesheet failures as CSS, not JSON the browser cannot apply."""
     path = (rest or "").split("?", 1)[0].lower()
@@ -434,6 +465,13 @@ async def _proxy_http(request: web.Request) -> web.StreamResponse:
                     accept_gzip=client_accepts_gzip(request.headers),
                     path=rest,
                 )
+            stamp_html_frame_ancestors(
+                resp_headers,
+                content_type=resp_headers.get("Content-Type")
+                or resp_headers.get("content-type")
+                or "",
+                path=rest,
+            )
             return web.Response(
                 status=upstream.status,
                 body=payload,

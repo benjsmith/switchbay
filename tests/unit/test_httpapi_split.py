@@ -105,6 +105,26 @@ def test_untrusted_html_locks_the_origin():
     assert resp.content_type == "text/html"
 
 
+def test_app_shell_html_cannot_be_framed(tmp_path: Path):
+    import asyncio
+
+    shell = tmp_path / "index.html"
+    shell.write_text("<!doctype html><title>shell</title>", encoding="utf-8")
+    resp = asyncio.run(static_app._serve_static(shell))
+    policy = resp.headers["Content-Security-Policy"]
+    assert "frame-ancestors 'none'" in policy
+    assert "frame-src 'self'" in policy
+
+
+def test_htm_shell_cannot_be_framed(tmp_path: Path):
+    import asyncio
+
+    shell = tmp_path / "index.htm"
+    shell.write_text("<!doctype html><title>shell</title>", encoding="utf-8")
+    resp = asyncio.run(static_app._serve_static(shell))
+    assert "frame-ancestors 'none'" in resp.headers["Content-Security-Policy"]
+
+
 def test_frontend_dist_stays_at_repo_root():
     """handlers used to live in daemon.py; parents[2] of that file is
     the repo root. Moving the function must not shift the path."""
